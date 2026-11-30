@@ -331,7 +331,7 @@ internal static class EnhanceCopyService
                     status("Putting the video back together with the cleaned sound…");
                     await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
                         "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-avoid_negative_ts", "make_zero",
                         "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
                     if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
                     {
@@ -539,7 +539,7 @@ internal static class EnhanceCopyService
                     ];
                     if (picture)
                     {
-                        args.AddRange(["-map", "0:v:0", "-c:v", "copy"]);
+                        args.AddRange(["-map", "0:v:0", "-c:v", "copy", "-avoid_negative_ts", "make_zero"]);
                     }
 
                     args.AddRange(["-map", "1:a:0", "-map", "0:a:0", "-map", "2:a:0", "-c:a", "aac", "-b:a", "192k",

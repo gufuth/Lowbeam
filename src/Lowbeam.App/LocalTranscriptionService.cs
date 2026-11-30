@@ -455,17 +455,13 @@ internal sealed class LocalTranscriptionService
                 double audioSeconds = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
                 string? cachedVoice = EnhanceCopyService.MusicOffCachedVoice(fullMediaPath);
                 string? voiceOnly = cachedVoice ?? await EnhanceCopyService.SeparateVoiceForSubtitlesAsync(
-                    fullMediaPath, audioSeconds, jobDirectory, cancellationToken);
+                    fullMediaPath, audioSeconds, EnhanceCopyService.MusicOffCacheFolder(fullMediaPath), cancellationToken);
                 if (voiceOnly is not null)
                 {
                     string voiceWave = Path.Combine(jobDirectory, "voice16k.wav");
                     await ExtractAudioAsync(voiceOnly, voiceWave, cancellationToken, plainMix: true);
                     File.Move(voiceWave, wavePath, overwrite: true);
                     usedSeparatedVoice = true;
-                    if (cachedVoice is null)
-                    {
-                        TryDeleteFile(voiceOnly);
-                    }
                 }
                 else
                 {
@@ -692,7 +688,9 @@ internal sealed class LocalTranscriptionService
                     }
 
                     await _worker.RunAsync(_manifest, chunkWave, chunkSrt, chunkOptions, null, cancellationToken);
-                    string trimmedSrt = FilterCuesToWindow(File.ReadAllText(chunkSrt), padLeft, padLeft + length);
+                    double winStart = start <= 0.01 ? 0 : padLeft;
+                    double winEnd = (start + length >= total - 0.1) ? double.PositiveInfinity : padLeft + length;
+                    string trimmedSrt = FilterCuesToWindow(File.ReadAllText(chunkSrt), winStart, winEnd);
                     done.Add((SubtitleCleaner.Clean(trimmedSrt), paddedStart));
                     heardThisStretch = true;
                 }
@@ -751,7 +749,9 @@ internal sealed class LocalTranscriptionService
         }
         TimedTextDocument parsed = TimedTextService.ParseSubRipText(srtText);
         long startMs = (long)Math.Round(windowStartSec * 1000d);
-        long endMs = (long)Math.Round(windowEndSec * 1000d);
+        long endMs = double.IsPositiveInfinity(windowEndSec)
+            ? long.MaxValue
+            : (long)Math.Round(windowEndSec * 1000d);
         List<TimedTextCue> kept = [];
         int index = 1;
         foreach (TimedTextCue cue in parsed.Cues)
