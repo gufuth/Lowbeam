@@ -450,7 +450,7 @@ public partial class MainWindow
             snapshot.VideoHeight,
             (int)Math.Round(snapshot.FramesPerSecond * 1000),
             snapshot.FramesPerSecond);
-        var candidate = new PotPlayerCandidate(
+        var candidate = new PlaybackCandidate(
             Environment.ProcessId,
             "Lowbeam",
             Environment.ProcessPath,

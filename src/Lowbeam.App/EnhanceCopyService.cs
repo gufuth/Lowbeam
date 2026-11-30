@@ -41,8 +41,11 @@ internal static class EnhanceCopyService
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
     private static string VenvPythonFor(EnhanceTool tool)
     {
-        string consolidated = tool.Id == "stems" ? LowbeamPaths.AudioPython : LowbeamPaths.VisionPython;
-        return File.Exists(consolidated) ? consolidated : Path.Combine(ToolsRoot, tool.Venv, "Scripts", "python.exe");
+        if (tool.Id is "clean" or "faces" or "colour" && File.Exists(LowbeamPaths.VisionPython))
+        {
+            return LowbeamPaths.VisionPython;
+        }
+        return Path.Combine(ToolsRoot, tool.Venv, "Scripts", "python.exe");
     }
 
     internal static async Task<string> CreateStillAsync(

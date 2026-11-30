@@ -142,9 +142,9 @@ public sealed record ProbeReport(
     DateTimeOffset ObservedAt,
     string ExpectedRoot,
     uint TimeoutMilliseconds,
-    IReadOnlyList<PotPlayerCandidate> Candidates);
+    IReadOnlyList<PlaybackCandidate> Candidates);
 
-public sealed record PotPlayerCandidate(
+public sealed record PlaybackCandidate(
     int ProcessId,
     string ProcessName,
     string? ExecutablePath,

@@ -454,7 +454,7 @@ public partial class MainWindow : Window
     private void RenderReport(ProbeReport report)
     {
         bool ready = report.Status == ProbeStatus.Ready && report.Candidates.Count == 1;
-        PotPlayerCandidate? candidate = ready ? report.Candidates[0] : null;
+        PlaybackCandidate? candidate = ready ? report.Candidates[0] : null;
         NumericControlReadback? state = candidate?.ControlReadback;
         string sessionBrush = ready
             ? state?.PlayStatusCode == 2
@@ -4195,7 +4195,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        PotPlayerCandidate? candidate = _lastReport.Candidates.SingleOrDefault();
+        PlaybackCandidate? candidate = _lastReport.Candidates.SingleOrDefault();
         NumericControlReadback? state = candidate?.ControlReadback;
         if (candidate?.StartTime is null || state is null ||
             !TitleMatchesMedia(candidate.MainWindowTitle, _ownedMediaPath))
@@ -4287,12 +4287,12 @@ public partial class MainWindow : Window
 
     private static string CleanWindowTitle(string? title)
     {
-        if (string.IsNullOrWhiteSpace(title) || title.Equals("PotPlayer", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(title) || title.Equals("Lowbeam", StringComparison.OrdinalIgnoreCase))
         {
             return "Ready";
         }
 
-        const string suffix = " - PotPlayer";
+        const string suffix = " - Lowbeam";
         return title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
             ? title[..^suffix.Length]
             : title;
