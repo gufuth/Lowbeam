@@ -47,27 +47,29 @@ public partial class MainWindow
     private DispatcherTimer? _zoomPointerTimer;
     private ZoomBoxOverlay? _zoomBoxOverlay;
 
-    private bool ZoomOpen => ZoomCard.Visibility == Visibility.Visible;
+    private bool ZoomOpen => FrameTabContent.Visibility == Visibility.Visible;
 
     // ---------- opening and closing ----------
 
     private void ShowZoomCard(bool show)
     {
-        ZoomCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        PictureCard.Visibility = Visibility.Collapsed;
-        HideSplitCards();
-        QueueCard.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        if (show)
+        {
+            SelectWatchInspectorTab(InspectorTabFrame);
+        }
         ZoomButton.Foreground = show || _zCurZoom > 1.001
-            ? new SolidColorBrush(Color.FromRgb(0xED, 0xBF, 0x58))
-            : new SolidColorBrush(Color.FromRgb(0xA0, 0x9E, 0x9A));
-        if (show && _embedded && !AnyScreenOpen)
+            ? new SolidColorBrush(Color.FromRgb(0xE6, 0xBC, 0x6A))
+            : new SolidColorBrush(Color.FromRgb(0xA8, 0x99, 0x8B));
+        if (show && _embedded && _activeMode == AppMode.Watch && !AnyScreenOpen)
         {
             EnsureZoomBoxOverlay();
             _zoomBoxOverlay?.Show(_zTargetZoom, _zTargetCx, _zTargetCy);
+            FrameZoomBoxToggle.IsChecked = true;
         }
-        else
+        else if (!show)
         {
             _zoomBoxOverlay?.Hide();
+            FrameZoomBoxToggle.IsChecked = false;
         }
     }
 
@@ -92,7 +94,7 @@ public partial class MainWindow
 
     private void ToggleZoomPanel()
     {
-        if (SideDrawer.Visibility == Visibility.Visible && ZoomOpen)
+        if (_inspectorOpen && ZoomOpen && _zoomBoxOverlay?.IsOpen == true)
         {
             CloseZoomPanel();
             return;
@@ -103,13 +105,12 @@ public partial class MainWindow
         CloseScenes();
         CloseTranscript();
         CloseSettings();
-        PictureRailButton.Tag = null;
         ShowZoomCard(true);
         SetDrawerOpen(true);
         EnsureZoomBox();
         _ = RefreshZoomStillAsync();
         SyncZoomUi();
-        ActionStatusText.Text = "Precise zoom and pan";
+        ActionStatusText.Text = "Interactive zoom & frame";
     }
 
     private void CloseZoomPanel()

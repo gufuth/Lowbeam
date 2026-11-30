@@ -46,14 +46,16 @@ public partial class MainWindow
 
     private bool AnyScreenOpen =>
         LibraryOverlay.IsVisible || HistoryOverlay.IsVisible ||
-        TranscriptOverlay.IsVisible || SettingsOverlay.IsVisible;
+        TranscriptOverlay.IsVisible || SettingsOverlay.IsVisible ||
+        CommandPaletteOverlay.IsVisible;
 
     // The video surface is a native window and always draws above WPF, so it must step aside
-    // whenever another screen is open on top of it.
+    // whenever another screen or non-Watch mode is open on top of it.
     private void UpdateVideoStageVisibility()
     {
-        VideoStage.Visibility = _videoPlaying && !AnyScreenOpen && !_audioOnly ? Visibility.Visible : Visibility.Collapsed;
-        AudioStage.Visibility = _videoPlaying && !AnyScreenOpen && _audioOnly ? Visibility.Visible : Visibility.Collapsed;
+        bool watchMode = _activeMode == AppMode.Watch;
+        VideoStage.Visibility = watchMode && _videoPlaying && !AnyScreenOpen && !_audioOnly ? Visibility.Visible : Visibility.Collapsed;
+        AudioStage.Visibility = watchMode && _videoPlaying && !AnyScreenOpen && _audioOnly ? Visibility.Visible : Visibility.Collapsed;
         if (VideoStage.Visibility != Visibility.Visible)
         {
             _zoomBoxOverlay?.Hide();
@@ -62,9 +64,10 @@ public partial class MainWindow
 
     private void SetDrawerOpen(bool open)
     {
+        _inspectorOpen = open;
         SideDrawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         DrawerGapColumn.Width = new GridLength(0);
-        DrawerColumn.Width = new GridLength(open ? 340 : 0);
+        DrawerColumn.Width = new GridLength(open ? 332 : 0);
     }
 
     private void InitializeEmbeddedEngine()
@@ -102,7 +105,7 @@ public partial class MainWindow
         };
         foreach (System.Windows.UIElement overlay in new System.Windows.UIElement[]
         {
-            LibraryOverlay, HistoryOverlay, TranscriptOverlay, SettingsOverlay
+            LibraryOverlay, HistoryOverlay, TranscriptOverlay, SettingsOverlay, CommandPaletteOverlay
         })
         {
             overlay.IsVisibleChanged += (_, _) => UpdateVideoStageVisibility();
@@ -222,7 +225,19 @@ public partial class MainWindow
             RefreshStemUi();
             _videoPlaying = true;
             _audioOnly = AudioExtensions.Contains(Path.GetExtension(mediaPath));
-            UpdateVideoStageVisibility();
+            if (_audioOnly)
+            {
+                SwitchMode(AppMode.Sound);
+            }
+            else if (_activeMode == AppMode.Pictures)
+            {
+                SwitchMode(AppMode.Watch);
+            }
+            else
+            {
+                UpdateVideoStageVisibility();
+            }
+            UpdateTopBarFilename();
             SessionTitlePanel.Visibility = Visibility.Collapsed;
             await Dispatcher.Yield(DispatcherPriority.Loaded);
             if (_closing || _engine is null || _videoHost is null)
@@ -297,6 +312,10 @@ public partial class MainWindow
             TryPersistSession(force: true);
             ActionStatusText.Text = restoreIntent is null ? "" : restoreMissed ? "Opened, but could not return to the exact spot" : "Picked up where you left off";
             _ = ShowAudioStageAsync(mediaPath, generation);
+            if (_audioOnly || _activeMode == AppMode.Sound)
+            {
+                _ = LoadSoundStageForMediaAsync(mediaPath);
+            }
             _ = StartAutoTranscriptAsync(mediaPath, subtitlePath);
             return true;
         }

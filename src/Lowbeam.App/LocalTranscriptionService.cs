@@ -51,7 +51,8 @@ internal sealed record LocalTranscriptionOptions(
     string? ResolvedLanguage = null,
     bool SoundCaptions = true,
     bool RemoveMusic = false,
-    int AudioStreamIndex = 0)
+    int AudioStreamIndex = 0,
+    bool TranslateToEnglishFlag = false)
 {
     internal string LanguageCode => Language switch
     {
@@ -66,7 +67,7 @@ internal sealed record LocalTranscriptionOptions(
     /// <summary>What whisper is told to listen for. Translate listens in any language.</summary>
     internal string WhisperLanguage => ResolvedLanguage ?? (Language == LocalTranscriptionLanguage.Translate ? "auto" : LanguageCode);
 
-    internal bool TranslateToEnglish => Language == LocalTranscriptionLanguage.Translate;
+    internal bool TranslateToEnglish => TranslateToEnglishFlag || Language == LocalTranscriptionLanguage.Translate;
 
     internal string LanguageLabel => Language switch
     {

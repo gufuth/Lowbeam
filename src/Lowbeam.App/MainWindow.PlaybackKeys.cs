@@ -15,7 +15,7 @@ public partial class MainWindow
     private const int VkControl = 0x11;
     private const int VkAlt = 0x12;
     private static readonly int[] PlaybackVirtualKeys =
-        [0x20, 0x25, 0x26, 0x27, 0x28, 0x4D, 0x46, 0xDB, 0xDD, 0xBC, 0xBE, 0x08, 0x5A, 0xBB, 0xBD, 0x6B, 0x6D, 0x30, 0x60, 0x53, 0x49, 0x4F];
+        [0x09, 0x20, 0x25, 0x26, 0x27, 0x28, 0x4D, 0x46, 0xDB, 0xDD, 0xBC, 0xBE, 0x08, 0x5A, 0xBB, 0xBD, 0x6B, 0x6D, 0x30, 0x60, 0x53, 0x49, 0x4F];
 
     private readonly Dictionary<int, int> _keyHeldTicks = [];
     private double _playbackRate = 1.0;
@@ -38,6 +38,25 @@ public partial class MainWindow
 
     private void PollPlaybackKeys(bool ours)
     {
+        if (ours && (GetAsyncKeyState(VkControl) & 0x8000) != 0 && Keyboard.FocusedElement is not TextBox)
+        {
+            bool kDown = (GetAsyncKeyState(0x4B) & 0x8000) != 0;
+            _keyHeldTicks.TryGetValue(2049, out int kHeld);
+            if (kDown)
+            {
+                _keyHeldTicks[2049] = kHeld + 1;
+                if (kHeld == 0)
+                {
+                    OpenCommandPalette();
+                    return;
+                }
+            }
+            else
+            {
+                _keyHeldTicks.Remove(2049);
+            }
+        }
+
         if (ours && _embedded && !AnyScreenOpen && _zoom > 1.001 && (GetAsyncKeyState(VkControl) & 0x8000) != 0 &&
             Keyboard.FocusedElement is not TextBox)
         {
@@ -105,6 +124,9 @@ public partial class MainWindow
         bool shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
         switch (key)
         {
+            case 0x09:
+                ToggleFocusMode();
+                break;
             case 0x20:
                 PlayPauseButton_Click(PlayPauseButton, new RoutedEventArgs());
                 break;

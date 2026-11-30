@@ -47,9 +47,20 @@ def main() -> int:
     args = ap.parse_args()
 
     img = cv2.imread(args.input, cv2.IMREAD_COLOR)
-    mask = cv2.imread(args.mask, cv2.IMREAD_GRAYSCALE)
-    if img is None or mask is None:
+    raw_mask = cv2.imread(args.mask, cv2.IMREAD_UNCHANGED)
+    if img is None or raw_mask is None:
         raise RuntimeError("Could not read input image or mask")
+
+    if raw_mask.ndim == 3 and raw_mask.shape[2] == 4:
+        gray = cv2.cvtColor(raw_mask[:, :, :3], cv2.COLOR_BGR2GRAY)
+        mask = np.maximum(gray, raw_mask[:, :, 3])
+    elif raw_mask.ndim == 3:
+        mask = cv2.cvtColor(raw_mask, cv2.COLOR_BGR2GRAY)
+    else:
+        mask = raw_mask
+
+    if mask.shape[:2] != img.shape[:2]:
+        mask = cv2.resize(mask, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST)
 
     out = run_lama_onnx(img, mask)
     if out is None:

@@ -69,6 +69,8 @@ public partial class MainWindow
         }
 
         TranscriptLanguageButtonText.Text = new LocalTranscriptionOptions(_transcriptionLanguage).LanguageLabel;
+        SyncSpokenLangCombo();
+        UpdateSoundLangBadge();
     }
 
     private void RefreshAutoSubtitlesButton()
@@ -78,6 +80,10 @@ public partial class MainWindow
         AutoSubtitlesButton.Foreground = _autoSubtitles
             ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58))
             : (System.Windows.Media.Brush)FindResource("MutedTextBrush");
+        if (WatchAutoSubsToggle is not null)
+        {
+            WatchAutoSubsToggle.IsChecked = _autoSubtitles;
+        }
     }
 
     private void AutoSubtitlesButton_Click(object sender, System.Windows.RoutedEventArgs e)
@@ -138,6 +144,14 @@ public partial class MainWindow
         SoundQuietButton.Foreground = (System.Windows.Media.Brush)FindResource(_subsCatchQuiet ? "PrimaryBrush" : "TextBrush");
         SoundIgnoreButton.Foreground = (System.Windows.Media.Brush)FindResource(_subsIgnoreMusic ? "PrimaryBrush" : "TextBrush");
         IgnoreMusicBox.IsChecked = _subsIgnoreMusic;
+        if (WatchIgnoreMusicToggle is not null)
+        {
+            WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+        }
+        if (WatchCatchQuietToggle is not null)
+        {
+            WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
+        }
     }
 
     private static void SetFlag(string path, bool on)
@@ -286,7 +300,12 @@ public partial class MainWindow
             long startAt = _engine?.Read()?.PositionMilliseconds ?? 0;
             LocalTranscriptionResult result = await service.GenerateAsync(
                 mediaPath,
-                new LocalTranscriptionOptions(_transcriptionLanguage, RemoveMusic: _subsIgnoreMusic, RelaxedSpeechFiltering: _subsCatchQuiet),
+                new LocalTranscriptionOptions(
+                    _transcriptionLanguage,
+                    RemoveMusic: _subsIgnoreMusic,
+                    RelaxedSpeechFiltering: _subsCatchQuiet,
+                    SoundCaptions: _soundCuesEnabled,
+                    TranslateToEnglishFlag: _translateToEnglish),
                 progress,
                 cancellation.Token,
                 onPartial: path =>

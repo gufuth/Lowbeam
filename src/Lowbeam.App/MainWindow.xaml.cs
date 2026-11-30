@@ -105,6 +105,7 @@ public partial class MainWindow : Window
         bool openHistoryOnStartup = false)
     {
         InitializeComponent();
+        InitModeShell();
         IgnoreMusicBox.IsChecked = _subsIgnoreMusic;
         InitJobsTray();
         WatchActionStatus();
@@ -475,6 +476,10 @@ public partial class MainWindow : Window
         bool ready = report.Status == ProbeStatus.Ready && report.Candidates.Count == 1;
         PlaybackCandidate? candidate = ready ? report.Candidates[0] : null;
         NumericControlReadback? state = candidate?.ControlReadback;
+        if (state is not null && (state.TotalTimeMilliseconds ?? 0) > 0)
+        {
+            UpdateSoundWaveformProgress(state.PositionMilliseconds ?? 0, state.TotalTimeMilliseconds ?? 0);
+        }
         string sessionBrush = ready
             ? state?.PlayStatusCode == 2
                 ? "ActiveSessionBrush"
@@ -698,13 +703,16 @@ public partial class MainWindow : Window
         CloseScenes();
         CloseTranscript();
         CloseSettings();
-        if (SideDrawer.Visibility == Visibility.Visible && QueueList.IsKeyboardFocusWithin)
+        if (QueueCard.Visibility == Visibility.Visible && SideDrawer.Visibility == Visibility.Visible)
         {
-            SetDrawerOpen(false);
+            CloseQueueDrawer_Click(sender, e);
             return;
         }
 
-        ShowPictureCard(false);
+        WatchInspectorPanel.Visibility = Visibility.Collapsed;
+        PicturesInspectorPanel.Visibility = Visibility.Collapsed;
+        SoundInspectorPanel.Visibility = Visibility.Collapsed;
+        QueueCard.Visibility = Visibility.Visible;
         SetDrawerOpen(true);
         if (_queue.Count > 0)
         {
@@ -1627,6 +1635,7 @@ public partial class MainWindow : Window
                 ? $"Loaded locally; ignored {document.IgnoredBlockCount} malformed blocks. Playback subtitles were not changed."
                 : "Loaded locally for search. Playback subtitles were not changed or re-verified.";
             RefreshTranscriptResults();
+            RefreshSoundTranscriptList();
             if (announce)
             {
                 ActionStatusText.Text = "Local timed text indexed; playback was not changed";
@@ -1785,6 +1794,7 @@ public partial class MainWindow : Window
             _loadedTranscriptMediaPath?.Equals(_ownedMediaPath, StringComparison.OrdinalIgnoreCase) == true &&
             _transcriptDocument?.Availability == TimedTextAvailability.Ready;
         GoToTranscriptButton.IsEnabled = selected is not null && verifiedCurrentMedia;
+        TranscriptCutHighlightedBtn.IsEnabled = TranscriptResultsList.SelectedItems.Count > 0 && verifiedCurrentMedia;
     }
 
     private async Task OpenScenesAsync(bool forceRefresh)
@@ -3847,6 +3857,12 @@ public partial class MainWindow : Window
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] paths)
         {
+            if (paths.Length == 1 && File.Exists(paths[0]) && MediaRegistry.IsImage(paths[0]))
+            {
+                OpenPictureInPicturesMode(paths[0]);
+                e.Handled = true;
+                return;
+            }
             AddPathsToQueue(paths);
             e.Handled = true;
         }
@@ -3866,7 +3882,17 @@ public partial class MainWindow : Window
         bool control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
 
-        if (e.Key == Key.Escape && SimilarityReviewPanel.Visibility == Visibility.Visible)
+        if (e.Key == Key.Escape && CommandPaletteOverlay.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            CloseCommandPalette();
+        }
+        else if (control && !shift && e.Key == Key.K)
+        {
+            e.Handled = true;
+            OpenCommandPalette();
+        }
+        else if (e.Key == Key.Escape && SimilarityReviewPanel.Visibility == Visibility.Visible)
         {
             e.Handled = true;
             CloseSimilarityReview();
@@ -4115,6 +4141,12 @@ public partial class MainWindow : Window
         string? subtitlePath,
         RestoreIntent? restoreIntent)
     {
+        if (MediaRegistry.IsImage(mediaPath))
+        {
+            OpenPictureInPicturesMode(mediaPath);
+            return Task.FromResult(true);
+        }
+
         if (_embedded)
         {
             return LaunchEmbeddedAsync(mediaPath, subtitlePath, restoreIntent);

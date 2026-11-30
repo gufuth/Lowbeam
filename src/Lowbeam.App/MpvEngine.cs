@@ -35,6 +35,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     private bool _disposed;
     private bool _hasMedia;
     private bool _voiceBoost;
+    private bool _autoLevelVolume;
     private readonly object _gate = new();
     private readonly List<string> _artFiles = [];
     private string? _artPath;
@@ -323,6 +324,20 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
     }
 
+    public bool AutoLevelVolume
+    {
+        get => _autoLevelVolume;
+        set
+        {
+            if (_autoLevelVolume == value)
+            {
+                return;
+            }
+            _autoLevelVolume = value;
+            ApplyVoiceBoost();
+        }
+    }
+
     public bool VoiceBoost
     {
         get => _voiceBoost;
@@ -497,9 +512,18 @@ internal sealed class MpvEngine : IPlaybackEngine
         string centre = _voiceSurround
             ? "pan=stereo|FL=1.0*c2+0.22*c0+0.1*c4|FR=1.0*c2+0.22*c1+0.1*c5,"
             : string.Empty;
-        Set("af", _voiceBoost
-            ? $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(nr)}:nf=-40:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]"
-            : string.Empty);
+        if (_voiceBoost)
+        {
+            Set("af", $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(nr)}:nf=-40:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]");
+        }
+        else if (_autoLevelVolume)
+        {
+            Set("af", "lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=20:s=6,alimiter=limit=0.95]");
+        }
+        else
+        {
+            Set("af", string.Empty);
+        }
     }
 
     private bool _voiceSurround;

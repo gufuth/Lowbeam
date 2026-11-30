@@ -85,6 +85,52 @@ internal static partial class LocalLlmTranslationService
             ?? string.Empty;
     }
 
+    internal static async Task<string> SummarizeTranscriptAsync(
+        string transcriptText,
+        string mediaName,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(transcriptText))
+        {
+            return "No transcript text available to summarize yet.";
+        }
+
+        string trimmed = transcriptText.Length > 12_000
+            ? transcriptText[..12_000] + "\n..."
+            : transcriptText;
+
+        return await RunWithLlamaServerAsync(
+            "Summarize recording (Local AI)",
+            mediaName,
+            async (http, ctx, jobToken) =>
+            {
+                ctx.ReportProgress(35, "Summarizing transcript locally…");
+                var payload = new
+                {
+                    model = "local",
+                    temperature = 0.2,
+                    max_tokens = 1024,
+                    messages = new[]
+                    {
+                        new { role = "system", content = "You summarize audio/video transcripts in clear, plain English: 1 brief overview sentence followed by 3 to 6 concise bullet points." },
+                        new { role = "user", content = "Summarize this recording transcript:\n\n" + trimmed }
+                    }
+                };
+                using StringContent content = new(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+                using HttpResponseMessage response = await http.PostAsync("/v1/chat/completions", content, jobToken).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                string json = await response.Content.ReadAsStringAsync(jobToken).ConfigureAwait(false);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                ctx.ReportProgress(100, "Done");
+                return doc.RootElement
+                    .GetProperty("choices")[0]
+                    .GetProperty("message")
+                    .GetProperty("content")
+                    .GetString()?.Trim() ?? "No summary generated.";
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
     internal static async Task<string> TranslateSrtAsync(
         string srtText,
         string mediaName,
@@ -97,15 +143,61 @@ internal static partial class LocalLlmTranslationService
             return srtText;
         }
 
+        return await RunWithLlamaServerAsync(
+            "Translate subtitles to English",
+            mediaName,
+            async (http, ctx, jobToken) =>
+            {
+                ctx.ReportProgress(5, "Starting local Gemma translator…");
+                progress?.Invoke(5, "Starting local Gemma translator…");
+
+                List<TimedTextCue> translatedCues = new(doc.Cues.Count);
+                int total = doc.Cues.Count;
+                for (int offset = 0; offset < total; offset += DefaultBatchSize)
+                {
+                    jobToken.ThrowIfCancellationRequested();
+                    int count = Math.Min(DefaultBatchSize, total - offset);
+                    IReadOnlyList<TimedTextCue> batch = doc.Cues.Skip(offset).Take(count).ToList();
+                    IReadOnlyList<string> priorContext = doc.Cues
+                        .Skip(Math.Max(0, offset - ContextLines))
+                        .Take(Math.Min(ContextLines, offset))
+                        .Select(c => c.Text.Replace('\n', ' '))
+                        .ToList();
+
+                    IReadOnlyList<string> translatedTexts = await TranslateBatchWithFallbackAsync(
+                        http, batch, priorContext, jobToken).ConfigureAwait(false);
+
+                    for (int j = 0; j < count; j++)
+                    {
+                        translatedCues.Add(batch[j] with { Text = translatedTexts[j] });
+                    }
+
+                    double pct = 10 + (88.0 * (offset + count) / total);
+                    string msg = $"Translated {offset + count} of {total} cues";
+                    ctx.ReportProgress(pct, msg);
+                    progress?.Invoke(pct, msg);
+                }
+
+                return BuildSrt(translatedCues);
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<T> RunWithLlamaServerAsync<T>(
+        string jobTitle,
+        string mediaName,
+        Func<HttpClient, GpuJobContext, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken)
+    {
         string serverExe = FindLlamaServer();
         string modelPath = FindTranslationModel();
         if (string.IsNullOrEmpty(serverExe) || string.IsNullOrEmpty(modelPath))
         {
-            throw new InvalidOperationException("Local LLM translation requires llama-server.exe and a Gemma GGUF model.");
+            throw new InvalidOperationException("Local LLM requires llama-server.exe and a Gemma GGUF model.");
         }
 
         return await GpuJobCoordinator.Shared.EnqueueAsync(
-            "Translate subtitles to English",
+            jobTitle,
             mediaName,
             async (ctx, jobToken) =>
             {
@@ -147,44 +239,14 @@ internal static partial class LocalLlmTranslationService
 
                 try
                 {
-                    ctx.ReportProgress(5, "Starting local Gemma translator…");
-                    progress?.Invoke(5, "Starting local Gemma translator…");
-
+                    ctx.ReportProgress(5, "Starting local Gemma model…");
                     using HttpClient http = new()
                     {
                         BaseAddress = new Uri($"http://127.0.0.1:{port}"),
                         Timeout = TimeSpan.FromMinutes(3)
                     };
                     await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
-
-                    List<TimedTextCue> translatedCues = new(doc.Cues.Count);
-                    int total = doc.Cues.Count;
-                    for (int offset = 0; offset < total; offset += DefaultBatchSize)
-                    {
-                        jobToken.ThrowIfCancellationRequested();
-                        int count = Math.Min(DefaultBatchSize, total - offset);
-                        IReadOnlyList<TimedTextCue> batch = doc.Cues.Skip(offset).Take(count).ToList();
-                        IReadOnlyList<string> priorContext = doc.Cues
-                            .Skip(Math.Max(0, offset - ContextLines))
-                            .Take(Math.Min(ContextLines, offset))
-                            .Select(c => c.Text.Replace('\n', ' '))
-                            .ToList();
-
-                        IReadOnlyList<string> translatedTexts = await TranslateBatchWithFallbackAsync(
-                            http, batch, priorContext, jobToken).ConfigureAwait(false);
-
-                        for (int j = 0; j < count; j++)
-                        {
-                            translatedCues.Add(batch[j] with { Text = translatedTexts[j] });
-                        }
-
-                        double pct = 10 + (88.0 * (offset + count) / total);
-                        string msg = $"Translated {offset + count} of {total} cues";
-                        ctx.ReportProgress(pct, msg);
-                        progress?.Invoke(pct, msg);
-                    }
-
-                    return BuildSrt(translatedCues);
+                    return await work(http, ctx, jobToken).ConfigureAwait(false);
                 }
                 finally
                 {

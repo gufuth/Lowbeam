@@ -234,7 +234,10 @@ internal static class Program
             ("JobRow allows cancel when queued", JobRowAllowsCancelWhenQueued),
             ("SubtitleCleaner drops repetition loops", SubtitleCleanerDropsRepetitionLoops),
             ("ExifStripService strips JPEG and PNG metadata losslessly", ExifStripServiceStripsJpegAndPngMetadataLosslessly),
-            ("ZoomBoxMath maps region and clamps bounds", ZoomBoxMathMapsRegionAndClampsBounds)
+            ("ZoomBoxMath maps region and clamps bounds", ZoomBoxMathMapsRegionAndClampsBounds),
+            ("MasterDesignV3 XAML tokens and layout contract", MasterDesignV3XamlTokensAndLayoutContract),
+            ("LocalTranscriptionOptions supports independent language and translate", LocalTranscriptionOptionsSupportsIndependentLanguageAndTranslate),
+            ("WaveformService extracts normalized peaks", WaveformServiceExtractsNormalizedPeaks)
         ];
         int failures = 0;
         foreach ((string name, Action test) in tests)
@@ -1745,6 +1748,63 @@ internal static class Program
             _ = (gotCx, gotCy);
         }
     }
+
+    private static void MasterDesignV3XamlTokensAndLayoutContract()
+    {
+        string xamlPath = Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml");
+        string xaml = File.ReadAllText(xamlPath);
+        foreach (string token in new[] { "#120E0C", "#1B1512", "#30251F", "#E6BC6A", "#5EA8DC", "#52C48A", "#E06B58" })
+        {
+            Require(xaml.Contains(token, StringComparison.OrdinalIgnoreCase), $"Missing v3 token {token}");
+        }
+        Require(!xaml.Contains("#5fd0d6", StringComparison.OrdinalIgnoreCase), "Neon cyan #5fd0d6 must not exist in MainWindow.xaml");
+        Require(xaml.Contains("<ColumnDefinition x:Name=\"RailColumn\" Width=\"72\"", StringComparison.Ordinal), "Left RailColumn must be 72px");
+        Require(xaml.Contains("<ColumnDefinition x:Name=\"DrawerColumn\" Width=\"332\"", StringComparison.Ordinal), "Right DrawerColumn must be 332px");
+        Require(xaml.Contains("x:Name=\"GpuStatusBarButton\"", StringComparison.Ordinal), "Missing GpuStatusBarButton");
+        int gpuIdx = xaml.IndexOf("x:Name=\"GpuStatusBarButton\"", StringComparison.Ordinal);
+        string gpuSnippet = xaml.Substring(gpuIdx, Math.Min(600, xaml.Length - gpuIdx));
+        Require(gpuSnippet.Contains("CornerRadius=\"6\"", StringComparison.Ordinal), "GpuStatusBarButton must use rectangular CornerRadius=6");
+        foreach (string requiredName in new[]
+        {
+            "InspectorTabLook", "InspectorTabAudioSubs", "InspectorTabCutAi", "InspectorTabFrame",
+            "PicturesStage", "SoundStage", "CommandPaletteOverlay", "JobsDrawer"
+        })
+        {
+            Require(xaml.Contains($"x:Name=\"{requiredName}\"", StringComparison.Ordinal), $"Missing required v3 element {requiredName}");
+        }
+    }
+
+    private static void LocalTranscriptionOptionsSupportsIndependentLanguageAndTranslate()
+    {
+        LocalTranscriptionOptions opts = new(
+            LocalTranscriptionLanguage.French,
+            SoundCaptions: true,
+            TranslateToEnglishFlag: true);
+        Require(opts.WhisperLanguage == "fr", $"Expected WhisperLanguage=fr, got {opts.WhisperLanguage}");
+        Require(opts.TranslateToEnglish, "Expected TranslateToEnglish=true");
+    }
+
+    private static void WaveformServiceExtractsNormalizedPeaks() => WithTestRoot(root =>
+    {
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        Require(ffmpeg.Ready, "FFmpeg required for waveform extraction test");
+        string wavPath = Path.Combine(root, "tone.wav");
+        using (Process p = Process.Start(new ProcessStartInfo
+        {
+            FileName = ffmpeg.FfmpegPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            Arguments = $"-hide_banner -loglevel error -y -f lavfi -i sine=frequency=440:duration=1.5 \"{wavPath}\""
+        })!)
+        {
+            p.WaitForExit(10_000);
+            Require(p.ExitCode == 0 && File.Exists(wavPath), "Failed to synthesize test WAV");
+        }
+        double[] peaks = WaveformService.ExtractPeaksAsync(wavPath, 64).GetAwaiter().GetResult();
+        Require(peaks.Length == 64, $"Expected 64 peaks, got {peaks.Length}");
+        Require(peaks.All(v => v >= 0.0 && v <= 1.0), "Peaks out of [0..1] range");
+        Require(peaks.Max() > 0.5, "Expected strong normalized signal in test tone");
+    });
 
     private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)
     {

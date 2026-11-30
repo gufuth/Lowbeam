@@ -18,6 +18,7 @@ public partial class MainWindow
     private const double ControlsHideAfterSeconds = 2.5;
 
     private bool _fullscreen;
+    private bool _focusMode;
     private Rect _restoreBounds;
     private WindowState _restoreState;
     private DispatcherTimer? _fullscreenTimer;
@@ -36,6 +37,18 @@ public partial class MainWindow
     private static extern nint GetForegroundWindow();
 
     private void FullscreenButton_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);
+
+    private void FocusModeButton_Click(object sender, RoutedEventArgs e) => ToggleFocusMode();
+
+    private void ToggleFocusMode()
+    {
+        _focusMode = !_focusMode;
+        _lastMove = DateTime.UtcNow;
+        FocusModeButton.Foreground = _focusMode
+            ? (Brush)FindResource("PrimaryBrush")
+            : (Brush)FindResource("MutedTextBrush");
+        ActionStatusText.Text = _focusMode ? "Focus mode on (controls auto-hide)" : "Focus mode off (calm docked controls)";
+    }
 
     private void SetFullscreen(bool on)
     {
@@ -84,9 +97,9 @@ public partial class MainWindow
             Topmost = false;
             TitleBar.Visibility = Visibility.Visible;
             RailBar.Visibility = Visibility.Visible;
-            TitleRow.Height = new GridLength(52);
-            RailColumn.Width = new GridLength(78);
-            TransportRow.Height = new GridLength(124);
+            TitleRow.Height = new GridLength(48);
+            RailColumn.Width = new GridLength(72);
+            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
             MinWidth = 900;
             MinHeight = 620;
             Left = _restoreBounds.Left;
@@ -156,17 +169,24 @@ public partial class MainWindow
             _lastMove = DateTime.UtcNow;
         }
 
-        // While a video plays and the mouse is still, the side rail and bottom controls step
-        // away so the picture gets the whole window. Any mouse movement brings them back.
-        double hideAfter = _fullscreen ? ControlsHideAfterSeconds : 4;
+        // Calm Docked Controls: always visible in windowed mode; auto-hide ONLY in Fullscreen (F11) or Focus Mode (Tab).
+        if (!_fullscreen && !_focusMode)
+        {
+            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
+            RailColumn.Width = new GridLength(72);
+            RailBar.Visibility = Visibility.Visible;
+            return;
+        }
+
+        double hideAfter = ControlsHideAfterSeconds;
         bool idle = (DateTime.UtcNow - _lastMove).TotalSeconds > hideAfter
             && System.Windows.Input.Mouse.Captured is null;
         bool playing = _lastReport?.Status == ProbeStatus.Ready && _videoPlaying && !AnyScreenOpen && _engine?.Read()?.IsPlaying == true;
         bool hide = idle && playing;
-        TransportRow.Height = new GridLength(hide ? 0 : 124);
+        TransportRow.Height = new GridLength(hide || _activeMode == AppMode.Pictures ? 0 : 108);
         if (!_fullscreen)
         {
-            RailColumn.Width = new GridLength(hide ? 0 : 78);
+            RailColumn.Width = new GridLength(hide ? 0 : 72);
             RailBar.Visibility = hide ? Visibility.Collapsed : Visibility.Visible;
         }
     }

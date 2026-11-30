@@ -1,8 +1,19 @@
 # Lowbeam v2 — Operational Status
 
 ## Current Phase
-- **Phase 3 (Complete — Pending Adversarial Review):** Optimized `DarkIR` (raw `ffmpeg` pipes + BF16 + GPU `black_point` + `h264_nvenc`), `BiRefNet`/ONNX CUDA cutout, `Restormer` both tasks (`Real_Denoising` & `Motion_Deblurring`), `ArtCNN`/`Anime4K` GLSL shaders + `Spandrel`, `LaMa` inpaint, lossless binary EXIF/GPS strip, interactive `ZoomBoxOverlay` `Popup`, and `BeforeAfterSlider`.
-- **Next:** Phase 3 Adversarial Review → Phase 4 (Master Design v3 3-Mode UI Shell: `Watch · Pictures · Sound`, `Ctrl+K` command palette, unified Trim + transcript cut, rectangular `6px`-radius GPU/Jobs card).
+- **Phase 4 (Complete & Adversarially Reviewed):** Master Design v3 3-Mode UI Shell (`Watch · Pictures · Sound`), Espresso/Gold/Steel-Blue/Sage functional tokens (zero pink, zero neon cyan), single-row TitleBar with Low-Beam Headlight vector logo + `Ctrl+K` Command Palette, `72px` Left Mode Rail, strictly docked `332px` Right Inspector (`Look | Audio & Subs | Cut & AI | Frame`, `PicturesInspectorPanel`, `SoundInspectorPanel`, `JobsDrawer`, rectangular `6px`-radius `GpuStatusBarButton` — zero `HwndHost` airspace bugs), unified Trim + highlight-text clip cut, real Pictures Mode (`BeforeAfterSlider`, filmstrip, 7 AI tools + `LaMa` brush erase + EXIF strip), real Sound Mode (`WaveformControl`, Voices/Music/Singing/Noise toggles, synced transcript + local Gemma translation + AI Summary), and Calm Docked Controls.
+- **Next:** **Phase 5 — Hidden Gems (`ProPainter`, `SigLIP 2`, `Resemble Enhance`) & Default Player Cutover**.
+
+## Verified Checks (Phase 4 & Phase 3 Audit Fixes)
+- **Phase 3 Audit Fixes (`e77095d`):** `ZoomBoxOverlay` owner window `LocationChanged` tracking, `SyncZoomUi` -> `ZoomBoxOverlay` sync, `UpdateVideoStageVisibility` hiding `ZoomBoxOverlay` on overlay/mode switch, `darkir_fast.py` background stderr drain threads, and WebP RIFF `EXIF`/`XMP ` stripping test.
+- `dotnet build Lowbeam.slnx`: **0 warnings, 0 errors** (.NET SDK `10.0.404`).
+- `Lowbeam.AcceptanceTests.exe`: `51/63` passed (all 13 Phase 1–4 tests + `workbench accessibility metadata` PASS, including `MasterDesignV3XamlTokensAndLayoutContract`, `LocalTranscriptionOptionsSupportsIndependentLanguageAndTranslate`, and `WaveformServiceExtractsNormalizedPeaks`).
+- **Live `scripts/verify_phase4.py` (`.venv-vision`, exit `0`):**
+  - `Watch Mode (MP4)`: `hwnd=0x1411812`, `1280x800` & `900x620` responsive PASS.
+  - `Pictures Mode (JPG)`: `hwnd=0x2df1010`, `1280x800` & `900x620` responsive PASS.
+  - `Sound Mode (WAV)`: `hwnd=0x61754`, `1280x800` & `900x620` responsive PASS.
+  - `lama_inpaint.py` resized `640x360` RGBA mask onto `1280x720` image PASS.
+  - `nvidia-smi --query-compute-apps`: `0 MB` idle compute VRAM confirmed.
 
 ## Verified Checks (Phase 3)
 - `dotnet build Lowbeam.slnx`: **0 warnings, 0 errors** (.NET SDK `10.0.404`).

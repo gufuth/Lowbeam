@@ -5,10 +5,12 @@ internal interface IPlaybackEngine : IDisposable
 {
     bool HasMedia { get; }
     bool VoiceBoost { get; set; }
+    bool AutoLevelVolume { get => false; set { } }
     /// <summary>How strong the voice boost is, 0 to 100.</summary>
     double VoiceAmount { get; set; }
     /// <summary>Applies live picture tuning while the film plays. Returns false when this engine cannot.</summary>
     bool SetPicture(PictureLook look);
+    string? SetUpscaleMode(string mode) => null;
     /// <summary>Turns NVIDIA RTX Video Super Resolution on or off. Returns a plain-words note when it cannot run.</summary>
     string? SetRtx(bool on);
     /// <summary>True only when the video filter is really in place and the decoder is feeding it.</summary>

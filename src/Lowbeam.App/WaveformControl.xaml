@@ -1,0 +1,15 @@
+<UserControl x:Class="Lowbeam.App.WaveformControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent"
+             ClipToBounds="True">
+    <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="14,12">
+        <Grid x:Name="WaveGrid" Cursor="Hand"
+              SizeChanged="WaveGrid_SizeChanged"
+              MouseLeftButtonDown="WaveGrid_MouseLeftButtonDown"
+              MouseMove="WaveGrid_MouseMove"
+              MouseLeftButtonUp="WaveGrid_MouseLeftButtonUp">
+            <Canvas x:Name="WaveCanvas" Background="Transparent" />
+        </Grid>
+    </Border>
+</UserControl>

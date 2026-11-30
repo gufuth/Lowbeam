@@ -20,7 +20,7 @@ public partial class MainWindow
         EnhFramePanel.Visibility = clip ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhCartoonButton, EnhVoicesButton, EnhStemsButton, EnhCleanButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhCartoonButton, EnhVoicesButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
 
     private EnhanceTool? ToolFor(Button button) =>
         EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == (button.Tag as string));

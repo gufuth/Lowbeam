@@ -57,10 +57,10 @@ public sealed class JobRow : INotifyPropertyChanged
 
     public Brush StateBrush => State switch
     {
-        "done" => new SolidColorBrush(Color.FromRgb(0x8f, 0xbf, 0x8f)),
-        "failed" => new SolidColorBrush(Color.FromRgb(0xe0, 0x7a, 0x6a)),
-        "stopped" => new SolidColorBrush(Color.FromRgb(0xb0, 0x9a, 0x82)),
-        _ => new SolidColorBrush(Color.FromRgb(0x5f, 0xd0, 0xd6)),
+        "done" => new SolidColorBrush(Color.FromRgb(0x52, 0xC4, 0x8A)),
+        "failed" => new SolidColorBrush(Color.FromRgb(0xE0, 0x6B, 0x58)),
+        "stopped" => new SolidColorBrush(Color.FromRgb(0xA8, 0x99, 0x8B)),
+        _ => new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC)),
     };
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -109,8 +109,27 @@ public partial class MainWindow
     private void RefreshJobsTray()
     {
         int running = _jobs.Count(j => j.State is "working" or "queued");
-        JobsTray.Visibility = _jobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         JobsHeader.Text = running == 0 ? "Jobs · all finished" : $"Jobs · {running} active";
+        if (running > 0 && _jobs.FirstOrDefault(j => j.State is "working" or "queued") is { } active)
+        {
+            GpuStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC));
+            GpuStatusText.Text = $"GPU Active · {active.Name}";
+        }
+        else
+        {
+            GpuStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x52, 0xC4, 0x8A));
+            GpuStatusText.Text = "GPU Idle · 0 MB VRAM";
+        }
+        string arrow = JobsDrawer.Visibility == Visibility.Visible ? "▾" : "▴";
+        GpuJobsCountText.Text = $"Jobs ({_jobs.Count}) {arrow}";
+    }
+
+    private void GpuStatusBar_Click(object sender, RoutedEventArgs e)
+    {
+        JobsDrawer.Visibility = JobsDrawer.Visibility == Visibility.Visible
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        RefreshJobsTray();
     }
 
     /// <summary>Adds a working line at the top. Call from the UI thread.</summary>

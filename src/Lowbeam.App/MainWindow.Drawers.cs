@@ -49,15 +49,8 @@ public partial class MainWindow
 
     private void ToolsRailButton_Click(object sender, RoutedEventArgs e)
     {
-        if (SideDrawer.Visibility == Visibility.Visible && ToolsOpen)
-        {
-            CloseTools();
-            return;
-        }
-
         CloseOtherScreensForDrawer();
-        ShowOnlyDrawerCard(ToolsCard);
-        SetDrawerOpen(true);
+        SelectWatchInspectorTab(InspectorTabCutAi);
         _picLoading = true;
         PicVoices.Value = _voiceBoost ? (_engine?.VoiceAmount ?? 100) : 0;
         _picLoading = false;
@@ -68,13 +61,12 @@ public partial class MainWindow
             ResetEnhButtons();
         }
 
-        ActionStatusText.Text = "Make it better";
+        ActionStatusText.Text = "Cut & AI";
     }
 
     private void CloseTools()
     {
         HideSplitCards();
-        QueueCard.Visibility = Visibility.Visible;
         SetDrawerOpen(false);
     }
 
@@ -84,16 +76,9 @@ public partial class MainWindow
 
     private void TurnRailButton_Click(object sender, RoutedEventArgs e)
     {
-        if (SideDrawer.Visibility == Visibility.Visible && TurnOpen)
-        {
-            CloseTurn();
-            return;
-        }
-
         CloseOtherScreensForDrawer();
-        ShowOnlyDrawerCard(TurnCard);
-        SetDrawerOpen(true);
-        ActionStatusText.Text = "Turn and flip";
+        SelectWatchInspectorTab(InspectorTabFrame);
+        ActionStatusText.Text = "Frame & Zoom";
     }
 
     private void CloseTurn()

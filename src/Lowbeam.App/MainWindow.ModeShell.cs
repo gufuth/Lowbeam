@@ -1,0 +1,264 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Lowbeam.App;
+
+public partial class MainWindow
+{
+    private enum AppMode { Watch, Pictures, Sound }
+
+    private AppMode _activeMode = AppMode.Watch;
+    private bool _inspectorOpen = true;
+    private bool _translateToEnglish = File.Exists(TranslateToEnglishFlag);
+    private bool _soundCuesEnabled = !File.Exists(SoundCuesOffFlag);
+
+    private static readonly string TranslateToEnglishFlag = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "subtitles-translate-en.on");
+
+    private static readonly string SoundCuesOffFlag = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "subtitles-sound-cues.off");
+
+    private void InitModeShell()
+    {
+        WatchAutoSubsToggle.IsChecked = _autoSubtitles;
+        WatchTranslateToggle.IsChecked = _translateToEnglish;
+        WatchSoundCuesToggle.IsChecked = _soundCuesEnabled;
+        WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+        WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
+        WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+        SyncSpokenLangCombo();
+    }
+
+    private void SyncSpokenLangCombo()
+    {
+        if (WatchSpokenLangCombo is null)
+        {
+            return;
+        }
+        string targetTag = _transcriptionLanguage == LocalTranscriptionLanguage.Translate
+            ? "Auto"
+            : _transcriptionLanguage.ToString();
+        foreach (ComboBoxItem item in WatchSpokenLangCombo.Items.OfType<ComboBoxItem>())
+        {
+            if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+            {
+                WatchSpokenLangCombo.SelectedItem = item;
+                break;
+            }
+        }
+    }
+
+    private void SwitchMode(AppMode mode)
+    {
+        _activeMode = mode;
+        WatchModeRailButton.Tag = mode == AppMode.Watch ? "Active" : null;
+        PicturesModeRailButton.Tag = mode == AppMode.Pictures ? "Active" : null;
+        SoundModeRailButton.Tag = mode == AppMode.Sound ? "Active" : null;
+
+        CloseLibrary();
+        CloseHistory();
+        CloseScenes();
+        CloseTranscript();
+        CloseSettings();
+        CloseCommandPalette();
+
+        QueueCard.Visibility = Visibility.Collapsed;
+        WatchInspectorPanel.Visibility = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+        PicturesInspectorPanel.Visibility = mode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
+        SoundInspectorPanel.Visibility = mode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
+        WatchQuickActionsPanel.Visibility = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+
+        PicturesStage.Visibility = mode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
+        SoundStage.Visibility = mode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_fullscreen && !_focusMode)
+        {
+            TransportRow.Height = mode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
+        }
+
+        UpdateVideoStageVisibility();
+        UpdateTopBarFilename();
+        EnsureModeDrawerVisible();
+    }
+
+    private void EnsureModeDrawerVisible()
+    {
+        if (!_inspectorOpen)
+        {
+            return;
+        }
+        DrawerColumn.Width = new GridLength(332);
+        SideDrawer.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateTopBarFilename()
+    {
+        if (_activeMode == AppMode.Pictures && _currentPicturePath is { } pic)
+        {
+            TopBarFilenameText.Text = Path.GetFileName(pic);
+        }
+        else if (_ownedMediaPath is { } media)
+        {
+            TopBarFilenameText.Text = Path.GetFileName(media);
+        }
+        else
+        {
+            TopBarFilenameText.Text = "No file open";
+        }
+    }
+
+    private void WatchModeRailButton_Click(object sender, RoutedEventArgs e) => SwitchMode(AppMode.Watch);
+
+    private void PicturesModeRailButton_Click(object sender, RoutedEventArgs e) => SwitchMode(AppMode.Pictures);
+
+    private void SoundModeRailButton_Click(object sender, RoutedEventArgs e)
+    {
+        SwitchMode(AppMode.Sound);
+        if (_ownedMediaPath is { } media && File.Exists(media))
+        {
+            _ = LoadSoundStageForMediaAsync(media);
+        }
+    }
+
+    private void ToggleInspector_Click(object sender, RoutedEventArgs e)
+    {
+        _inspectorOpen = !_inspectorOpen;
+        SetDrawerOpen(_inspectorOpen);
+        ToggleInspectorButton.ToolTip = _inspectorOpen ? "Hide right inspector panel" : "Show right inspector panel";
+    }
+
+    private void CloseQueueDrawer_Click(object sender, RoutedEventArgs e)
+    {
+        QueueCard.Visibility = Visibility.Collapsed;
+        WatchInspectorPanel.Visibility = _activeMode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+        PicturesInspectorPanel.Visibility = _activeMode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
+        SoundInspectorPanel.Visibility = _activeMode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void WatchInspectorTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (LookTabContent is null || AudioSubsTabContent is null || CutAiTabContent is null || FrameTabContent is null)
+        {
+            return;
+        }
+
+        LookTabContent.Visibility = InspectorTabLook.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        AudioSubsTabContent.Visibility = InspectorTabAudioSubs.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        CutAiTabContent.Visibility = InspectorTabCutAi.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        FrameTabContent.Visibility = InspectorTabFrame.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+
+        if (InspectorTabFrame.IsChecked == true)
+        {
+            EnsureZoomBox();
+            _ = RefreshZoomStillAsync();
+            SyncZoomUi();
+        }
+        else if (FrameZoomBoxToggle.IsChecked != true)
+        {
+            _zoomBoxOverlay?.Hide();
+        }
+    }
+
+    private void SelectWatchInspectorTab(RadioButton tab)
+    {
+        SwitchMode(AppMode.Watch);
+        tab.IsChecked = true;
+        SetDrawerOpen(true);
+    }
+
+    private void WatchAutoSubsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool want = WatchAutoSubsToggle.IsChecked == true;
+        if (want != _autoSubtitles)
+        {
+            AutoSubtitlesButton_Click(AutoSubtitlesButton, new RoutedEventArgs());
+        }
+    }
+
+    private void WatchSpokenLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || WatchSpokenLangCombo.SelectedItem is not ComboBoxItem { Tag: string tag })
+        {
+            return;
+        }
+        if (Enum.TryParse(tag, out LocalTranscriptionLanguage lang) && lang != _transcriptionLanguage)
+        {
+            _transcriptionLanguage = lang;
+            SaveSubtitleLanguage(lang);
+            SyncLanguageMenus();
+            if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+            {
+                RegenerateSubtitles($"Language set to {new LocalTranscriptionOptions(lang).LanguageLabel}: updating subtitles…");
+            }
+        }
+    }
+
+    private void WatchTranslateToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _translateToEnglish = WatchTranslateToggle.IsChecked == true;
+        SetFlag(TranslateToEnglishFlag, _translateToEnglish);
+        if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles(_translateToEnglish
+                ? "Translating subtitles to English locally…"
+                : "Switched back to original spoken language subtitles…");
+        }
+    }
+
+    private void WatchSoundCuesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _soundCuesEnabled = WatchSoundCuesToggle.IsChecked == true;
+        SetFlag(SoundCuesOffFlag, !_soundCuesEnabled);
+        if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles(_soundCuesEnabled
+                ? "Sound cues [Music, Footsteps] enabled: updating subtitles…"
+                : "Sound cues turned off: updating subtitles…");
+        }
+    }
+
+    private async void WatchRemoveMusicToggle_Click(object sender, RoutedEventArgs e)
+    {
+        await ToggleStemAsync(voice: false);
+        WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+    }
+
+    private void WatchRemoveNoiseToggle_Click(object sender, RoutedEventArgs e)
+    {
+        Enh_Click(EnhVoicesButton, new RoutedEventArgs());
+        WatchRemoveNoiseToggle.IsChecked = false;
+    }
+
+    private void LiveUpscaler_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine is null || sender is not Button { Tag: string mode })
+        {
+            return;
+        }
+        string? status = _engine.SetUpscaleMode(mode);
+        ActionStatusText.Text = status ?? $"Live upscaler: {mode}";
+    }
+
+    private void FrameZoomBoxToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = FrameZoomBoxToggle.IsChecked == true;
+        if (show && _embedded && _activeMode == AppMode.Watch && !AnyScreenOpen)
+        {
+            EnsureZoomBoxOverlay();
+            _zoomBoxOverlay?.Show(_zTargetZoom > 1.001 ? _zTargetZoom : 2.0, _zTargetCx, _zTargetCy);
+            if (_zTargetZoom <= 1.001)
+            {
+                ZoomTo(2.0, 0.5, 0.5, glide: false);
+            }
+        }
+        else
+        {
+            _zoomBoxOverlay?.Hide();
+        }
+    }
+}

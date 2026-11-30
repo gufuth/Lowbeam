@@ -43,14 +43,14 @@ public partial class MainWindow
     private PictureLook CurrentLook => new(
         PicShadows.Value, PicBrightness.Value, PicContrast.Value, PicColour.Value, PicGrain.Value, PicSharp.Value, PicBanding.Value, PicClarity.Value);
 
-    private bool PictureOpen => PictureCard.Visibility == Visibility.Visible;
+    private bool PictureOpen => LookTabContent.Visibility == Visibility.Visible;
 
     private void ShowPictureCard(bool show)
     {
-        PictureCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        ZoomCard.Visibility = Visibility.Collapsed;
-        HideSplitCards();
-        QueueCard.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        if (show)
+        {
+            SelectWatchInspectorTab(InspectorTabLook);
+        }
         PictureRailButton.Tag = show ? "Active" : null;
     }
 
@@ -58,12 +58,6 @@ public partial class MainWindow
 
     private void TogglePicture()
     {
-        if (SideDrawer.Visibility == Visibility.Visible && PictureOpen)
-        {
-            ClosePicture();
-            return;
-        }
-
         CloseLibrary();
         CloseHistory();
         CloseScenes();

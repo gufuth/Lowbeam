@@ -166,21 +166,30 @@ public partial class MainWindow
         try
         {
             double clipSeconds = (range.End - range.Start) / 1000d;
+            bool exact = CutExactBox.IsChecked == true;
             int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
                 "Trim clip",
                 Path.GetFileName(media),
                 async (ctx, ct) =>
                 {
-                    string[] args =
-                    [
-                        "-hide_banner", "-loglevel", "error", "-stats", "-n",
-                        "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                        "-i", media,
-                        "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                        output
-                    ];
+                    string[] args = exact
+                        ? [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
+                            "-i", media,
+                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                            output
+                        ]
+                        : [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
+                            "-i", media,
+                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                            "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
+                            output
+                        ];
                     return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
                         ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Trimming…", ct);
                 });
