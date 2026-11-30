@@ -183,6 +183,35 @@ internal static partial class TimedTextService
             ignoredBlocks);
     }
 
+    internal static TimedTextDocument ParseSubRipText(string text)
+    {
+        string normalized = (text ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        List<TimedTextCue> cues = [];
+        int ignoredBlocks = 0;
+        foreach (string block in SplitBlocks(normalized))
+        {
+            if (!TryParseBlock(block, cues.Count + 1, out TimedTextCue? cue) || cue is null)
+            {
+                ignoredBlocks++;
+                continue;
+            }
+            cues.Add(cue);
+        }
+
+        TimedTextCue[] ordered = cues
+            .OrderBy(c => c.StartMilliseconds)
+            .ThenBy(c => c.EndMilliseconds)
+            .Select((c, i) => c with { Ordinal = i + 1 })
+            .ToArray();
+        return new TimedTextDocument(
+            string.Empty,
+            TimedTextFormat.SubRip,
+            normalized.Length,
+            DateTimeOffset.UtcNow,
+            ordered,
+            ignoredBlocks);
+    }
+
     internal static IReadOnlyList<TimedTextSearchHit> Search(
         TimedTextDocument document,
         string? query,

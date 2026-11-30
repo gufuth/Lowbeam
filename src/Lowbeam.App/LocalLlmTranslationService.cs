@@ -1,0 +1,403 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Lowbeam.App;
+
+/// <summary>
+/// Stage 2 local LLM subtitle translation via ephemeral CUDA llama-server.exe.
+/// Spawns on demand inside GpuJobCoordinator, translates in numbered batches of 30 cues with
+/// 3-line prior context, validates 1:1 cue count/timestamps, and kills llama-server.exe immediately
+/// on completion or cancellation (strict 0 MB idle VRAM/RAM).
+/// </summary>
+internal static partial class LocalLlmTranslationService
+{
+    private const int DefaultBatchSize = 30;
+    private const int ContextLines = 3;
+
+    internal static string FindLlamaServer()
+    {
+        string? env = Environment.GetEnvironmentVariable("LOWBEAM_LLAMA_SERVER");
+        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env))
+        {
+            return env;
+        }
+
+        string backendsRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            ".lmstudio",
+            "extensions",
+            "backends");
+        if (!Directory.Exists(backendsRoot))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(backendsRoot, "llama-server.exe", SearchOption.AllDirectories)
+                .OrderByDescending(p => p.Contains("cuda", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault() ?? string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return string.Empty;
+        }
+    }
+
+    internal static string FindTranslationModel()
+    {
+        string? env = Environment.GetEnvironmentVariable("LOWBEAM_LLM_MODEL");
+        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env))
+        {
+            return env;
+        }
+
+        string[] roots =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".lmstudio", "models"),
+            @"G:\AI\Models"
+        ];
+
+        List<string> ggufs = [];
+        foreach (string root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            try
+            {
+                ggufs.AddRange(Directory.EnumerateFiles(root, "*.gguf", SearchOption.AllDirectories)
+                    .Where(p => !Path.GetFileName(p).StartsWith("mmproj", StringComparison.OrdinalIgnoreCase)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return ggufs.FirstOrDefault(p => p.Contains("translategemma", StringComparison.OrdinalIgnoreCase))
+            ?? ggufs.FirstOrDefault(p => p.Contains("gemma-4-12B", StringComparison.OrdinalIgnoreCase))
+            ?? ggufs.FirstOrDefault(p => p.Contains("gemma", StringComparison.OrdinalIgnoreCase))
+            ?? string.Empty;
+    }
+
+    internal static async Task<string> TranslateSrtAsync(
+        string srtText,
+        string mediaName,
+        Action<double, string>? progress,
+        CancellationToken cancellationToken)
+    {
+        TimedTextDocument doc = TimedTextService.ParseSubRipText(srtText);
+        if (doc.Cues.Count == 0)
+        {
+            return srtText;
+        }
+
+        string serverExe = FindLlamaServer();
+        string modelPath = FindTranslationModel();
+        if (string.IsNullOrEmpty(serverExe) || string.IsNullOrEmpty(modelPath))
+        {
+            throw new InvalidOperationException("Local LLM translation requires llama-server.exe and a Gemma GGUF model.");
+        }
+
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Translate subtitles to English",
+            mediaName,
+            async (ctx, jobToken) =>
+            {
+                int port = GetFreeTcpPort();
+                ProcessStartInfo psi = new()
+                {
+                    FileName = serverExe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    WorkingDirectory = Path.GetDirectoryName(serverExe) ?? string.Empty
+                };
+                foreach (string arg in new[]
+                {
+                    "-m", modelPath,
+                    "--host", "127.0.0.1",
+                    "--port", port.ToString(CultureInfo.InvariantCulture),
+                    "-ngl", "99",
+                    "-c", "8192",
+                    "-ctk", "q8_0",
+                    "-ctv", "q8_0",
+                    "-fa", "on",
+                    "--reasoning-budget", "0",
+                    "--no-webui"
+                })
+                {
+                    psi.ArgumentList.Add(arg);
+                }
+
+                using Process server = new() { StartInfo = psi };
+                if (!server.Start())
+                {
+                    throw new InvalidOperationException("Could not start ephemeral llama-server.exe.");
+                }
+                ctx.TrackProcess(server);
+                _ = server.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                _ = server.StandardError.ReadToEndAsync(CancellationToken.None);
+
+                try
+                {
+                    ctx.ReportProgress(5, "Starting local Gemma translator…");
+                    progress?.Invoke(5, "Starting local Gemma translator…");
+
+                    using HttpClient http = new()
+                    {
+                        BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                        Timeout = TimeSpan.FromMinutes(3)
+                    };
+                    await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
+
+                    List<TimedTextCue> translatedCues = new(doc.Cues.Count);
+                    int total = doc.Cues.Count;
+                    for (int offset = 0; offset < total; offset += DefaultBatchSize)
+                    {
+                        jobToken.ThrowIfCancellationRequested();
+                        int count = Math.Min(DefaultBatchSize, total - offset);
+                        IReadOnlyList<TimedTextCue> batch = doc.Cues.Skip(offset).Take(count).ToList();
+                        IReadOnlyList<string> priorContext = doc.Cues
+                            .Skip(Math.Max(0, offset - ContextLines))
+                            .Take(Math.Min(ContextLines, offset))
+                            .Select(c => c.Text.Replace('\n', ' '))
+                            .ToList();
+
+                        IReadOnlyList<string> translatedTexts = await TranslateBatchWithFallbackAsync(
+                            http, batch, priorContext, jobToken).ConfigureAwait(false);
+
+                        for (int j = 0; j < count; j++)
+                        {
+                            translatedCues.Add(batch[j] with { Text = translatedTexts[j] });
+                        }
+
+                        double pct = 10 + (88.0 * (offset + count) / total);
+                        string msg = $"Translated {offset + count} of {total} cues";
+                        ctx.ReportProgress(pct, msg);
+                        progress?.Invoke(pct, msg);
+                    }
+
+                    return BuildSrt(translatedCues);
+                }
+                finally
+                {
+                    ctx.KillOwnedProcesses();
+                    try
+                    {
+                        if (!server.HasExited)
+                        {
+                            server.Kill(entireProcessTree: true);
+                            server.WaitForExit(5000);
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    {
+                    }
+                    ctx.UntrackProcess(server);
+                }
+            },
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<IReadOnlyList<string>> TranslateBatchWithFallbackAsync(
+        HttpClient http,
+        IReadOnlyList<TimedTextCue> batch,
+        IReadOnlyList<string> priorContext,
+        CancellationToken ct)
+    {
+        string raw = await CallChatCompletionAsync(http, batch, priorContext, ct).ConfigureAwait(false);
+        if (TryParseNumberedTranslations(raw, batch.Count, out List<string> parsed))
+        {
+            return parsed;
+        }
+
+        // Retry in smaller batches of 10 if the model merged or skipped a line.
+        if (batch.Count > 10)
+        {
+            List<string> combined = new(batch.Count);
+            for (int i = 0; i < batch.Count; i += 10)
+            {
+                int subCount = Math.Min(10, batch.Count - i);
+                IReadOnlyList<TimedTextCue> sub = batch.Skip(i).Take(subCount).ToList();
+                IReadOnlyList<string> subCtx = i == 0
+                    ? priorContext
+                    : batch.Skip(Math.Max(0, i - ContextLines)).Take(Math.Min(ContextLines, i)).Select(c => c.Text).ToList();
+                string subRaw = await CallChatCompletionAsync(http, sub, subCtx, ct).ConfigureAwait(false);
+                combined.AddRange(ParseNumberedTranslationsBestEffort(subRaw, sub));
+            }
+            return combined;
+        }
+
+        return ParseNumberedTranslationsBestEffort(raw, batch);
+    }
+
+    private static async Task<string> CallChatCompletionAsync(
+        HttpClient http,
+        IReadOnlyList<TimedTextCue> batch,
+        IReadOnlyList<string> priorContext,
+        CancellationToken ct)
+    {
+        StringBuilder userPrompt = new();
+        userPrompt.AppendLine("Translate each numbered subtitle line below into natural, accurate English.");
+        userPrompt.AppendLine("Rules:");
+        userPrompt.AppendLine("- Output ONLY the numbered translations in the exact format [1] <English text>, one per line.");
+        userPrompt.AppendLine("- Keep the exact count of lines ([1] through [" + batch.Count.ToString(CultureInfo.InvariantCulture) + "]).");
+        userPrompt.AppendLine("- Do NOT translate or include the prior context lines.");
+        userPrompt.AppendLine("- Keep sound cues like [Music] or [Footsteps] as-is.");
+        if (priorContext.Count > 0)
+        {
+            userPrompt.AppendLine();
+            userPrompt.AppendLine("Prior context (read-only, do not output):");
+            foreach (string line in priorContext)
+            {
+                userPrompt.AppendLine("  " + line);
+            }
+        }
+        userPrompt.AppendLine();
+        userPrompt.AppendLine("Lines to translate:");
+        for (int i = 0; i < batch.Count; i++)
+        {
+            string clean = batch[i].Text.Replace("\r\n", " ").Replace('\n', ' ').Trim();
+            userPrompt.AppendLine($"[{i + 1}] {clean}");
+        }
+
+        var payload = new
+        {
+            model = "local",
+            temperature = 0.1,
+            max_tokens = 2048,
+            messages = new[]
+            {
+                new { role = "system", content = "You are a precise subtitle translator. Output only numbered English subtitle lines matching [1]..[N] exactly." },
+                new { role = "user", content = userPrompt.ToString() }
+            }
+        };
+
+        using StringContent content = new(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await http.PostAsync("/v1/chat/completions", content, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        return doc.RootElement
+            .GetProperty("choices")[0]
+            .GetProperty("message")
+            .GetProperty("content")
+            .GetString() ?? string.Empty;
+    }
+
+    internal static bool TryParseNumberedTranslations(string output, int expectedCount, out List<string> results)
+    {
+        Dictionary<int, string> map = ExtractNumberedMap(output);
+        results = new List<string>(expectedCount);
+        if (map.Count != expectedCount)
+        {
+            return false;
+        }
+        for (int i = 1; i <= expectedCount; i++)
+        {
+            if (!map.TryGetValue(i, out string? text) || string.IsNullOrWhiteSpace(text))
+            {
+                return false;
+            }
+            results.Add(text);
+        }
+        return true;
+    }
+
+    internal static List<string> ParseNumberedTranslationsBestEffort(string output, IReadOnlyList<TimedTextCue> originalBatch)
+    {
+        Dictionary<int, string> map = ExtractNumberedMap(output);
+        List<string> results = new(originalBatch.Count);
+        for (int i = 0; i < originalBatch.Count; i++)
+        {
+            results.Add(map.TryGetValue(i + 1, out string? text) && !string.IsNullOrWhiteSpace(text)
+                ? text
+                : originalBatch[i].Text);
+        }
+        return results;
+    }
+
+    private static Dictionary<int, string> ExtractNumberedMap(string output)
+    {
+        Dictionary<int, string> map = new();
+        foreach (string rawLine in output.Replace("\r\n", "\n").Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            Match m = NumberedCueRegex().Match(line);
+            if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+            {
+                map[idx] = m.Groups[2].Value.Trim();
+            }
+        }
+        return map;
+    }
+
+    internal static string BuildSrt(IReadOnlyList<TimedTextCue> cues)
+    {
+        StringBuilder sb = new();
+        for (int i = 0; i < cues.Count; i++)
+        {
+            TimedTextCue cue = cues[i];
+            sb.Append(i + 1).Append("\r\n");
+            sb.Append(FormatSrtTime(cue.StartMilliseconds))
+              .Append(" --> ")
+              .Append(FormatSrtTime(cue.EndMilliseconds))
+              .Append("\r\n");
+            sb.Append(cue.Text).Append("\r\n\r\n");
+        }
+        return sb.ToString();
+    }
+
+    private static string FormatSrtTime(long ms)
+    {
+        TimeSpan t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
+    }
+
+    private static async Task WaitForHealthAsync(HttpClient http, Process server, CancellationToken ct)
+    {
+        DateTime deadline = DateTime.UtcNow.AddSeconds(60);
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (server.HasExited)
+            {
+                throw new InvalidOperationException($"llama-server.exe exited early with code {server.ExitCode}.");
+            }
+            try
+            {
+                using HttpResponseMessage resp = await http.GetAsync("/health", ct).ConfigureAwait(false);
+                if (resp.IsSuccessStatusCode)
+                {
+                    return;
+                }
+            }
+            catch (HttpRequestException)
+            {
+            }
+            await Task.Delay(250, ct).ConfigureAwait(false);
+        }
+        throw new TimeoutException("Timed out waiting for llama-server.exe /health.");
+    }
+
+    private static int GetFreeTcpPort()
+    {
+        using TcpListener listener = new(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    [GeneratedRegex(@"^\[(\d+)\]\s*(.+)$", RegexOptions.Compiled)]
+    private static partial Regex NumberedCueRegex();
+}

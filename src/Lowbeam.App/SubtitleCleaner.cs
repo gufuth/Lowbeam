@@ -42,7 +42,7 @@ internal static partial class SubtitleCleaner
 
             // Sound tags such as [Music] are real captions; only judge spoken text.
             bool isTag = text.StartsWith('[') || text.StartsWith('(') || text.StartsWith('♪');
-            if (!isTag && flat.Length < 90 && Invented.IsMatch(text))
+            if (!isTag && ((flat.Length < 90 && Invented.IsMatch(text)) || IsRepetitionLoop(text)))
             {
                 continue;
             }
@@ -59,7 +59,7 @@ internal static partial class SubtitleCleaner
 
         if (kept.Count == 0)
         {
-            return srt;
+            return string.Empty;
         }
 
         StringBuilder output = new();
@@ -143,6 +143,36 @@ internal static partial class SubtitleCleaner
         }
 
         return output.ToString();
+    }
+
+    private static bool IsRepetitionLoop(string text)
+    {
+        string[] words = text
+            .Split([' ', '\t', '\r', '\n', ',', '.', '!', '?'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(w => w.ToLowerInvariant())
+            .Where(w => w.Length > 0)
+            .ToArray();
+        if (words.Length < 3)
+        {
+            return false;
+        }
+        int run = 1;
+        for (int i = 1; i < words.Length; i++)
+        {
+            if (string.Equals(words[i], words[i - 1], StringComparison.Ordinal))
+            {
+                run++;
+                if (run >= 3)
+                {
+                    return true;
+                }
+            }
+            else
+            {
+                run = 1;
+            }
+        }
+        return false;
     }
 
     // whisper is asked for one cue per word (the only timing that stays honest when speech detection

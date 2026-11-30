@@ -228,7 +228,11 @@ internal static class Program
             ("MediaRegistry covers all formats and expands folders", MediaRegistryCoversAllFormatsAndExpandsFolders),
             ("DurableFile concurrent writes and corrupt quarantine", DurableFileConcurrentWritesAndCorruptQuarantine),
             ("GpuJobCoordinator serializes and cancels process tree", GpuJobCoordinatorSerializesAndCancelsProcessTree),
-            ("ToolHealthService reports honest environment", ToolHealthServiceReportsHonestEnvironment)
+            ("ToolHealthService reports honest environment", ToolHealthServiceReportsHonestEnvironment),
+            ("LlmBatchTranslationParser validates exact cue mapping", LlmBatchTranslationParserValidatesExactCueMapping),
+            ("TranscriptionCacheKey separates music removal and translation", TranscriptionCacheKeySeparatesMusicRemovalAndTranslation),
+            ("JobRow allows cancel when queued", JobRowAllowsCancelWhenQueued),
+            ("SubtitleCleaner drops repetition loops", SubtitleCleanerDropsRepetitionLoops)
         ];
         int failures = 0;
         foreach ((string name, Action test) in tests)
@@ -1610,7 +1614,65 @@ internal static class Program
         Require(report.AudioPython.Ready, $"audio python missing: {report.AudioPython.Detail}");
         Require(report.DeepFilterNet.Ready, $"deepfilter missing: {report.DeepFilterNet.Detail}");
         Require(report.EnhanceBinaries.Ready, $"enhance binaries missing: {report.EnhanceBinaries.Detail}");
-        Require(report.LocalLlm.Ready, $"llama-server missing: {report.LocalLlm.Detail}");
+        Require(report.LocalLlm.Ready, $"llama-server or GGUF missing: {report.LocalLlm.Detail}");
+    }
+
+    private static void LlmBatchTranslationParserValidatesExactCueMapping()
+    {
+        string good = "```\n[1] Hello world\n[2] Good morning\n```";
+        Require(LocalLlmTranslationService.TryParseNumberedTranslations(good, 2, out List<string> parsed), "expected valid 1:1 parse");
+        Require(parsed[0] == "Hello world" && parsed[1] == "Good morning", "unexpected parsed values");
+
+        string bad = "[1] Only one line";
+        Require(!LocalLlmTranslationService.TryParseNumberedTranslations(bad, 2, out _), "mismatch should return false");
+
+        List<TimedTextCue> original =
+        [
+            new(1, 1000, 2500, "Hola"),
+            new(2, 3000, 4500, "Adios")
+        ];
+        List<string> best = LocalLlmTranslationService.ParseNumberedTranslationsBestEffort(bad, original);
+        Require(best[0] == "Only one line" && best[1] == "Adios", "best-effort fallback should preserve original cue on missing slot");
+
+        string srt = LocalLlmTranslationService.BuildSrt([original[0] with { Text = best[0] }, original[1] with { Text = best[1] }]);
+        Require(srt.Contains("00:00:01,000 --> 00:00:02,500", StringComparison.Ordinal) &&
+                srt.Contains("00:00:03,000 --> 00:00:04,500", StringComparison.Ordinal),
+            "SRT timestamps were altered");
+    }
+
+    private static void TranscriptionCacheKeySeparatesMusicRemovalAndTranslation() => WithTestRoot(root =>
+    {
+        string mediaPath = CreateMedia(root, "clip.mp4", [1, 2, 3, 4]);
+        FileInfo info = new(mediaPath);
+        LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(root);
+        LocalTranscriptionService svc = new(root, FfmpegRuntimeValidator.Validate(), manifest, new WhisperCppTranscriptionWorker());
+
+        string kRaw = svc.CreateCacheKey(info, new LocalTranscriptionOptions(LocalTranscriptionLanguage.Spanish, RemoveMusic: false));
+        string kSep = svc.CreateCacheKey(info, new LocalTranscriptionOptions(LocalTranscriptionLanguage.Spanish, RemoveMusic: true));
+        string kTrans = svc.CreateCacheKey(info, new LocalTranscriptionOptions(LocalTranscriptionLanguage.Translate, RemoveMusic: false));
+        string kTrack1 = svc.CreateCacheKey(info, new LocalTranscriptionOptions(LocalTranscriptionLanguage.Spanish, AudioStreamIndex: 1));
+
+        Require(kRaw != kSep, "separated key must differ from raw key");
+        Require(kRaw != kTrans, "translated key must differ from native key");
+        Require(kRaw != kTrack1, "audio stream index must affect cache key");
+    });
+
+    private static void JobRowAllowsCancelWhenQueued()
+    {
+        JobRow row = new("Test", "file.mp4", () => { });
+        row.State = "queued";
+        Require(row.CanCancel, "queued job must be cancellable");
+        row.State = "working";
+        Require(row.CanCancel, "working job must be cancellable");
+        row.State = "done";
+        Require(!row.CanCancel, "done job must not be cancellable");
+    }
+
+    private static void SubtitleCleanerDropsRepetitionLoops()
+    {
+        string srt = "1\n00:00:01,000 --> 00:00:05,000\nGo, go, go, go, go, go, go, go.\n\n";
+        string cleaned = SubtitleCleaner.Clean(srt);
+        Require(string.IsNullOrWhiteSpace(cleaned), $"expected repetition loop to be dropped, got '{cleaned}'");
     }
 
     private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)

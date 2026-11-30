@@ -33,8 +33,8 @@ internal static class EnhanceCopyService
         new("faces", "Fix faces in this frame", "Restores blurry or damaged faces in the picture on screen. Saves a PNG.", "faces", "", "", "codeformer.py"),
         new("colour", "Colour this frame", "Adds colour to a black and white picture on screen. Saves a PNG.", "coloured", "", "", "ddcolor.py"),
         new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "rembg_cutout.py", "rembg_venv"),
-        // Sound: splits voice from music and keeps both as separate sound tracks you can switch between.
-        new("stems", "Remove music", "Takes the music and background sound out so only the voices are left, and saves a new copy that plays the voices alone first.", "voice and music", "", "", "demucs_split.py", "demucs_venv")
+        // Sound: splits voices + effects from music & singing, keeping both as separate sound tracks.
+        new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py")
     ];
 
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
@@ -43,6 +43,10 @@ internal static class EnhanceCopyService
         if (tool.Id is "clean" or "faces" or "colour" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
+        }
+        if (tool.Id == "stems" && File.Exists(LowbeamPaths.AudioPython))
+        {
+            return LowbeamPaths.AudioPython;
         }
         return Path.Combine(ToolsRoot, tool.Venv, "Scripts", "python.exe");
     }
@@ -121,7 +125,10 @@ internal static class EnhanceCopyService
     {
         if (tool.Script is not null)
         {
-            return File.Exists(VenvPythonFor(tool)) && File.Exists(Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)) ? ToolsRoot : null;
+            string scriptPath = tool.Id == "stems"
+                ? LowbeamPaths.AudioSeparateScript
+                : Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script);
+            return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;
         }
 
         foreach (string root in Roots())
@@ -324,7 +331,7 @@ internal static class EnhanceCopyService
                     status("Putting the video back together with the cleaned sound…");
                     await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
                         "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p",
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
                         "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
                     if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
                     {
@@ -374,14 +381,27 @@ internal static class EnhanceCopyService
                 Path.GetFileName(media),
                 async (ctx, jobToken) =>
                 {
-                    ctx.ReportProgress(20, "Separating vocals…");
-                    string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
+                    ctx.ReportProgress(20, "Separating voices & effects from music & singing…");
+                    string script = LowbeamPaths.AudioSeparateScript;
                     string work = Path.Combine(outDir, "voices");
                     Directory.CreateDirectory(work);
-                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script,
-                        "--input", media, "--start", "0", "--seconds",
-                        seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--model", "htdemucs");
+                    await RunStreamingAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken,
+                        line =>
+                        {
+                            if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                                double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                            {
+                                ctx.ReportProgress(pct, "Separating voices & effects…");
+                            }
+                        },
+                        script, "--input", media, "--start", "0", "--seconds",
+                        seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--mode", "speech_effects");
+                    string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = Path.Combine(work, "voice.wav");
+                    if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)
+                    {
+                        return speechFx;
+                    }
                     return File.Exists(voice) && new FileInfo(voice).Length > 4096 ? voice : null;
                 },
                 cancellation);
@@ -404,8 +424,13 @@ internal static class EnhanceCopyService
 
     internal static string? MusicOffCachedVoice(string media)
     {
+        string speechFx = Path.Combine(MusicOffCacheFolder(media), "voices", "speech_effects.wav");
         string voice = Path.Combine(MusicOffCacheFolder(media), "voices", "voice.wav");
         string music = MusicOffMusicPath(media);
+        if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096 && File.Exists(music))
+        {
+            return speechFx;
+        }
         return File.Exists(voice) && new FileInfo(voice).Length > 4096 && File.Exists(music) ? voice : null;
     }
 
@@ -483,12 +508,23 @@ internal static class EnhanceCopyService
 
                     temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + extension);
 
-                    ctx.ReportProgress(25, "Separating voices & music…");
-                    status($"{tool.Label}: separating the voices from the music. About a minute for a minute of sound.");
-                    string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
-                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script,
-                        "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--model", "htdemucs");
-                    string voice = Path.Combine(work, "voice.wav");
+                    ctx.ReportProgress(25, "Separating voices & effects from music & singing…");
+                    status($"{tool.Label}: separating voices from music and singing…");
+                    string script = LowbeamPaths.AudioSeparateScript;
+                    await RunStreamingAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken,
+                        line =>
+                        {
+                            if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                                double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                            {
+                                ctx.ReportProgress(pct * 0.75, "Separating voices & singing…");
+                            }
+                        },
+                        script, "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--mode", "speech_effects");
+                    string speechFx = Path.Combine(work, "speech_effects.wav");
+                    string voice = File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096
+                        ? speechFx
+                        : Path.Combine(work, "voice.wav");
                     string music = Path.Combine(work, "music.wav");
                     if (!File.Exists(voice) || !File.Exists(music) || new FileInfo(voice).Length < 4096 || new FileInfo(music).Length < 4096)
                     {
@@ -503,7 +539,7 @@ internal static class EnhanceCopyService
                     ];
                     if (picture)
                     {
-                        args.AddRange(["-map", "0:v:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p"]);
+                        args.AddRange(["-map", "0:v:0", "-c:v", "copy"]);
                     }
 
                     args.AddRange(["-map", "1:a:0", "-map", "0:a:0", "-map", "2:a:0", "-c:a", "aac", "-b:a", "192k",
@@ -660,7 +696,11 @@ internal static class EnhanceCopyService
         return (Math.Clamp(fps, 1, 120), w, h);
     }
 
-    private static async Task<string> RunAsync(string file, string? folder, CancellationToken cancellation, params string[] arguments)
+    private static Task<string> RunAsync(string file, string? folder, CancellationToken cancellation, params string[] arguments) =>
+        RunStreamingAsync(file, folder, cancellation, onStdoutLine: null, arguments);
+
+    private static async Task<string> RunStreamingAsync(
+        string file, string? folder, CancellationToken cancellation, Action<string>? onStdoutLine, params string[] arguments)
     {
         ProcessStartInfo info = new()
         {
@@ -685,7 +725,16 @@ internal static class EnhanceCopyService
         // Keep the player smooth: the worker yields the processor to the video you are watching.
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
         GpuJobCoordinator.Shared.RegisterProcess(process.Id);
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        System.Text.StringBuilder stdoutBuilder = new();
+        Task output = Task.Run(async () =>
+        {
+            string? line;
+            while ((line = await process.StandardOutput.ReadLineAsync(CancellationToken.None).ConfigureAwait(false)) is not null)
+            {
+                stdoutBuilder.AppendLine(line);
+                onStdoutLine?.Invoke(line);
+            }
+        }, CancellationToken.None);
         Task<string> errors = process.StandardError.ReadToEndAsync();
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         timeout.CancelAfter(SafetyTimeout);
@@ -707,7 +756,8 @@ internal static class EnhanceCopyService
         {
             GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
         }
-        string stdout = await output;
+        await output;
+        string stdout = stdoutBuilder.ToString();
         string stderr = await errors;
         if (process.ExitCode != 0)
         {

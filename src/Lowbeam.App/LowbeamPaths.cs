@@ -57,6 +57,10 @@ internal static class LowbeamPaths
         }
     }
 
+    internal static string AudioSeparateScript => Path.Combine(RepoRoot, "python", "audio_separate.py");
+
+    internal static string CedTaggerScript => Path.Combine(RepoRoot, "python", "ced_tagger.py");
+
     internal static string WhisperCppDirectory
     {
         get

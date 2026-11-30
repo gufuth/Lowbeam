@@ -50,7 +50,8 @@ internal sealed record LocalTranscriptionOptions(
     bool CleanAudio = false,
     string? ResolvedLanguage = null,
     bool SoundCaptions = true,
-    bool RemoveMusic = false)
+    bool RemoveMusic = false,
+    int AudioStreamIndex = 0)
 {
     internal string LanguageCode => Language switch
     {
@@ -129,6 +130,7 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             RedirectStandardError = true,
             WorkingDirectory = Path.GetDirectoryName(manifest.ExecutablePath) ?? string.Empty
         };
+        string? vadModel = FindVoiceDetectionModel(manifest);
         List<string> arguments =
         [
             "--model", manifest.ModelPath,
@@ -136,22 +138,18 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             "--language", options.WhisperLanguage,
             "--output-srt",
             "--output-file", outputPrefix,
-            // One cue per word keeps true timing even when speech detection stitches pieces together;
-            // SubtitleCleaner turns the words back into readable captions.
-            "--max-len", "1",
-            "--split-on-word",
             "--no-prints"
         ];
-        if (options.TranslateToEnglish)
+        if (vadModel is null)
         {
-            arguments.Add("--translate");
+            // Only use word-level splitting when VAD is unavailable; combining --vad and --max-len 1
+            // triggers upstream whisper.cpp #4046/#3634 timestamp drift.
+            arguments.Add("--max-len");
+            arguments.Add("1");
+            arguments.Add("--split-on-word");
         }
 
         arguments.Add("--suppress-nst");
-        // Speech detection first: whisper only hears the parts with voices, so a music intro or
-        // long noise can no longer send it into a loop ("Music playing", "you") that hides
-        // the rest of the video. It also fixes caption start times and language detection.
-        string? vadModel = FindVoiceDetectionModel(manifest);
         if (vadModel is not null)
         {
             arguments.Add("--vad");
@@ -159,11 +157,6 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             arguments.Add(vadModel);
             if (options.RelaxedSpeechFiltering)
             {
-                // "Catch quiet speech". Measured 21 Nov (drafts\lowbeam\opus_subtitles\measurements.md): the old
-                // relaxed path (no speech detection, --no-speech-thold 0.90, context kept) invented 137 words over
-                // 100 s of music-only audio and looped. Keeping detection on but hearing softer speech, with longer
-                // padding so word edges are not clipped, kept invented words near zero. Paired with the voices-only
-                // sound (see GenerateAsync) it doubled the words caught under music (32% to 62%).
                 arguments.AddRange(
                 [
                     "--vad-threshold", "0.35",
@@ -188,6 +181,7 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         }
 
         LowerPriority(process);
+        GpuJobCoordinator.Shared.RegisterProcess(process.Id);
 
         progress?.Report(new("transcribing", 0.25, $"{manifest.ModelName} is running entirely on this PC"));
         Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
@@ -208,6 +202,10 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
                 throw new TimeoutException("Local transcription exceeded its eight-hour safety bound.");
             }
             throw;
+        }
+        finally
+        {
+            GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
         }
 
         string stderr = await standardError;
@@ -415,23 +413,6 @@ internal sealed class LocalTranscriptionService
             throw new InvalidOperationException(_ffmpeg.Summary);
         }
 
-        // Measured 15 Nov: Whisper large-v3-turbo cannot translate (it prints the original language as one
-        // giant cue). The small model can, so Translate uses it when it is installed.
-        if (options.TranslateToEnglish && !_manifest.ModelPath.EndsWith("ggml-small.bin", StringComparison.OrdinalIgnoreCase))
-        {
-            string smallPath = Path.Combine(Path.GetDirectoryName(_manifest.ModelPath) ?? string.Empty, "ggml-small.bin");
-            if (File.Exists(smallPath))
-            {
-                LocalTranscriptionWorkerManifest small = LocalTranscriptionRuntimeStore.BuildManifest(
-                    _manifest.EngineVersion,
-                    _manifest.ExecutablePath,
-                    "Whisper small · multilingual (translate)",
-                    smallPath);
-                LocalTranscriptionService translator = new(_cacheRoot, _ffmpeg, small, _worker);
-                return await translator.GenerateAsync(mediaPath, options, progress, cancellationToken, onPartial, startMilliseconds, refresh);
-            }
-        }
-
         LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(_manifest);
         if (!admission.Ready)
         {
@@ -464,19 +445,14 @@ internal sealed class LocalTranscriptionService
         try
         {
             progress?.Report(new("audio", 0.05, "Preparing private local audio"));
-            await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio);
+            await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio, audioStreamIndex: options.AudioStreamIndex);
             cancellationToken.ThrowIfCancellationRequested();
 
-            // "Catch quiet speech" also listens to the voices alone: that was the single biggest gain measured
-            // (words caught under music 32% to 64% with normal detection; with the softer detection above, 62% and
-            // about a third more uncertain words on clear speech).
-            if (options.RemoveMusic || options.RelaxedSpeechFiltering)
+            bool usedSeparatedVoice = false;
+            if (options.RemoveMusic)
             {
-                // Listen to the voices alone. Any problem here (tool missing, graphics card busy, a very long
-                // film) quietly keeps the normal sound, so subtitles still get written.
-                progress?.Report(new("audio", 0.1, "Taking the music out first"));
+                progress?.Report(new("audio", 0.1, "Removing music & singing first"));
                 double audioSeconds = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
-                // If Music off already split this video, reuse those voices instead of splitting it a second time.
                 string? cachedVoice = EnhanceCopyService.MusicOffCachedVoice(fullMediaPath);
                 string? voiceOnly = cachedVoice ?? await EnhanceCopyService.SeparateVoiceForSubtitlesAsync(
                     fullMediaPath, audioSeconds, jobDirectory, cancellationToken);
@@ -485,32 +461,50 @@ internal sealed class LocalTranscriptionService
                     string voiceWave = Path.Combine(jobDirectory, "voice16k.wav");
                     await ExtractAudioAsync(voiceOnly, voiceWave, cancellationToken, plainMix: true);
                     File.Move(voiceWave, wavePath, overwrite: true);
+                    usedSeparatedVoice = true;
                     if (cachedVoice is null)
                     {
                         TryDeleteFile(voiceOnly);
                     }
                 }
-            }
-
-            // Translate listens in any language, so settle that once. Auto settles it per chunk below,
-            // which is what lets a film that switches between English and Spanish keep both right.
-            LocalTranscriptionOptions workerOptions = options;
-            if (options.Language == LocalTranscriptionLanguage.Translate)
-            {
-                progress?.Report(new("detecting", 0.15, "Listening for the spoken language"));
-                string? heard = await DetectSpokenLanguageAsync(wavePath, jobDirectory, cancellationToken);
-                if (heard is not null)
+                else
                 {
-                    workerOptions = options with { ResolvedLanguage = heard };
-                    progress?.Report(new("detected", 0.19, $"Heard {LanguageName(heard)}"));
+                    progress?.Report(new("audio", 0.14, "Could not remove music first; transcribing original audio"));
                 }
             }
 
+            LocalTranscriptionOptions cacheOptions = options.RemoveMusic && !usedSeparatedVoice
+                ? options with { RemoveMusic = false }
+                : options;
+            if (cacheOptions != options)
+            {
+                cacheKey = CreateCacheKey(media, cacheOptions);
+                cacheDirectory = Path.Combine(_cacheRoot, "Cache", cacheKey);
+                transcriptPath = Path.Combine(cacheDirectory, "transcript.srt");
+                manifestPath = Path.Combine(cacheDirectory, "transcript.json");
+            }
+
+            bool detectPerChunk = options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.Translate;
             string livePath = Path.Combine(_cacheRoot, "Live", cacheKey + ".srt");
             int failedStretches = await TranscribeInChunksAsync(
-                wavePath, jobDirectory, workerOutputPath, workerOptions, options.Language == LocalTranscriptionLanguage.Auto,
+                wavePath, jobDirectory, workerOutputPath, options, detectPerChunk,
                 progress, cancellationToken, onPartial, livePath, startMilliseconds);
             cancellationToken.ThrowIfCancellationRequested();
+
+            if (options.TranslateToEnglish && File.Exists(workerOutputPath))
+            {
+                progress?.Report(new("translating", 0.78, "Translating subtitles to English locally"));
+                string nativeSrt = File.ReadAllText(workerOutputPath);
+                string translatedSrt = await LocalLlmTranslationService.TranslateSrtAsync(
+                    nativeSrt,
+                    Path.GetFileName(fullMediaPath),
+                    (pct, status) => progress?.Report(new("translating", 0.78 + (0.10 * pct / 100.0), status)),
+                    cancellationToken);
+                if (!string.IsNullOrWhiteSpace(translatedSrt))
+                {
+                    WriteTextAtomically(workerOutputPath, translatedSrt);
+                }
+            }
 
             if (options.SoundCaptions && SoundEventTagger.IsInstalled())
             {
@@ -684,7 +678,11 @@ internal sealed class LocalTranscriptionService
             {
                 try
                 {
-                    await CutWaveAsync(wavePath, chunkWave, start, length, cancellationToken);
+                    const double overlapPadSeconds = 2.0;
+                    double padLeft = Math.Min(overlapPadSeconds, start);
+                    double paddedStart = start - padLeft;
+                    double paddedLength = Math.Min(total - paddedStart, length + padLeft + overlapPadSeconds);
+                    await CutWaveAsync(wavePath, chunkWave, paddedStart, paddedLength, cancellationToken);
                     LocalTranscriptionOptions chunkOptions = options;
                     if (detectPerChunk)
                     {
@@ -694,7 +692,8 @@ internal sealed class LocalTranscriptionService
                     }
 
                     await _worker.RunAsync(_manifest, chunkWave, chunkSrt, chunkOptions, null, cancellationToken);
-                    done.Add((SubtitleCleaner.Clean(File.ReadAllText(chunkSrt)), start));
+                    string trimmedSrt = FilterCuesToWindow(File.ReadAllText(chunkSrt), padLeft, padLeft + length);
+                    done.Add((SubtitleCleaner.Clean(trimmedSrt), paddedStart));
                     heardThisStretch = true;
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException)
@@ -742,6 +741,39 @@ internal sealed class LocalTranscriptionService
         }
 
         return failedStretches;
+    }
+
+    private static string FilterCuesToWindow(string srtText, double windowStartSec, double windowEndSec)
+    {
+        if (string.IsNullOrWhiteSpace(srtText))
+        {
+            return string.Empty;
+        }
+        TimedTextDocument parsed = TimedTextService.ParseSubRipText(srtText);
+        long startMs = (long)Math.Round(windowStartSec * 1000d);
+        long endMs = (long)Math.Round(windowEndSec * 1000d);
+        List<TimedTextCue> kept = [];
+        int index = 1;
+        foreach (TimedTextCue cue in parsed.Cues)
+        {
+            long mid = (cue.StartMilliseconds + cue.EndMilliseconds) / 2;
+            if (mid >= startMs && mid < endMs)
+            {
+                kept.Add(cue with { Ordinal = index++ });
+            }
+        }
+        if (kept.Count == 0)
+        {
+            return string.Empty;
+        }
+        return string.Join("\r\n\r\n", kept.Select(c =>
+            $"{c.Ordinal}\r\n{FormatSrtTime(c.StartMilliseconds)} --> {FormatSrtTime(c.EndMilliseconds)}\r\n{c.Text}"));
+    }
+
+    private static string FormatSrtTime(long ms)
+    {
+        TimeSpan t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
     }
 
     private async Task CutWaveAsync(string source, string target, double startSeconds, double lengthSeconds, CancellationToken cancellationToken)
@@ -1090,7 +1122,8 @@ internal sealed class LocalTranscriptionService
         long? startMilliseconds = null,
         long? durationMilliseconds = null,
         bool cleanVoices = false,
-        bool plainMix = false)
+        bool plainMix = false,
+        int audioStreamIndex = 0)
     {
         ProcessStartInfo startInfo = new()
         {
@@ -1119,7 +1152,7 @@ internal sealed class LocalTranscriptionService
         }
         arguments.AddRange(
         [
-            "-map", "0:a:0",
+            "-map", $"0:a:{Math.Max(0, audioStreamIndex)}",
             "-vn", "-sn", "-dn"
         ]);
         // Films keep the talking in the centre speaker; the other speakers carry music and effects.
@@ -1272,7 +1305,7 @@ internal sealed class LocalTranscriptionService
         _manifest.ModelName,
         language);
 
-    private string CreateCacheKey(FileInfo media, LocalTranscriptionOptions options)
+    internal string CreateCacheKey(FileInfo media, LocalTranscriptionOptions options)
     {
         List<string> parts =
         [
@@ -1284,15 +1317,19 @@ internal sealed class LocalTranscriptionService
             _manifest.ModelSha256.ToUpperInvariant(),
             options.LanguageCode,
             options.RelaxedSpeechFiltering.ToString(CultureInfo.InvariantCulture),
-            "mono-16khz-s16-v3-vad-detect",
+            "mono-16khz-s16-v4-vad-overlap",
             options.CleanAudio.ToString(CultureInfo.InvariantCulture),
+            $"audio-track-{Math.Max(0, options.AudioStreamIndex)}",
             "raw-v6-chunked",
             (options.SoundCaptions && SoundEventTagger.IsInstalled()).ToString(CultureInfo.InvariantCulture)
         ];
-        if (options.RemoveMusic || options.RelaxedSpeechFiltering)
+        if (options.RemoveMusic)
         {
-            // Only added when on, so every subtitle already saved without it stays valid.
-            parts.Add("voices-only-demucs-v1");
+            parts.Add("voices-only-bandit-v2");
+        }
+        if (options.TranslateToEnglish)
+        {
+            parts.Add("llm-translate-en-v1");
         }
 
         if (options.RelaxedSpeechFiltering)

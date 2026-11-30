@@ -1,0 +1,228 @@
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import numpy as np
+import soundfile as sf
+import torch
+
+TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
+MSST_DIR = os.path.join(TOOLS_ROOT, "msst")
+FFMPEG_EXE = r"C:\ffmpeg\bin\ffmpeg.exe"
+DEEPFILTER_EXE = os.path.join(TOOLS_ROOT, "deepfilter", "deep-filter.exe")
+
+BANDIT_CFG = os.path.join(MSST_DIR, "weights", "config_dnr_bandit_bsrnn_multi_mus64.yaml")
+BANDIT_CKPT = os.path.join(MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt")
+
+
+def find_roformer_pair() -> tuple[str, str] | None:
+    search_dirs = [
+        os.path.join(MSST_DIR, "weights"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components", "AudioModels"),
+    ]
+    for d in search_dirs:
+        if not os.path.isdir(d):
+            continue
+        ckpts = glob.glob(os.path.join(d, "*roformer*.ckpt")) + glob.glob(os.path.join(d, "*roformer*.pth"))
+        cfgs = glob.glob(os.path.join(d, "*roformer*.yaml")) + glob.glob(os.path.join(MSST_DIR, "configs", "*mel_band_roformer*.yaml"))
+        if ckpts and cfgs:
+            return cfgs[0], ckpts[0]
+    return None
+
+
+def extract_to_wav44k(input_path: str, wav_path: str, start: float, seconds: float | None, sr: int = 44100) -> None:
+    ffmpeg = FFMPEG_EXE if os.path.exists(FFMPEG_EXE) else "ffmpeg"
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    if seconds is not None and seconds > 0:
+        cmd += ["-t", f"{seconds:.3f}"]
+    cmd += ["-i", input_path, "-vn", "-ac", "2", "-ar", str(sr), "-c:a", "pcm_f32le", wav_path]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0 or not os.path.exists(wav_path):
+        raise RuntimeError(f"ffmpeg audio extract failed: {res.stderr.strip()}")
+
+
+def run_deepfilter_on_wav(wav_in: str, wav_out: str, sr_out: int) -> None:
+    if not os.path.exists(DEEPFILTER_EXE):
+        return
+    ffmpeg = FFMPEG_EXE if os.path.exists(FFMPEG_EXE) else "ffmpeg"
+    with tempfile.TemporaryDirectory(prefix="lowbeam_df_") as tmp:
+        mono48 = os.path.join(tmp, "in48.wav")
+        df_dir = os.path.join(tmp, "out")
+        os.makedirs(df_dir, exist_ok=True)
+        subprocess.run(
+            [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", wav_in, "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", mono48],
+            check=True,
+        )
+        subprocess.run([DEEPFILTER_EXE, "-D", "-o", df_dir, mono48], cwd=os.path.dirname(DEEPFILTER_EXE), check=True)
+        cleaned48 = os.path.join(df_dir, "in48.wav")
+        if os.path.exists(cleaned48):
+            subprocess.run(
+                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", cleaned48, "-ac", "2", "-ar", str(sr_out), "-c:a", "pcm_f32le", wav_out],
+                check=True,
+            )
+
+
+def load_msst_model(model_type: str, config_path: str, ckpt_path: str, device: torch.device):
+    if MSST_DIR not in sys.path:
+        sys.path.insert(0, MSST_DIR)
+    from utils.settings import get_model_from_config
+    from utils.model_utils import demix
+
+    model, config = get_model_from_config(model_type, config_path)
+    config.inference.num_overlap = 2
+    state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    if isinstance(state, dict) and "state_dict" in state:
+        state = state["state_dict"]
+    elif isinstance(state, dict) and "state" in state:
+        state = state["state"]
+    model.load_state_dict(state, strict=False)
+    model = model.to(device).eval()
+    return model, config, demix
+
+
+def chunked_separate(
+    wav_path: str,
+    outdir: str,
+    mode: str,
+    chunk_sec: float,
+    overlap_sec: float,
+    use_deepfilter: bool,
+) -> None:
+    os.makedirs(outdir, exist_ok=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    model_type = "bandit"
+    cfg_path, ckpt_path = BANDIT_CFG, BANDIT_CKPT
+    if mode == "instrumental":
+        roformer = find_roformer_pair()
+        if roformer is not None:
+            model_type = "mel_band_roformer"
+            cfg_path, ckpt_path = roformer
+        else:
+            print("MODE_FALLBACK=bandit_dnr", flush=True)
+
+    model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)
+    sr = int(getattr(config.audio, "sample_rate", 44100))
+
+    audio, file_sr = sf.read(wav_path, dtype="float32", always_2d=True)
+    if file_sr != sr:
+        raise RuntimeError(f"Expected {sr}Hz wav, got {file_sr}Hz")
+    total_samples = audio.shape[0]
+    channels = audio.shape[1]
+
+    chunk_samples = max(int(chunk_sec * sr), sr * 10)
+    overlap_samples = min(int(overlap_sec * sr), chunk_samples // 4)
+    step_samples = chunk_samples - overlap_samples
+
+    speech_out = np.zeros((total_samples, channels), dtype=np.float32)
+    speech_fx_out = np.zeros((total_samples, channels), dtype=np.float32)
+    music_out = np.zeros((total_samples, channels), dtype=np.float32)
+    weight_sum = np.zeros((total_samples, 1), dtype=np.float32)
+
+    fade = np.hanning(2 * overlap_samples).astype(np.float32) if overlap_samples > 0 else None
+
+    starts = list(range(0, max(1, total_samples), step_samples))
+    if len(starts) > 1 and starts[-1] >= total_samples - overlap_samples:
+        starts.pop()
+
+    with torch.inference_mode():
+        for idx, start in enumerate(starts):
+            end = min(total_samples, start + chunk_samples)
+            seg = audio[start:end].T  # (C, T)
+            res = demix(config, model, seg, device, model_type=model_type, pbar=False)
+
+            if isinstance(res, dict):
+                if "speech" in res:
+                    s = res["speech"].T
+                    m = res.get("music", np.zeros_like(res["speech"])).T
+                    fx = res.get("effects", np.zeros_like(res["speech"])).T
+                    se = s + fx
+                elif "vocals" in res:
+                    s = res["vocals"].T
+                    m = res.get("other", seg.T - s).T if "other" in res else (seg.T - s)
+                    se = s
+                else:
+                    first = next(iter(res.values())).T
+                    s = first
+                    se = first
+                    m = seg.T - first
+            else:
+                # Single-stem output (e.g. vocals)
+                s = res.T
+                se = s
+                m = seg.T - s
+
+            seg_len = end - start
+            w = np.ones((seg_len, 1), dtype=np.float32)
+            if fade is not None and overlap_samples > 0:
+                if idx > 0:
+                    n = min(overlap_samples, seg_len)
+                    w[:n, 0] *= fade[:n]
+                if end < total_samples:
+                    n = min(overlap_samples, seg_len)
+                    w[-n:, 0] *= fade[-n:]
+
+            speech_out[start:end] += s[:seg_len] * w
+            speech_fx_out[start:end] += se[:seg_len] * w
+            music_out[start:end] += m[:seg_len] * w
+            weight_sum[start:end] += w
+
+            pct = min(95, int(((idx + 1) / len(starts)) * 90) + 5)
+            print(f"PROGRESS {pct}", flush=True)
+
+    mask = weight_sum > 1e-6
+    speech_out[mask[:, 0]] /= weight_sum[mask[:, 0]]
+    speech_fx_out[mask[:, 0]] /= weight_sum[mask[:, 0]]
+    music_out[mask[:, 0]] /= weight_sum[mask[:, 0]]
+
+    voice_path = os.path.join(outdir, "voice.wav")
+    speech_fx_path = os.path.join(outdir, "speech_effects.wav")
+    music_path = os.path.join(outdir, "music.wav")
+
+    sf.write(voice_path, np.clip(speech_out, -1.0, 1.0), sr, subtype="PCM_16")
+    sf.write(speech_fx_path, np.clip(speech_fx_out, -1.0, 1.0), sr, subtype="PCM_16")
+    sf.write(music_path, np.clip(music_out, -1.0, 1.0), sr, subtype="PCM_16")
+
+    if use_deepfilter:
+        df_tmp = os.path.join(outdir, "voice_df.wav")
+        run_deepfilter_on_wav(voice_path, df_tmp, sr)
+        if os.path.exists(df_tmp):
+            shutil.move(df_tmp, voice_path)
+
+    if torch.cuda.is_available():
+        peak_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
+        print(f"PEAK_VRAM_MB={peak_mb:.0f}", flush=True)
+        torch.cuda.empty_cache()
+
+    print("PROGRESS 100", flush=True)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--input", required=True)
+    parser.add_argument("--outdir", required=True)
+    parser.add_argument("--mode", choices=["speech_effects", "speech_only", "instrumental"], default="speech_effects")
+    parser.add_argument("--start", type=float, default=0.0)
+    parser.add_argument("--seconds", type=float, default=0.0)
+    parser.add_argument("--chunk-sec", type=float, default=60.0)
+    parser.add_argument("--overlap-sec", type=float, default=2.0)
+    parser.add_argument("--deepfilter", action="store_true")
+    args = parser.parse_args()
+
+    with tempfile.TemporaryDirectory(prefix="lowbeam_sep_") as tmp:
+        wav44 = os.path.join(tmp, "mix44.wav")
+        print("PROGRESS 2", flush=True)
+        extract_to_wav44k(args.input, wav44, args.start, args.seconds if args.seconds > 0 else None)
+        chunked_separate(wav44, args.outdir, args.mode, args.chunk_sec, args.overlap_sec, args.deepfilter)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

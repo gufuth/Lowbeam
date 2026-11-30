@@ -74,12 +74,13 @@ internal static class ToolHealthService
             enhReady,
             enhReady ? "All 3 present" : $"ESRGAN={hasEsrgan}, RIFE={hasRife}, DarkIR={hasDarkIr}");
 
-        string llamaServer = FindLlamaServer();
-        bool hasLlm = !string.IsNullOrEmpty(llamaServer);
+        string llamaServer = LocalLlmTranslationService.FindLlamaServer();
+        string llamaModel = LocalLlmTranslationService.FindTranslationModel();
+        bool hasLlm = !string.IsNullOrEmpty(llamaServer) && !string.IsNullOrEmpty(llamaModel);
         ToolHealthEntry llm = new(
             "Local LLM (llama-server)",
             hasLlm,
-            hasLlm ? llamaServer : "llama-server.exe not found");
+            hasLlm ? $"{Path.GetFileName(llamaServer)} + {Path.GetFileName(llamaModel)}" : "llama-server.exe or GGUF model not found");
 
         return new ToolHealthReport(
             libMpv,

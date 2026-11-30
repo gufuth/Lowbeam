@@ -58,10 +58,24 @@ internal static class SoundEventTagger
         "Components",
         "SoundTags");
 
+    internal static string CedFolder => Path.Combine(
+        LowbeamPaths.AppDataRoot,
+        "Components",
+        "SoundEvents");
+
+    internal static bool IsCedInstalled() =>
+        File.Exists(Path.Combine(CedFolder, "ced-base.onnx")) &&
+        File.Exists(LowbeamPaths.AudioPython) &&
+        File.Exists(LowbeamPaths.CedTaggerScript);
+
     internal static bool IsInstalled()
     {
         try
         {
+            if (IsCedInstalled())
+            {
+                return true;
+            }
             string model = Path.Combine(ComponentFolder, "yamnet.onnx");
             return File.Exists(model) && File.Exists(Path.Combine(ComponentFolder, "yamnet_class_map.csv"));
         }
@@ -76,6 +90,15 @@ internal static class SoundEventTagger
     /// <summary>Listens to a 16 kHz mono 16-bit wav and returns sound captions, or an empty list when unavailable.</summary>
     internal static List<SoundCue> Tag(string wavePath, CancellationToken cancellationToken)
     {
+        if (IsCedInstalled())
+        {
+            List<SoundCue> ced = TagWithCed(wavePath, cancellationToken);
+            if (ced.Count > 0)
+            {
+                return ced;
+            }
+        }
+
         ThreadPriority original = Thread.CurrentThread.Priority;
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
         try
@@ -88,6 +111,65 @@ internal static class SoundEventTagger
         {
             Thread.CurrentThread.Priority = original;
         }
+    }
+
+    private static List<SoundCue> TagWithCed(string wavePath, CancellationToken cancellationToken)
+    {
+        List<SoundCue> cues = [];
+        try
+        {
+            string model = Path.Combine(CedFolder, "ced-base.onnx");
+            string labels = Path.Combine(CedFolder, "ced_class_map.json");
+            System.Diagnostics.ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add(LowbeamPaths.CedTaggerScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(wavePath);
+            psi.ArgumentList.Add("--model");
+            psi.ArgumentList.Add(model);
+            if (File.Exists(labels))
+            {
+                psi.ArgumentList.Add("--labels");
+                psi.ArgumentList.Add(labels);
+            }
+            using System.Diagnostics.Process p = new() { StartInfo = psi };
+            if (!p.Start()) return cues;
+            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+            using CancellationTokenRegistration reg = cancellationToken.Register(() => GpuJobCoordinator.Shared.KillAndUnregister(p.Id));
+            string stdout;
+            try
+            {
+                stdout = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(120_000);
+            }
+            finally
+            {
+                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return cues;
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(stdout);
+            foreach (System.Text.Json.JsonElement el in doc.RootElement.EnumerateArray())
+            {
+                double start = el.GetProperty("start_ms").GetDouble() / 1000d;
+                double end = el.GetProperty("end_ms").GetDouble() / 1000d;
+                string label = el.GetProperty("label").GetString() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(label))
+                {
+                    cues.Add(new SoundCue(start, end, label, false));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+        return cues;
     }
 
     private static List<SoundCue> TagCore(string wavePath, CancellationToken cancellationToken)
