@@ -53,6 +53,7 @@ internal sealed class ZoomBoxOverlay
     private readonly Rectangle[] _handles = new Rectangle[4];
     private readonly TextBlock _badgeText;
     private readonly Button _resetButton;
+    private Window? _ownerWindow;
 
     private Rect _normBox = new(0.25, 0.25, 0.5, 0.5);
     private enum DragMode { None, Move, TopLeft, TopRight, BottomLeft, BottomRight }
@@ -158,6 +159,7 @@ internal sealed class ZoomBoxOverlay
 
     internal void Show(double zoom, double cx, double cy)
     {
+        EnsureOwnerLocationHook();
         _normBox = ZoomBoxMath.ZoomToRegion(zoom, cx, cy);
         if (_normBox.Width > 0.99)
         {
@@ -166,6 +168,28 @@ internal sealed class ZoomBoxOverlay
         SyncPopupBounds();
         _popup.IsOpen = true;
         LayoutBox();
+    }
+
+    private void EnsureOwnerLocationHook()
+    {
+        if (_ownerWindow is not null)
+        {
+            return;
+        }
+        _ownerWindow = Window.GetWindow(_target);
+        if (_ownerWindow is not null)
+        {
+            _ownerWindow.LocationChanged += OnOwnerLocationChanged;
+        }
+    }
+
+    private void OnOwnerLocationChanged(object? sender, EventArgs e)
+    {
+        if (_popup.IsOpen)
+        {
+            _popup.HorizontalOffset += 0.001;
+            _popup.HorizontalOffset -= 0.001;
+        }
     }
 
     internal void Hide()

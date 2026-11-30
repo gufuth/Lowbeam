@@ -380,6 +380,7 @@ public partial class MainWindow
 
     private void SyncZoomUi()
     {
+        _zoomBoxOverlay?.UpdateFromZoom(_zCurZoom, _zCurCx, _zCurCy);
         if (!ZoomOpen || _zBox is null)
         {
             ZoomButton.Tag = _zCurZoom <= 1.001 ? "Fit" : $"{_zCurZoom:0.#}×";

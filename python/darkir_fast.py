@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import numpy as np
 import torch
@@ -152,6 +153,24 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
         dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         enc = subprocess.Popen(enc_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
+        dec_err_chunks: list[bytes] = []
+        enc_err_chunks: list[bytes] = []
+
+        def _drain(pipe, bucket: list[bytes]) -> None:
+            if pipe is None:
+                return
+            try:
+                data = pipe.read()
+                if data:
+                    bucket.append(data)
+            except Exception:
+                pass
+
+        dec_err_thread = threading.Thread(target=_drain, args=(dec.stderr, dec_err_chunks), daemon=True)
+        enc_err_thread = threading.Thread(target=_drain, args=(enc.stderr, enc_err_chunks), daemon=True)
+        dec_err_thread.start()
+        enc_err_thread.start()
+
         use_bf16 = True
         bp_lo = None
         count = 0
@@ -192,10 +211,12 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
                 enc.stdin.close()
             dec_rc = dec.wait()
             enc_rc = enc.wait()
+            dec_err_thread.join(timeout=5)
+            enc_err_thread.join(timeout=5)
             if dec_rc != 0:
-                raise RuntimeError(f"ffmpeg decode rc={dec_rc}: {dec.stderr.read().decode(errors='replace')}")
+                raise RuntimeError(f"ffmpeg decode rc={dec_rc}: {b''.join(dec_err_chunks).decode(errors='replace')}")
             if enc_rc != 0:
-                err_msg = enc.stderr.read().decode(errors="replace")
+                err_msg = b"".join(enc_err_chunks).decode(errors="replace")
                 if use_nvenc:
                     print("NVENC_FALLBACK=libx264", flush=True)
                     run_pipe(inp, out, use_nvenc=False)

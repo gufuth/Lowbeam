@@ -54,6 +54,10 @@ public partial class MainWindow
     {
         VideoStage.Visibility = _videoPlaying && !AnyScreenOpen && !_audioOnly ? Visibility.Visible : Visibility.Collapsed;
         AudioStage.Visibility = _videoPlaying && !AnyScreenOpen && _audioOnly ? Visibility.Visible : Visibility.Collapsed;
+        if (VideoStage.Visibility != Visibility.Visible)
+        {
+            _zoomBoxOverlay?.Hide();
+        }
     }
 
     private void SetDrawerOpen(bool open)

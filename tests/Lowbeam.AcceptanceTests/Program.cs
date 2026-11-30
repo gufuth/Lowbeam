@@ -1707,6 +1707,31 @@ internal static class Program
         byte[] outPng = File.ReadAllBytes(strippedPng);
         Require(!System.Text.Encoding.ASCII.GetString(outPng).Contains("tEXt", StringComparison.Ordinal), "tEXt chunk remained in stripped PNG");
         Require(System.Text.Encoding.ASCII.GetString(outPng).Contains("IDAT", StringComparison.Ordinal), "IDAT chunk missing in stripped PNG");
+
+        // Minimal RIFF WEBP with VP8 + EXIF + XMP chunks
+        static byte[] RiffChunk(string fourCc, byte[] payload)
+        {
+            byte[] pad = (payload.Length & 1) == 1 ? [0] : [];
+            return [.. System.Text.Encoding.ASCII.GetBytes(fourCc), .. BitConverter.GetBytes((uint)payload.Length), .. payload, .. pad];
+        }
+        byte[] vp8Chunk = RiffChunk("VP8 ", [0x10, 0x20, 0x30, 0x40]);
+        byte[] exifChunk = RiffChunk("EXIF", System.Text.Encoding.ASCII.GetBytes("SecretGPS"));
+        byte[] xmpChunk = RiffChunk("XMP ", System.Text.Encoding.ASCII.GetBytes("SecretXMP"));
+        uint riffSize = (uint)(4 + vp8Chunk.Length + exifChunk.Length + xmpChunk.Length);
+        byte[] webp = [.. System.Text.Encoding.ASCII.GetBytes("RIFF"), .. BitConverter.GetBytes(riffSize), .. System.Text.Encoding.ASCII.GetBytes("WEBP"), .. vp8Chunk, .. exifChunk, .. xmpChunk];
+        string webpPath = Path.Combine(root, "photo.webp");
+        File.WriteAllBytes(webpPath, webp);
+
+        string strippedWebp = ExifStripService.StripToCopy(webpPath);
+        Require(File.Exists(strippedWebp) && strippedWebp != webpPath, "expected new stripped WebP copy");
+        byte[] outWebp = File.ReadAllBytes(strippedWebp);
+        string webpText = System.Text.Encoding.ASCII.GetString(outWebp);
+        Require(webpText.StartsWith("RIFF", StringComparison.Ordinal) && webpText.Substring(8, 4) == "WEBP", "stripped WebP missing RIFF/WEBP header");
+        Require(webpText.Contains("VP8 ", StringComparison.Ordinal), "stripped WebP missing VP8 chunk");
+        Require(!webpText.Contains("EXIF", StringComparison.Ordinal) && !webpText.Contains("SecretGPS", StringComparison.Ordinal), "EXIF metadata remained in stripped WebP");
+        Require(!webpText.Contains("XMP ", StringComparison.Ordinal) && !webpText.Contains("SecretXMP", StringComparison.Ordinal), "XMP metadata remained in stripped WebP");
+        Require(BitConverter.ToUInt32(outWebp, 4) == (uint)(outWebp.Length - 8), "stripped WebP RIFF size header mismatch");
+        Require(File.ReadAllBytes(webpPath).SequenceEqual(webp), "original WebP was modified");
     });
 
     private static void ZoomBoxMathMapsRegionAndClampsBounds()
