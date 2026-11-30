@@ -1,0 +1,987 @@
+using System.Globalization;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace Lowbeam.App;
+
+/// <summary>
+/// libmpv host (vo=gpu-next, D3D11). Proven by the engine proof: exact frame step, backward step,
+/// precise seek, window behaviour. The library is loaded from beside the app or LOWBEAM_MPV_DIR.
+/// </summary>
+internal sealed class MpvEngine : IPlaybackEngine
+{
+    private const string Dll = "libmpv-2.dll";
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    private nint _h;
+
+    // The processor-only renderer cannot keep up with the high-quality picture, so use the light one there.
+    private static string BaseProfile => GpuPicker.HardwareVisible ? "high-quality" : "fast";
+    private long _wid;
+    private bool _disposed;
+    private bool _hasMedia;
+    private bool _voiceBoost;
+    private readonly object _gate = new();
+    private readonly List<string> _artFiles = [];
+    private string? _artPath;
+    private int _generation;
+    private volatile bool _started;
+    private volatile bool _loaded;
+    private volatile bool _failed;
+    private Pump? _pump;
+
+    /// <summary>One event-pump thread, bound to one mpv handle. It never touches a newer instance.</summary>
+    private sealed class Pump
+    {
+        internal nint Handle;
+        internal volatile bool Stop;
+        internal Thread? Thread;
+    }
+
+    private MpvEngine() { }
+
+    public string Name => "mpv";
+    public bool HasMedia => _hasMedia && _h != nint.Zero;
+
+    internal static string? FindDirectory()
+    {
+        string? env = Environment.GetEnvironmentVariable("LOWBEAM_MPV_DIR");
+        string[] candidates =
+        [
+            env ?? string.Empty,
+            AppContext.BaseDirectory,
+            Path.Combine(AppContext.BaseDirectory, "mpv"),
+            Path.Combine(LowbeamPaths.RepoRoot, "libmpv"),
+            Path.Combine(LowbeamPaths.AppDataRoot, "Components", "mpv")
+        ];
+        foreach (string dir in candidates)
+        {
+            if (dir.Length > 0 && File.Exists(Path.Combine(dir, Dll)))
+            {
+                return dir;
+            }
+        }
+
+        return null;
+    }
+
+    internal static MpvEngine? TryCreate(out string reason)
+    {
+        string? directory = FindDirectory();
+        if (directory is null)
+        {
+            reason = "mpv engine file (libmpv-2.dll) not found";
+            return null;
+        }
+
+        try
+        {
+            SetDllDirectory(directory);
+            // Prove the library loads and answers before we commit to it.
+            nint probe = mpv_create();
+            if (probe == nint.Zero)
+            {
+                reason = "mpv could not start";
+                return null;
+            }
+
+            mpv_terminate_destroy(probe);
+            reason = string.Empty;
+            return new MpvEngine();
+        }
+        catch (Exception exception) when (
+            exception is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException
+                or MarshalDirectiveException or SEHException)
+        {
+            reason = $"mpv could not load: {exception.Message}";
+            return null;
+        }
+    }
+
+    private bool EnsureInstance(nint windowHandle)
+    {
+        if (_h != nint.Zero && _wid == windowHandle)
+        {
+            return true;
+        }
+
+        DestroyInstance();
+        _h = mpv_create();
+        if (_h == nint.Zero)
+        {
+            return false;
+        }
+
+        _wid = windowHandle;
+        (string, string)[] options =
+        [
+            ("wid", ((long)windowHandle).ToString(Inv)),
+            ("vo", "gpu-next"), ("gpu-api", "d3d11"), ("profile", BaseProfile),
+            ("hwdec", "auto-safe"), ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
+            ("osd-level", "0"), ("osc", "no"), ("terminal", "no"), ("idle", "yes"),
+            ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"),
+            ("cursor-autohide", "no"), ("force-window", "yes"), ("config", "no"),
+            ("sub-font-size", "42"), ("sub-color", "#F4E9D8"), ("sub-border-size", "2"),
+            ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("audio-display", "embedded-first"),
+            ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no")
+        ];
+        List<string> problems = [];
+        string? gpuName = GpuPicker.PickName();
+        if (!string.IsNullOrWhiteSpace(gpuName))
+        {
+            mpv_set_option_string(_h, "d3d11-adapter", gpuName);
+        }
+
+        string? debugLog = Environment.GetEnvironmentVariable("LOWBEAM_MPV_LOG");
+        if (!string.IsNullOrWhiteSpace(debugLog))
+        {
+            mpv_set_option_string(_h, "log-file", debugLog);
+            mpv_set_option_string(_h, "msg-level", "all=v");
+        }
+
+        foreach ((string key, string value) in options)
+        {
+            int rc = mpv_set_option_string(_h, key, value);
+            if (rc < 0)
+            {
+                problems.Add($"option {key}={value}: {ErrorText(rc)}");
+            }
+        }
+
+        mpv_request_log_messages(_h, "no");
+        int init = mpv_initialize(_h);
+        if (init < 0)
+        {
+            problems.Add("initialize: " + ErrorText(init));
+        }
+
+        if (problems.Count > 0)
+        {
+            WriteLog(problems);
+        }
+
+        if (init < 0)
+        {
+            DestroyInstance();
+            return false;
+        }
+
+        Pump pump = new() { Handle = _h };
+        pump.Thread = new Thread(() => RunPump(pump)) { IsBackground = true, Name = "mpv-events" };
+        _pump = pump;
+        pump.Thread.Start();
+        return true;
+    }
+
+    private static string ErrorText(int rc) => Marshal.PtrToStringUTF8(mpv_error_string(rc)) ?? rc.ToString(Inv);
+
+    private static void WriteLog(IEnumerable<string> lines)
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lowbeam");
+            Directory.CreateDirectory(dir);
+            File.AppendAllLines(Path.Combine(dir, "mpv.log"), lines.Select(line => $"{DateTime.Now:s} {line}"));
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    private void RunPump(Pump pump)
+    {
+        while (!pump.Stop)
+        {
+            nint ev = mpv_wait_event(pump.Handle, 0.2);
+            if (ev == nint.Zero)
+            {
+                continue;
+            }
+
+            int id = Marshal.ReadInt32(ev);
+            if (id == 1)
+            {
+                break;
+            }
+
+            switch (id)
+            {
+                case 6: // START_FILE
+                    _started = true;
+                    break;
+                case 8: // FILE_LOADED
+                    if (_started)
+                    {
+                        _loaded = true;
+                    }
+
+                    break;
+                case 7: // END_FILE: data -> { int reason; int error }
+                    nint data = Marshal.ReadIntPtr(ev, 16);
+                    if (data != nint.Zero && Marshal.ReadInt32(data, 0) == 4)
+                    {
+                        _failed = true;
+                        WriteLog(["end-file error: " + ErrorText(Marshal.ReadInt32(data, 4))]);
+                    }
+
+                    break;
+            }
+        }
+    }
+
+    private void DestroyInstance()
+    {
+        Pump? pump = _pump;
+        _pump = null;
+        if (pump is not null)
+        {
+            pump.Stop = true;
+            if (pump.Handle != nint.Zero)
+            {
+                mpv_wakeup(pump.Handle);
+            }
+
+            pump.Thread?.Join(5000);
+        }
+
+        lock (_gate)
+        {
+            if (_h != nint.Zero)
+            {
+                nint h = _h;
+                _h = nint.Zero;
+                mpv_terminate_destroy(h);
+            }
+
+            _hasMedia = false;
+        }
+    }
+
+    public bool Open(string mediaPath, string? subtitlePath, nint windowHandle, long startMilliseconds, bool startPaused = false)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!EnsureInstance(windowHandle))
+        {
+            return false;
+        }
+
+        // Per-file options travel with the file, so a fast reopen can never attach a subtitle to the wrong film.
+        List<string> perFile = [];
+        if (startMilliseconds > 0)
+        {
+            perFile.Add("start=" + (startMilliseconds / 1000.0).ToString("0.###", Inv));
+        }
+
+        if (startPaused)
+        {
+            perFile.Add("pause=yes");
+        }
+
+        if (subtitlePath is not null && File.Exists(subtitlePath))
+        {
+            perFile.Add($"sub-files=%{Encoding.UTF8.GetByteCount(subtitlePath)}%{subtitlePath}");
+        }
+
+        lock (_gate)
+        {
+            _generation++;
+            _started = _loaded = _failed = false;
+            _voiceChannelsChecked = false;
+            _voiceSurround = false;
+            _artPath = null;
+            Set("pause", "no");
+            ApplyVoiceBoost();
+            int rc = perFile.Count > 0
+                ? Command("loadfile", mediaPath, "replace", "-1", string.Join(',', perFile))
+                : Command("loadfile", mediaPath, "replace");
+            if (rc < 0)
+            {
+                WriteLog([$"loadfile {Path.GetFileName(mediaPath)}: {ErrorText(rc)}"]);
+            }
+
+            _hasMedia = rc >= 0;
+            return _hasMedia;
+        }
+    }
+
+    public bool VoiceBoost
+    {
+        get => _voiceBoost;
+        set
+        {
+            _voiceBoost = value;
+            ApplyVoiceBoost();
+        }
+    }
+
+    private double _voiceAmount = 100;
+    private PictureLook _look = PictureLook.Neutral;
+    private bool _rtxWanted;
+    private string _hwNow = "auto-safe";
+
+    public bool RtxActive { get; private set; }
+
+    public double VoiceAmount
+    {
+        get => _voiceAmount;
+        set
+        {
+            _voiceAmount = Math.Clamp(value, 0, 100);
+            ApplyVoiceBoost();
+        }
+    }
+
+    private static string F(double value) => value.ToString("0.##", Inv);
+
+    public bool SetPicture(PictureLook look)
+    {
+        if (_h == nint.Zero)
+        {
+            return false;
+        }
+
+        _look = look;
+        // Shadows use gamma (lifts darks far more than highlights); the rest are plain colour controls.
+        Set("gamma", F(Math.Pow(look.Shadows / 100, 0.9) * 14));
+        Set("brightness", F(look.Brightness * 0.28));
+        Set("contrast", F(look.Contrast * 0.70));
+        Set("saturation", F(look.Colour * 0.90));
+        ApplyVideoFilters();
+        return true;
+    }
+
+    public string? SetRtx(bool on)
+    {
+        _rtxWanted = on;
+        if (_h == nint.Zero)
+        {
+            return on ? "Play a video first." : null;
+        }
+
+        return ApplyVideoFilters();
+    }
+
+    private static readonly string ShaderDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Shaders");
+
+    private static readonly string[] ShaderFiles = ["lb_shadows.glsl", "lb_denoise_knlm.glsl", "lb_sharpen_cas.glsl", "lb_clarity.glsl"];
+
+    /// <summary>Loads the GPU picture shaders (shadow lift, denoise, sharpen) and sets their live strengths.</summary>
+    private void ApplyPictureShaders()
+    {
+        // Banding uses mpv's own debander (libplacebo), which is widely used and tested.
+        double band = Math.Clamp(_look.Banding / 100, 0, 1);
+        Set("deband", band > 0.001 ? "yes" : "no");
+        if (band > 0.001)
+        {
+            Set("deband-iterations", band > 0.6 ? "4" : "2");
+            Set("deband-threshold", F(16 + 64 * band));
+            Set("deband-range", F(12 + 20 * band));
+            Set("deband-grain", F(6 + 18 * band));
+        }
+
+        bool any = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0;
+        string[] paths = ShaderFiles
+            .Select(f => System.IO.Path.Combine(ShaderDir, f))
+            .Where(System.IO.File.Exists)
+            .Select(p => p.Replace('\\', '/'))
+            .ToArray();
+        if (!any || paths.Length == 0)
+        {
+            Set("glsl-shaders", string.Empty);
+            return;
+        }
+
+        Set("glsl-shaders", string.Join(';', paths));
+        Set("glsl-shader-opts",
+            $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)}");
+    }
+
+    // One place decides the decoder and filter chain, because RTX needs the picture to stay on the
+    // graphics card while grain and sharpening filters need it copied back to the CPU.
+    private string? ApplyVideoFilters()
+    {
+        // Grain and sharpening run as a GPU shader (non-local means denoise plus adaptive sharpen),
+        // so the picture never leaves the graphics card and RTX can run at the same time.
+        string? note = null;
+        bool useRtx = _rtxWanted;
+        string hardware = useRtx ? "d3d11va" : "auto-safe";
+        if (hardware != _hwNow)
+        {
+            Set("hwdec", hardware);
+            _hwNow = hardware;
+        }
+
+        ApplyPictureShaders();
+        if (useRtx)
+        {
+            double videoHeight = Num("video-params/h") ?? 0;
+            double screenHeight = Num("osd-dimensions/h") ?? 0;
+            double scale = videoHeight > 0 && screenHeight > 0
+                ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1, 4)
+                : 2;
+            _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}";
+        }
+        else
+        {
+            _vsrFilter = null;
+        }
+
+        Set("vf", BuildVf());
+
+        RtxActive = useRtx && (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
+        if (useRtx && !RtxActive)
+        {
+            note = "The graphics driver did not accept RTX Super Resolution for this video.";
+        }
+
+        return note;
+    }
+
+    private void ApplyVoiceBoost()
+    {
+        if (_h == nint.Zero)
+        {
+            return;
+        }
+
+        // Dialogue first: in a film the talking sits in the centre speaker, so on 5.1 the centre is
+        // lifted over the music and effects speakers. Then cut rumble, take out only a little steady hiss
+        // (heavy hiss removal made voices watery), lift the speech range, and level loud and quiet
+        // speech with a gentle compressor. No gate: gates chop the soft ends of words.
+        double k = _voiceAmount / 100.0;
+        double nr = Math.Clamp(5 + 8 * k, 5, 13);
+        string centre = _voiceSurround
+            ? "pan=stereo|FL=1.0*c2+0.22*c0+0.1*c4|FR=1.0*c2+0.22*c1+0.1*c5,"
+            : string.Empty;
+        Set("af", _voiceBoost
+            ? $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(nr)}:nf=-40:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]"
+            : string.Empty);
+    }
+
+    private bool _voiceSurround;
+    private bool _voiceChannelsChecked;
+
+    /// <summary>Once the sound is playing, find out whether it is surround and, if so, retune Voices once.</summary>
+    private void CheckVoiceChannels()
+    {
+        if (_voiceChannelsChecked || !_voiceBoost || Num("audio-params/channel-count") is not double count)
+        {
+            return;
+        }
+
+        _voiceChannelsChecked = true;
+        bool surround = count >= 6;
+        if (surround != _voiceSurround)
+        {
+            _voiceSurround = surround;
+            ApplyVoiceBoost();
+        }
+    }
+
+    public EngineSnapshot? Read()
+    {
+        if (_h == nint.Zero || !_hasMedia)
+        {
+            return null;
+        }
+
+        CheckVoiceChannels();
+        double? duration = Num("duration");
+        bool paused = Flag("pause");
+        bool ended = Flag("eof-reached");
+        int state;
+        if (_failed)
+        {
+            state = 7; // error
+        }
+        else if (!_loaded)
+        {
+            state = 2; // opening
+        }
+        else if (ended)
+        {
+            state = EngineSnapshot.StateEnded;
+        }
+        else if (paused)
+        {
+            state = EngineSnapshot.StatePaused;
+        }
+        else
+        {
+            state = EngineSnapshot.StatePlaying;
+        }
+
+        return new EngineSnapshot(
+            (long)Math.Max(0, (Num("time-pos") ?? 0) * 1000),
+            (long)Math.Max(0, (duration ?? 0) * 1000),
+            state,
+            (int)Math.Round(Num("volume") ?? 0),
+            Flag("mute"),
+            Num("speed") ?? 1.0,
+            (int)(Num("video-params/w") ?? 0),
+            (int)(Num("video-params/h") ?? 0),
+            Num("container-fps") ?? 0);
+    }
+
+    public void Play()
+    {
+        if (!HasMedia)
+        {
+            return;
+        }
+
+        if (Flag("eof-reached"))
+        {
+            Command("seek", "0", "absolute");
+        }
+
+        Set("pause", "no");
+    }
+
+    public void Pause()
+    {
+        if (HasMedia)
+        {
+            Set("pause", "yes");
+        }
+    }
+
+    public void Seek(long milliseconds)
+    {
+        if (HasMedia)
+        {
+            Command("seek", (Math.Max(0, milliseconds) / 1000.0).ToString("0.###", Inv), "absolute+exact");
+        }
+    }
+
+    public void StepFrame(bool forward, long currentMilliseconds, double framesPerSecond)
+    {
+        if (!HasMedia)
+        {
+            return;
+        }
+
+        Set("pause", "yes");
+        Command(forward ? "frame-step" : "frame-back-step");
+    }
+
+    public void SetVolume(int percent)
+    {
+        if (_h != nint.Zero)
+        {
+            Set("volume", Math.Clamp(percent, 0, 100).ToString(Inv));
+        }
+    }
+
+    public void SetMuted(bool muted)
+    {
+        if (_h != nint.Zero)
+        {
+            Set("mute", muted ? "yes" : "no");
+        }
+    }
+
+    public void SetRate(double rate)
+    {
+        if (_h != nint.Zero)
+        {
+            Set("speed", rate.ToString("0.###", Inv));
+        }
+    }
+
+    public double? NudgeDelay(bool audio, double deltaSeconds)
+    {
+        string name = audio ? "audio-delay" : "sub-delay";
+        double next = Math.Round(Math.Clamp((Num(name) ?? 0) + deltaSeconds, -30, 30), 2);
+        if (!HasMedia)
+        {
+            return null;
+        }
+
+        Set(name, next.ToString("0.##", Inv));
+        return next;
+    }
+
+    public double? NudgeSubtitleScale(double delta)
+    {
+        if (!HasMedia)
+        {
+            return null;
+        }
+
+        double next = Math.Round(Math.Clamp((Num("sub-scale") ?? 1) + delta, 0.5, 3), 2);
+        Set("sub-scale", next.ToString("0.##", Inv));
+        return next;
+    }
+
+    public bool SetRepeat(bool on)
+    {
+        if (_h == nint.Zero)
+        {
+            return false;
+        }
+
+        Set("loop-file", on ? "inf" : "no");
+        return true;
+    }
+
+    private string? _vsrFilter;
+    private bool _flipH;
+    private bool _flipV;
+
+    private string BuildVf()
+    {
+        List<string> parts = new();
+        if (_flipH) { parts.Add("@lbflh:hflip"); }
+        if (_flipV) { parts.Add("@lbflv:vflip"); }
+        if (_vsrFilter is not null) { parts.Add(_vsrFilter); }
+        return string.Join(',', parts);
+    }
+
+    /// <summary>Turn the picture (0, 90, 180, 270 degrees) and mirror it left-right or upside-down.</summary>
+    public void SetOrientation(int rotateDegrees, bool flipHorizontal, bool flipVertical)
+    {
+        if (!HasMedia)
+        {
+            return;
+        }
+
+        _flipH = flipHorizontal;
+        _flipV = flipVertical;
+        Set("video-rotate", (((rotateDegrees % 360) + 360) % 360).ToString(Inv));
+        Set("vf", BuildVf());
+    }
+
+    public void SetZoom(double zoom, double panX, double panY, int videoWidth, int videoHeight)
+    {
+        if (!HasMedia)
+        {
+            return;
+        }
+
+        if (zoom <= 1.001)
+        {
+            Set("video-zoom", "0");
+            Set("video-pan-x", "0");
+            Set("video-pan-y", "0");
+            return;
+        }
+
+        double edge = (zoom - 1) / (2 * zoom);
+        Set("video-zoom", Math.Log2(zoom).ToString("0.####", Inv));
+        Set("video-pan-x", (-Math.Clamp(panX, -1, 1) * edge).ToString("0.####", Inv));
+        Set("video-pan-y", (-Math.Clamp(panY, -1, 1) * edge).ToString("0.####", Inv));
+    }
+
+    public void AddSubtitle(string subtitlePath)
+    {
+        if (HasMedia && File.Exists(subtitlePath))
+        {
+            Command("sub-add", subtitlePath, "select");
+        }
+    }
+
+    public void ReloadSubtitle(string subtitlePath)
+    {
+        if (!HasMedia || !File.Exists(subtitlePath))
+        {
+            return;
+        }
+
+        int count = (int)(Num("track-list/count") ?? 0);
+        for (int i = 0; i < count; i++)
+        {
+            if (Str($"track-list/{i}/type") == "sub" &&
+                string.Equals(
+                    (Str($"track-list/{i}/external-filename") ?? string.Empty).Replace('/', '\\'),
+                    subtitlePath.Replace('/', '\\'),
+                    StringComparison.OrdinalIgnoreCase))
+            {
+                string id = ((int)(Num($"track-list/{i}/id") ?? 0)).ToString(Inv);
+                Command("sub-reload", id);
+                Set("sub-visibility", "yes");
+                Set("sid", id);
+                return;
+            }
+        }
+
+        Command("sub-add", subtitlePath, "select");
+        Set("sub-visibility", "yes");
+    }
+
+    public (string? Title, string? Artist, string? Album, string? ArtUri) ReadMeta()
+    {
+        if (!HasMedia)
+        {
+            return default;
+        }
+
+        string? title = Str("metadata/by-key/title");
+        string? artist = Str("metadata/by-key/artist");
+        string? album = Str("metadata/by-key/album");
+        return (title, artist, album, ReadCoverArt());
+    }
+
+    private string? ReadCoverArt()
+    {
+        if (_artPath is not null)
+        {
+            return new Uri(_artPath).AbsoluteUri;
+        }
+
+        int count = (int)(Num("track-list/count") ?? 0);
+        bool hasArt = false;
+        for (int i = 0; i < count; i++)
+        {
+            if (Str($"track-list/{i}/type") == "video" && Str($"track-list/{i}/albumart") == "yes")
+            {
+                hasArt = true;
+                break;
+            }
+        }
+
+        if (!hasArt)
+        {
+            return null;
+        }
+
+        try
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"lowbeam_cover_{Environment.ProcessId}_{_generation}.png");
+            if (Command("screenshot-to-file", path, "video") >= 0 && File.Exists(path))
+            {
+                _artPath = path;
+                _artFiles.Add(path);
+                return new Uri(path).AbsoluteUri;
+            }
+        }
+        catch (IOException)
+        {
+        }
+
+        return null;
+    }
+
+    public (IReadOnlyList<TrackInfo> Tracks, int Current) ReadAudioTracks() => ReadTracks("audio", "aid");
+
+    public (IReadOnlyList<TrackInfo> Tracks, int Current) ReadSubtitleTracks() => ReadTracks("sub", "sid");
+
+    private (IReadOnlyList<TrackInfo> Tracks, int Current) ReadTracks(string type, string selectedProperty)
+    {
+        if (!HasMedia)
+        {
+            return ([], -1);
+        }
+
+        List<TrackInfo> tracks = [new TrackInfo(-1, "Off")];
+        int count = (int)(Num("track-list/count") ?? 0);
+        for (int i = 0; i < count; i++)
+        {
+            if (Str($"track-list/{i}/type") != type)
+            {
+                continue;
+            }
+
+            int id = (int)(Num($"track-list/{i}/id") ?? 0);
+            string name = Str($"track-list/{i}/title") ?? string.Empty;
+            string lang = Str($"track-list/{i}/lang") ?? string.Empty;
+            string label = (name.Length, lang.Length) switch
+            {
+                (> 0, > 0) => $"{name} ({lang})",
+                (> 0, _) => name,
+                (_, > 0) => lang,
+                _ => $"Track {id}"
+            };
+            tracks.Add(new TrackInfo(id, label));
+        }
+
+        string? selected = Str(selectedProperty);
+        int current = int.TryParse(selected, NumberStyles.Integer, Inv, out int parsed) ? parsed : -1;
+        return (tracks, current);
+    }
+
+    /// <summary>Adds a sound file to the playing video as an extra audio track (does not switch to it).</summary>
+    public void AddAudioTrack(string path, string title)
+    {
+        if (HasMedia)
+        {
+            Command("audio-add", path, "auto", title);
+        }
+    }
+
+    /// <summary>Voice and music on or off. Both on plays the original track; otherwise mixes the two stems with
+    /// the off one muted (a filter graph, so the video itself is untouched).</summary>
+    public void SetStemMix(int voiceTrack, int musicTrack, bool voiceOn, bool musicOn, int originalTrack)
+    {
+        if (!HasMedia)
+        {
+            return;
+        }
+
+        if (voiceOn && musicOn)
+        {
+            Set("lavfi-complex", string.Empty);
+            Set("aid", originalTrack.ToString(Inv));
+            return;
+        }
+
+        string v = voiceOn ? "1" : "0";
+        string m = musicOn ? "1" : "0";
+        Set("lavfi-complex",
+            $"[aid{voiceTrack}]volume={v}[sv];[aid{musicTrack}]volume={m}[sm];[sv][sm]amix=inputs=2:normalize=0[ao]");
+    }
+
+    public void SetAudioTrack(int id)
+    {
+        if (HasMedia)
+        {
+            Set("aid", id < 0 ? "no" : id.ToString(Inv));
+        }
+    }
+
+    public void SetSubtitleTrack(int id)
+    {
+        if (HasMedia)
+        {
+            Set("sid", id < 0 ? "no" : id.ToString(Inv));
+        }
+    }
+
+    public bool TakeScreenshot(string pngPath)
+    {
+        try
+        {
+            return Command("screenshot-to-file", pngPath, "video") >= 0 && File.Exists(pngPath);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    public void Stop()
+    {
+        if (_h != nint.Zero)
+        {
+            Command("stop");
+        }
+
+        _hasMedia = false;
+        _failed = _loaded = _started = false;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        DestroyInstance();
+        foreach (string file in _artFiles)
+        {
+            try { File.Delete(file); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>
+    /// While a copy job is using the graphics card, play with mpv's light profile so the picture keeps getting its turns.
+    /// Community report (r/mpv, 2025): profile=fast cured stutter when the GPU was overloaded.
+    /// </summary>
+    internal void SetLightMode(bool light) => Command("apply-profile", light ? "fast" : BaseProfile);
+
+    private int Command(params string[] args)
+    {
+        lock (_gate) { return CommandLocked(args); }
+    }
+
+    private int CommandLocked(string[] args)
+    {
+        if (_h == nint.Zero)
+        {
+            return -1;
+        }
+
+        nint[] pointers = new nint[args.Length + 1];
+        for (int i = 0; i < args.Length; i++)
+        {
+            pointers[i] = Marshal.StringToCoTaskMemUTF8(args[i]);
+        }
+
+        try
+        {
+            return mpv_command(_h, pointers);
+        }
+        finally
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                Marshal.FreeCoTaskMem(pointers[i]);
+            }
+        }
+    }
+
+    private void Set(string name, string value)
+    {
+        lock (_gate)
+        {
+            if (_h != nint.Zero)
+            {
+                int rc = mpv_set_property_string(_h, name, value);
+                if (rc < 0)
+                {
+                    WriteLog([$"set {name}={value}: {ErrorText(rc)}"]);
+                }
+            }
+        }
+    }
+
+    private string? Str(string name)
+    {
+        lock (_gate)
+        {
+            if (_h == nint.Zero)
+            {
+                return null;
+            }
+
+            nint p = mpv_get_property_string(_h, name);
+            if (p == nint.Zero)
+            {
+                return null;
+            }
+
+            try { return Marshal.PtrToStringUTF8(p); }
+            finally { mpv_free(p); }
+        }
+    }
+
+    private double? Num(string name)
+    {
+        lock (_gate)
+        {
+            return _h != nint.Zero && mpv_get_property(_h, name, 5, out double value) >= 0 ? value : null;
+        }
+    }
+
+    private bool Flag(string name) => Str(name) == "yes";
+
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool SetDllDirectory(string path);
+
+    [DllImport(Dll)] private static extern nint mpv_create();
+    [DllImport(Dll)] private static extern int mpv_initialize(nint h);
+    [DllImport(Dll)] private static extern int mpv_set_option_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
+    [DllImport(Dll)] private static extern int mpv_set_property_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
+    [DllImport(Dll)] private static extern int mpv_command(nint h, nint[] args);
+    [DllImport(Dll)] private static extern int mpv_get_property(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out double value);
+    [DllImport(Dll)] private static extern nint mpv_get_property_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [DllImport(Dll)] private static extern void mpv_free(nint p);
+    [DllImport(Dll)] private static extern void mpv_terminate_destroy(nint h);
+    [DllImport(Dll)] private static extern int mpv_request_log_messages(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string level);
+    [DllImport(Dll)] private static extern void mpv_wakeup(nint h);
+    [DllImport(Dll)] private static extern nint mpv_error_string(int error);
+    [DllImport(Dll)] private static extern nint mpv_wait_event(nint h, double timeout);
+}

@@ -1,0 +1,41 @@
+# Requirements
+
+Statuses used here: Planned, Implemented, Locally verified, Implemented but unverified, Blocked by approval, Unsupported, Deferred with reason.
+
+| ID | Requirement | Priority | Acceptance summary | Status |
+| --- | --- | --- | --- | --- |
+| CORE-01 | Playback and native playback controls | Core | Open media; identify current file; query time/state; play/pause; seek; volume/mute; speed; read back state; survive restart | Implemented but unverified |
+| CORE-02 | Premium private native skin and matching workbench | Core | Actual video playback retains unmistakable Lowbeam identity through a purpose-built native player surface, coherent workbench route, tactile controls, DPI, keyboard, accessibility, and truthful states; a recolored stock skin does not pass | Implemented and partly live-verified (150% density, native popup, normal/fullscreen geometry pass; compact/maximized and complete interaction-state review pending) |
+| CORE-03 | Saved playlists, Recent history, and Up Next | Core | Persistent Lowbeam-owned Up Next, named/foldered playlists, bounded Recent history, Play Now/Next/Add to End, drag order, undo removal, explicit refresh, fail-honest relink, resume/start-over, and verified handoff; displayed order must never contradict owned playback order | Implemented but unverified |
+| CORE-04 | Evenly spaced thumbnail browsing | Core | Cached, cancellable overview cards seek to correct timestamps and remain responsive | Implemented but unverified |
+| CORE-05 | Detected-shot browsing | Core | Structured shot boundaries, thumbnails, fallback behavior, VFR qualification, and click-to-seek | Implemented but unverified |
+| CORE-06 | Existing subtitle and transcript search | Core | Suitable timed text is indexed, searched with context, and seeks correctly | Implemented but unverified |
+| CORE-07 | Local subtitle generation and loading | Core | Explicit model acquisition, progress/cancel, validated SRT/VTT, cache reuse, and load into PotPlayer | Implemented but unverified |
+| CORE-08 | Bookmarks, ranges, notes, and transcript seek | Core | Durable annotations remain associated with correct media identity and seek accurately | Implemented but unverified (named point/range storage and UI verified; live seek evidence pending) |
+| CORE-09 | Clip export and contact sheets | Core | Fast and precise modes disclose conversions, preserve the original, validate outputs, and support contact-sheet preview | Planned |
+| CORE-10 | Reference playback and recovery | Core | Reference profile, snapshots, rollback, safe-mode path, and restart recovery are verified | Planned |
+| CORE-11 | Correct native audio behavior | Core | Tracks, endpoint behavior, delay, channels, speed/pitch, passthrough vs DSP, and reset are qualified | Planned |
+| CORE-12 | Personal setup, continuity, diagnostics, and repair | Core | Repeatable local setup, manifests, diagnostics, rollback, clean owned-file removal, backup/repair, and agent handoff; no installer or updater required | Implemented but unverified |
+| CORE-13 | Elegant contextual guidance and tool explainers | Core | Every admitted tool and unfamiliar technical feature has a quiet information affordance, concise layperson tooltip, optional deeper details, keyboard/screen-reader access, collision-safe placement, and no reliance on tooltips for essential warnings | Implemented but unverified |
+| CORE-14 | Windows daily-driver file integration | Core | Per-user Open with/default-app registration for admitted media extensions; double-click routes the exact file into the owned launch transaction; Windows keeps the final default choice with the owner; status and repair are truthful and reversible | Implemented but unverified (`.mp4` Open with registration/repair/removal and exact-path command complete; live Explorer/default-choice proof pending) |
+| CORE-15 | English, Spanish, French, and auto-detected transcription | Core | The admitted multilingual model exposes English, Spanish, French and Auto-detect; preserves spoken language unless translation is explicitly requested; and is tested on language changes without assuming one recording-wide detection result is sufficient | Implemented but unverified (routing/cache identity complete; mixed-language fixtures pending) |
+| CORE-16 | Hard-to-hear speech review | Core | A selected range preserves original audio/timing, transcribes the original first, offers a deliberately relaxed overlapping-context retry when speech may be skipped, retains alternatives for editable review, labels unresolved/inaudible conflicts honestly, and never treats more words as proof; cleanup remains optional and separately qualified | Implemented but unverified (editable original/relaxed review, unclear marking and non-overwriting SRT export complete; synthetic matrix exposes mixed-language and hallucination failures; real-speaker/UI timing proof pending) |
+| OPT-01 | RTX Video Super Resolution | Optional | Exact route and active-state evidence on pinned builds | Implemented but partially verified (route available; private D3D11/VSR configuration verified on; active processing pending) |
+| OPT-02 | RTX Video HDR | Optional | Separate eligibility, route, state evidence, and SDR/native-HDR safety | Implemented but unverified (route available; display eligibility pending) |
+| OPT-03 | Dark-footage visibility adjustment | Optional | Conservative reversible SDR/HDR-qualified adjustment with reset | Planned |
+| OPT-04 | Subtitle translation | Optional | Explicit opt-in, disclosure, secure credentials, limits, cancellation, and original retention | Planned |
+| OPT-05 | Web video and SponsorBlock | Optional | Qualified yt-dlp extension route, bounded extraction, rollback, and no silent cookie access | Planned |
+| OPT-06 | SVP or RIFE interpolation | Optional | Approved purchase if needed, verified bitness/filter route, benchmark, and reference fallback | Planned |
+| OPT-07 | Packaged restoration backend | Optional | Windows package passes preview, timing/audio, license, setup, and output-validation admission | Planned |
+| OPT-08 | Additional audio DSP | Optional | Exact compatible format and controls are verified without global audio changes | Planned |
+| OPT-09 | Offline dialogue or stem processing | Optional | Previewed derivative preserves timing and original mix; usefulness is demonstrated | Planned |
+| OPT-10 | Original-versus-processed comparison | Optional | Qualified pixop/video-compare Windows package/commands open the exact original and derivative with understandable alignment/settings; any external window is labeled honestly | Implemented but unverified (contextual exact-pair UI wired; live external-window click-through pending) |
+| OPT-11 | Find similar videos | Optional | Qualified Video Duplicate Finder route scans with bounded/cancellable resource use where supported, explains actual match scope, and presents review-only results without automatic deletion | Implemented but unverified (classic backend and in-app review UI wired; live scan click-through pending) |
+| OPT-12 | NVEncC enhanced copy | Optional | Admit only after current binaries, license, runtime and commands pass; one preview-first preset preserves timing, audio sync, color and relevant streams/metadata without overwriting source | Implemented but unverified (saved-range UI, runtime and real output qualified; live click-through pending) |
+| OPT-13 | Hybrid/QTGMC handoff | Optional | Investigate only for verified interlaced footage; if useful, provide an honest Open in Hybrid handoff and never deinterlace progressive media by default | Deferred with reason |
+| BACK-01 | Natural-language visual search | Backlog | Promote only after a grounded local pipeline is useful and affordable | Deferred with reason |
+| BACK-02 | Grounded video Q&A and summarization | Backlog | Promote only after evidence-grounding and privacy behavior are proven | Deferred with reason |
+| BACK-03 | DarkIR | Backlog | Promote only if a dependable packaged Windows route passes admission or custom work is approved | Deferred with reason |
+| BACK-04 | Broader library, network, casting, and remote features | Backlog | Promote after core journeys are verified | Deferred with reason |
+| BACK-05 | Additional desktop conveniences | Backlog | Promote after core journeys are verified | Deferred with reason |
+

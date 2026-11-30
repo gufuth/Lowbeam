@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <AssemblyName>Lowbeam.App</AssemblyName>
+    <RootNamespace>Lowbeam.App</RootNamespace>
+    <ApplicationIcon>Assets\lowbeam.ico</ApplicationIcon>
+    <AssemblyTitle>Lowbeam</AssemblyTitle>
+    <Product>Lowbeam</Product>
+    <Description>Lowbeam</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\lowbeam.ico" />
+    <Resource Include="Assets\lowbeam_mark.png" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <MpvLibDir Condition="'$(MpvLibDir)' == ''">$(MSBuildProjectDirectory)\..\..\libmpv</MpvLibDir>
+  </PropertyGroup>
+
+  <!-- The mpv engine file (LGPL, about 120 MB) rides beside the app when it is present on this PC. -->
+  <ItemGroup Condition="Exists('$(MpvLibDir)\libmpv-2.dll')">
+    <None Include="$(MpvLibDir)\libmpv-2.dll" Link="libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MpvLibDir)\mpv-LICENSE.LGPL" Link="mpv-LICENSE.LGPL" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(MpvLibDir)\mpv-LICENSE.LGPL')" />
+    <None Include="$(MpvLibDir)\LICENSE.LGPL" Link="mpv-LICENSE.LGPL" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(MpvLibDir)\LICENSE.LGPL') And !Exists('$(MpvLibDir)\mpv-LICENSE.LGPL')" />
+  </ItemGroup>
+
+  <!-- ONNX Runtime engine files ride beside the app so sound captions never pick up an older copy from Windows. -->
+  <ItemGroup>
+    <None Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.32.0\runtimes\win-x64\native\onnxruntime.dll" Link="onnxruntime.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(NuGetPackageRoot)microsoft.ml.onnxruntime\1.32.0\runtimes\win-x64\native\onnxruntime_providers_shared.dll" Link="onnxruntime_providers_shared.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="Shaders\*.glsl" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+  </ItemGroup>
+</Project>

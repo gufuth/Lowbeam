@@ -1,0 +1,497 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Threading;
+
+namespace Lowbeam.App;
+
+/// <summary>
+/// One-window playback: video plays inside the center panel through the embedded engine.
+/// The engine state is turned into the same probe report the rest of the window already reads,
+/// so queue, recent, bookmarks, scenes and transcripts keep working unchanged.
+/// </summary>
+public partial class MainWindow
+{
+    private IPlaybackEngine? _engine;
+    private VideoSurfaceHost? _videoHost;
+    private bool _embedded;
+    private bool _closing;
+    private int _mediaGeneration;
+    private string? _embeddedUnavailableReason;
+
+    private int _drawerQueueCount;
+
+    private async void RefreshToolStatus()
+    {
+        void Show(System.Windows.Controls.TextBlock label, bool ready)
+        {
+            label.Text = ready ? "Ready" : "Needs setup";
+            label.Foreground = (System.Windows.Media.Brush)FindResource(ready ? "TextBrush" : "MutedTextBrush");
+        }
+
+        Show(ToolStatusEngine, _embedded);
+        bool[] results = await Task.Run(() => new[]
+        {
+            FfmpegRuntimeValidator.Validate().Ready,
+            GetTranscriptionAdmission()?.Ready == true,
+            VideoSimilarityRuntimeValidator.Validate().Ready,
+            NvencRuntimeValidator.Validate().Ready,
+            VideoCompareRuntimeValidator.Validate().Ready
+        });
+        Show(ToolStatusFfmpeg, results[0]);
+        Show(ToolStatusWhisper, results[1]);
+        Show(ToolStatusSimilar, results[2]);
+        Show(ToolStatusNvenc, results[3]);
+        Show(ToolStatusCompare, results[4]);
+    }
+
+    private bool _videoPlaying;
+
+    private bool AnyScreenOpen =>
+        LibraryOverlay.IsVisible || HistoryOverlay.IsVisible ||
+        TranscriptOverlay.IsVisible || SettingsOverlay.IsVisible;
+
+    // The video surface is a native window and always draws above WPF, so it must step aside
+    // whenever another screen is open on top of it.
+    private void UpdateVideoStageVisibility()
+    {
+        VideoStage.Visibility = _videoPlaying && !AnyScreenOpen && !_audioOnly ? Visibility.Visible : Visibility.Collapsed;
+        AudioStage.Visibility = _videoPlaying && !AnyScreenOpen && _audioOnly ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SetDrawerOpen(bool open)
+    {
+        SideDrawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        DrawerGapColumn.Width = new GridLength(0);
+        DrawerColumn.Width = new GridLength(open ? 340 : 0);
+    }
+
+    private void InitializeEmbeddedEngine()
+    {
+        _engine = MpvEngine.TryCreate(out string reason);
+        if (_engine is null)
+        {
+            _embeddedUnavailableReason = reason;
+            _runtimeValidation = new RuntimeValidation(
+                _runtimeValidation.Root,
+                false,
+                "VIDEO ENGINE MISSING",
+                VideoEngineMissingMessage);
+            RuntimeModeText.Text = _runtimeValidation.ModeLabel;
+            RuntimeModeText.Foreground = WarningBrush;
+            return;
+        }
+
+        _embedded = true;
+        _runtimeValidation = new RuntimeValidation(
+            _runtimeValidation.Root,
+            true,
+            "ONE WINDOW  |  LIBMPV",
+            "Video plays inside this window.");
+        _videoHost = new VideoSurfaceHost();
+        VideoStage.Child = _videoHost;
+        _videoHost.VideoClicked += OnVideoClicked;
+        EnsureFullscreenTimer();
+        Closing += (_, _) =>
+        {
+            _closing = true;
+            _refreshTimer.Stop();
+            ShutdownEmbeddedEngine();
+        };
+        foreach (System.Windows.UIElement overlay in new System.Windows.UIElement[]
+        {
+            LibraryOverlay, HistoryOverlay, TranscriptOverlay, SettingsOverlay
+        })
+        {
+            overlay.IsVisibleChanged += (_, _) => UpdateVideoStageVisibility();
+        }
+        RuntimeModeText.Text = _runtimeValidation.ModeLabel;
+        RuntimeModeText.Foreground = (System.Windows.Media.Brush)FindResource("MutedTextBrush");
+    }
+
+    private DispatcherTimer? _clickTimer;
+
+    // One click pauses or plays; two quick clicks go fullscreen (the single click waits to see which).
+    private void OnVideoClicked(bool doubled)
+    {
+        if (_closing || AnyScreenOpen)
+        {
+            return;
+        }
+
+        _clickTimer?.Stop();
+        if (doubled)
+        {
+            // When zoomed in, double-click puts the picture back; otherwise it toggles full screen.
+            if (_zCurZoom > 1.001 && !_fullscreen)
+            {
+                ResetZoom();
+            }
+            else
+            {
+                SetFullscreen(!_fullscreen);
+            }
+
+            return;
+        }
+
+        _clickTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(360) };
+        _clickTimer.Tick += (_, _) =>
+        {
+            _clickTimer?.Stop();
+            if (!_closing && !AnyScreenOpen && !_zoomDragMoved)
+            {
+                PlayPauseButton_Click(PlayPauseButton, new RoutedEventArgs());
+            }
+        };
+        _clickTimer.Start();
+    }
+
+    private void ShutdownEmbeddedEngine()
+    {
+        if (!_embedded)
+        {
+            return;
+        }
+
+        SyncEmbeddedReport();
+        // Stop the engine while its window still exists, then let go of the window.
+        _engine?.Dispose();
+        _engine = null;
+        VideoStage.Child = null;
+        _embedded = false;
+    }
+
+    private async Task<bool> LaunchEmbeddedAsync(
+        string mediaPath,
+        string? subtitlePath,
+        RestoreIntent? restoreIntent)
+    {
+        if (_closing)
+        {
+            return false;
+        }
+
+        await _refreshGate.WaitAsync();
+        if (_closing)
+        {
+            _refreshGate.Release();
+            return false;
+        }
+
+        _refreshTimer.Stop();
+        _operationInProgress = true;
+        UpdateQueueUi();
+        SetControlEnabled(false);
+        OpenMediaButton.IsEnabled = false;
+        ResumeSessionButton.IsEnabled = false;
+        ActionStatusText.Text = restoreIntent is null ? "Opening..." : "Restoring session...";
+
+        try
+        {
+            if (_engine is null || _videoHost is null)
+            {
+                ActionStatusText.Text = _embeddedUnavailableReason ?? "Video engine is not available";
+                return false;
+            }
+
+            if (!File.Exists(mediaPath))
+            {
+                ActionStatusText.Text = "That file could not be found";
+                return false;
+            }
+
+            subtitlePath ??= FindSidecarSubtitle(mediaPath);
+            bool mediaChanged = _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true;
+            _ownedMediaPath = mediaPath;
+            _ownedSubtitlePath = subtitlePath;
+            _subsGenerated = false;
+            if (mediaChanged)
+            {
+                _hardToHearResult = null;
+                _hardToHearBookmark = null;
+                HardToHearReviewPanel.Visibility = Visibility.Collapsed;
+            }
+
+            int generation = ++_mediaGeneration;
+            _stemVoiceOn = true;
+            _stemMusicOn = true;
+            _stemMedia = null;
+            RefreshStemUi();
+            _videoPlaying = true;
+            _audioOnly = AudioExtensions.Contains(Path.GetExtension(mediaPath));
+            UpdateVideoStageVisibility();
+            SessionTitlePanel.Visibility = Visibility.Collapsed;
+            await Dispatcher.Yield(DispatcherPriority.Loaded);
+            if (_closing || _engine is null || _videoHost is null)
+            {
+                return false;
+            }
+
+            if (_videoHost.ChildHandle == nint.Zero)
+            {
+                ActionStatusText.Text = "Video surface could not be created";
+                return false;
+            }
+
+            long startAt = restoreIntent?.PositionMilliseconds ?? 0;
+            bool startPaused = restoreIntent is { WasPlaying: false };
+            if (!_engine.Open(mediaPath, subtitlePath, _videoHost.ChildHandle, startAt, startPaused))
+            {
+                ActionStatusText.Text = "The video engine could not open that file";
+                return false;
+            }
+
+            if (!await WaitForEngineAsync(snapshot => snapshot.StateCode == 7 || snapshot.LengthMilliseconds > 0 || snapshot.IsPlaying, 4000)
+                || _closing || _engine is null || generation != _mediaGeneration)
+            {
+                if (!_closing)
+                {
+                    ActionStatusText.Text = "The file opened but did not start playing";
+                }
+
+                return false;
+            }
+
+            if (_engine.Read() is { StateCode: 7 })
+            {
+                ActionStatusText.Text = "Lowbeam could not play that file (it may be damaged or a type it cannot read)";
+                return false;
+            }
+
+            bool restoreMissed = false;
+            if (startPaused)
+            {
+                // The film opens paused at the saved spot, so nothing plays out loud. A player that
+                // cannot open paused gets paused here instead.
+                if (!await WaitForEngineAsync(snapshot => snapshot.StateCode == EngineSnapshot.StatePaused, 1500))
+                {
+                    _engine?.Pause();
+                    await WaitForEngineAsync(snapshot => snapshot.StateCode == EngineSnapshot.StatePaused, 1500);
+                }
+            }
+
+            if (startAt > 0)
+            {
+                restoreMissed = !await WaitForEngineAsync(
+                    snapshot => Math.Abs(snapshot.PositionMilliseconds - startAt) <= 3000 ||
+                        (snapshot.LengthMilliseconds > 0 && startAt >= snapshot.LengthMilliseconds),
+                    2500);
+            }
+
+            if (_closing || _engine is null || generation != _mediaGeneration)
+            {
+                return false;
+            }
+
+            SyncEmbeddedReport();
+            EngineSnapshot? opened = _engine.Read();
+            RecordRecentOpen(
+                mediaPath,
+                subtitlePath,
+                opened?.PositionMilliseconds ?? 0,
+                opened?.LengthMilliseconds,
+                opened?.IsPlaying == true);
+            TryPersistSession(force: true);
+            ActionStatusText.Text = restoreIntent is null ? "" : restoreMissed ? "Opened, but could not return to the exact spot" : "Picked up where you left off";
+            _ = ShowAudioStageAsync(mediaPath, generation);
+            _ = StartAutoTranscriptAsync(mediaPath, subtitlePath);
+            return true;
+        }
+        finally
+        {
+            _operationInProgress = false;
+            OpenMediaButton.IsEnabled = true;
+            ResumeSessionButton.IsEnabled = true;
+            SetControlEnabled(_lastReport?.Status == ProbeStatus.Ready);
+            UpdateResumeAction(_lastReport?.Status == ProbeStatus.Ready);
+            UpdateQueueUi();
+            _refreshGate.Release();
+            if (!_closing)
+            {
+                _refreshTimer.Start();
+            }
+        }
+    }
+
+    private async Task<bool> ExecuteEmbeddedControlAsync(ControlRequest request)
+    {
+        if (_engine is not { HasMedia: true })
+        {
+            ActionStatusText.Text = "Nothing is playing yet";
+            return false;
+        }
+
+        EngineSnapshot? before = _engine.Read();
+        switch (request.Kind)
+        {
+            case ControlKind.Play:
+                _engine.Play();
+                break;
+            case ControlKind.Pause:
+                _engine.Pause();
+                break;
+            case ControlKind.Toggle:
+                if (before?.IsPlaying == true)
+                {
+                    _engine.Pause();
+                }
+                else
+                {
+                    _engine.Play();
+                }
+
+                break;
+            case ControlKind.Seek:
+                _engine.Seek(request.Value);
+                break;
+            case ControlKind.Volume:
+                _engine.SetVolume((int)request.Value);
+                break;
+            case ControlKind.Mute:
+                _engine.SetMuted(request.Value != 0);
+                break;
+            case ControlKind.Speed:
+                _engine.SetRate(Math.Clamp(request.Value / 100.0, 0.25, 4.0));
+                break;
+            case ControlKind.FrameStep:
+                _engine.StepFrame(request.Value >= 0, before?.PositionMilliseconds ?? 0, before?.FramesPerSecond ?? 24.0);
+                break;
+        }
+
+        bool verified = await WaitForEngineAsync(snapshot => request.Kind switch
+        {
+            ControlKind.Play => snapshot.IsPlaying,
+            ControlKind.Pause => snapshot.StateCode == EngineSnapshot.StatePaused,
+            ControlKind.Toggle => before is not null && snapshot.IsPlaying != before.IsPlaying,
+            ControlKind.Seek => Math.Abs(snapshot.PositionMilliseconds - request.Value) <= 700 ||
+                (snapshot.LengthMilliseconds > 0 && request.Value >= snapshot.LengthMilliseconds &&
+                 snapshot.PositionMilliseconds >= snapshot.LengthMilliseconds - 1500),
+            ControlKind.Volume => Math.Abs(snapshot.VolumePercent - request.Value) <= 2,
+            ControlKind.Mute => snapshot.Muted == (request.Value != 0),
+            ControlKind.Speed => Math.Abs(snapshot.Rate - Math.Clamp(request.Value / 100.0, 0.25, 4.0)) < 0.02,
+            ControlKind.FrameStep => snapshot.StateCode == EngineSnapshot.StatePaused &&
+                (before is null || snapshot.PositionMilliseconds != before.PositionMilliseconds ||
+                 (request.Value < 0 && before.PositionMilliseconds < 100) ||
+                 (request.Value >= 0 && before.LengthMilliseconds > 0 && before.PositionMilliseconds >= before.LengthMilliseconds - 100)),
+            _ => false
+        }, 1500);
+
+        SyncEmbeddedReport();
+        ActionStatusText.Text = verified ? "Done" : "That change did not take effect";
+        TryPersistSession(force: true);
+        return verified;
+    }
+
+    private async Task<bool> WaitForEngineAsync(Func<EngineSnapshot, bool> condition, int timeoutMilliseconds)
+    {
+        Stopwatch watch = Stopwatch.StartNew();
+        while (watch.ElapsedMilliseconds < timeoutMilliseconds)
+        {
+            if (_engine?.Read() is { } snapshot && condition(snapshot))
+            {
+                return true;
+            }
+
+            await Task.Delay(40);
+        }
+
+        return false;
+    }
+
+    private void SyncEmbeddedReport()
+    {
+        ProbeReport report = BuildEmbeddedReport(_engine?.Read());
+        _lastReport = report;
+        RenderReport(report);
+    }
+
+    private ProbeReport BuildEmbeddedReport(EngineSnapshot? snapshot)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (snapshot is null || _ownedMediaPath is null)
+        {
+            return new ProbeReport(
+                ProbeStatus.NotFound,
+                "Open a video and it plays right here.",
+                now,
+                _runtimeValidation.Root,
+                ProbeTimeoutMilliseconds,
+                []);
+        }
+
+        int statusCode = snapshot.StateCode switch
+        {
+            1 or 2 or EngineSnapshot.StatePlaying => 2,
+            EngineSnapshot.StatePaused => 1,
+            7 => -1,
+            _ => 0
+        };
+        string status = statusCode switch
+        {
+            2 => "running",
+            1 => "paused",
+            -1 => "noMedia",
+            _ => "stopped"
+        };
+
+        using Process self = Process.GetCurrentProcess();
+        var readback = new NumericControlReadback(
+            snapshot.VolumePercent,
+            snapshot.LengthMilliseconds,
+            snapshot.PositionMilliseconds,
+            snapshot.PositionMilliseconds,
+            statusCode,
+            status,
+            snapshot.Muted,
+            (int)Math.Round(snapshot.Rate * 100),
+            snapshot.Rate,
+            snapshot.VideoWidth,
+            snapshot.VideoHeight,
+            (int)Math.Round(snapshot.FramesPerSecond * 1000),
+            snapshot.FramesPerSecond);
+        var candidate = new PotPlayerCandidate(
+            Environment.ProcessId,
+            "Lowbeam",
+            Environment.ProcessPath,
+            null,
+            true,
+            null,
+            new DateTimeOffset(self.StartTime),
+            null,
+            Path.GetFileName(_ownedMediaPath) + " - Lowbeam",
+            "LowbeamVideo",
+            true,
+            true,
+            null,
+            null,
+            null,
+            readback,
+            null);
+        return new ProbeReport(
+            ProbeStatus.Ready,
+            "Playing inside Lowbeam.",
+            now,
+            _runtimeValidation.Root,
+            ProbeTimeoutMilliseconds,
+            [candidate]);
+    }
+
+    private void ApplyEmbeddedChrome(ProbeReport report)
+    {
+        bool playing = report.Status == ProbeStatus.Ready;
+        NumericControlReadback? state = playing ? report.Candidates[0].ControlReadback : null;
+        _videoPlaying = playing;
+        UpdateVideoStageVisibility();
+        SessionTitlePanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
+        ConnectionText.Text = playing
+            ? $"{(state?.PlayStatusCode == 2 ? "PLAYING" : state?.PlayStatusCode == 1 ? "PAUSED" : "ENDED")}  |  {Path.GetFileName(_ownedMediaPath)}"
+            : "READY";
+        ProcessChipText.Text = "ONE WINDOW";
+        if (!playing)
+        {
+            MediaTitleText.Text = "Ready for media";
+            SessionSubtitleText.Text = "Open a video and it plays right here in this window.";
+        }
+    }
+}

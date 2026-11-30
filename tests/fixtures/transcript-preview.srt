@@ -1,0 +1,31 @@
+1
+00:00:01,000 --> 00:00:04,200
+Tonight we are looking at a local archive.
+
+2
+00:00:05,000 --> 00:00:08,400
+Every file stays on this computer.
+
+3
+00:00:09,250 --> 00:00:12,800
+Lowbeam builds a private local index.
+
+4
+00:00:14,000 --> 00:00:17,600
+Search leads back to the exact moment.
+
+5
+00:00:19,000 --> 00:00:22,700
+The player verifies the timestamp before Lowbeam confirms it.
+
+6
+00:00:24,000 --> 00:00:27,500
+Local captions are never rewritten.
+
+7
+00:00:29,000 --> 00:00:32,800
+The original video remains untouched.
+
+8
+00:00:34,000 --> 00:00:38,000
+A local-first workflow should feel effortless.

@@ -1,0 +1,311 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+
+namespace Lowbeam.App;
+
+/// <summary>The Brighter drawer: live picture sliders that change what you are watching right now,
+/// plus the DarkIR low-light model as its own separate button.</summary>
+public partial class MainWindow
+{
+    private System.Windows.Threading.DispatcherTimer? _statusFade;
+
+    /// <summary>Short notices in the control bar ("Done", "Louder voices on") fade after a few seconds
+    /// instead of sitting there forever; problems stay until the next change.</summary>
+    private void WatchActionStatus()
+    {
+        _statusFade = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _statusFade.Tick += (_, _) => { _statusFade!.Stop(); ActionStatusText.Text = string.Empty; };
+        System.ComponentModel.DependencyPropertyDescriptor
+            .FromProperty(TextBlock.TextProperty, typeof(TextBlock))
+            .AddValueChanged(ActionStatusText, (_, _) =>
+            {
+                _statusFade!.Stop();
+                string text = ActionStatusText.Text;
+                bool problem = text.Contains("could not", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("not available", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("did not", StringComparison.OrdinalIgnoreCase)
+                    || text.StartsWith("Open a video", StringComparison.Ordinal);
+                if (text.Length > 0 && !problem)
+                {
+                    _statusFade.Start();
+                }
+            });
+    }
+
+    private bool _picLoading;
+    private string? _picDarkIrResult;
+    private CancellationTokenSource? _picDarkIrCancellation;
+
+    private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicGrain, PicSharp, PicBanding, PicClarity];
+
+    private PictureLook CurrentLook => new(
+        PicShadows.Value, PicBrightness.Value, PicContrast.Value, PicColour.Value, PicGrain.Value, PicSharp.Value, PicBanding.Value, PicClarity.Value);
+
+    private bool PictureOpen => PictureCard.Visibility == Visibility.Visible;
+
+    private void ShowPictureCard(bool show)
+    {
+        PictureCard.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ZoomCard.Visibility = Visibility.Collapsed;
+        HideSplitCards();
+        QueueCard.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
+        PictureRailButton.Tag = show ? "Active" : null;
+    }
+
+    private void PictureRailButton_Click(object sender, RoutedEventArgs e) => TogglePicture();
+
+    private void TogglePicture()
+    {
+        if (SideDrawer.Visibility == Visibility.Visible && PictureOpen)
+        {
+            ClosePicture();
+            return;
+        }
+
+        CloseLibrary();
+        CloseHistory();
+        CloseScenes();
+        CloseTranscript();
+        CloseSettings();
+        ShowPictureCard(true);
+        SetDrawerOpen(true);
+        UpdatePictureLabels();
+        RefreshRecentCopies();
+        if (_enhCancellation is null && _enhResult is null)
+        {
+            ResetEnhButtons();
+        }
+
+        PicShadows.Focus();
+    }
+
+    private void ClosePicture()
+    {
+        ShowPictureCard(false);
+        SetDrawerOpen(false);
+    }
+
+    private void ClosePicture_Click(object sender, RoutedEventArgs e) => ClosePicture();
+
+    private void UpdatePictureLabels()
+    {
+        foreach (Slider slider in PictureSliders.Append(PicVoices))
+        {
+            if (FindName(slider.Name + "Value") is TextBlock label)
+            {
+                label.Text = Math.Round(slider.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _picApplyTimer;
+
+    private System.Windows.Threading.DispatcherTimer CreatePicApplyTimer()
+    {
+        System.Windows.Threading.DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(60) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            _engine?.SetPicture(_comparing ? PictureLook.Neutral : CurrentLook);
+        };
+        return timer;
+    }
+
+    private void PicSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_picLoading || !IsLoaded)
+        {
+            return;
+        }
+
+        UpdatePictureLabels();
+        // Apply once the slider has paused for a moment: every tick used to reload the video
+        // filters and shaders, which made the picture stutter while dragging.
+        _picApplyTimer ??= CreatePicApplyTimer();
+        _picApplyTimer.Stop();
+        _picApplyTimer.Start();
+        RefreshBrighterLamp();
+    }
+
+    private void PicVoices_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_picLoading || !IsLoaded || _engine is null)
+        {
+            return;
+        }
+
+        UpdatePictureLabels();
+        bool wantOn = PicVoices.Value > 0;
+        if (wantOn != _voiceBoost)
+        {
+            VoiceBoostButton_Click(VoiceBoostButton, new RoutedEventArgs());
+        }
+
+        _engine.VoiceAmount = PicVoices.Value;
+    }
+
+    private void PicRtx_Click(object sender, RoutedEventArgs e)
+    {
+        if (_engine is null)
+        {
+            return;
+        }
+
+        bool turnOn = !_rtxOn;
+        string? note = _engine.SetRtx(turnOn);
+        _rtxOn = turnOn;
+        bool active = _engine.RtxActive;
+        PicRtxButton.Content = turnOn ? (active ? "RTX sharper picture: on (not confirmed)" : "RTX sharper picture: waiting") : "RTX sharper picture: off";
+        PicRtxButton.Foreground = turnOn && active ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58)) : (System.Windows.Media.Brush)FindResource("TextBrush");
+        PicRtxStatus.Text = note ?? (turnOn
+            ? "Asked the graphics card to sharpen. I cannot see it working yet: switch Super Resolution on in the NVIDIA app, then use Hold to see the original."
+            : "Needs Super Resolution switched on in the NVIDIA app.");
+        UpdateRtxSettingsRows();
+    }
+
+    private bool _rtxOn;
+    private int _darkIrSeconds = 10;
+
+    private string DarkIrIdleText => $"Brighten next {_darkIrSeconds} seconds with AI";
+
+    private void PicLen_Click(object sender, RoutedEventArgs e)
+    {
+        if (_picDarkIrCancellation is not null || sender is not Button { Tag: string tag } || !int.TryParse(tag, out int seconds))
+        {
+            return;
+        }
+
+        _darkIrSeconds = seconds;
+        foreach (Button b in new[] { PicLen10, PicLen20, PicLen30, PicLen60 })
+        {
+            b.Foreground = (string)b.Tag == tag
+                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58))
+                : (System.Windows.Media.Brush)FindResource("MutedTextBrush");
+        }
+
+        if (_picDarkIrResult is null)
+        {
+            PicDarkIrButton.Content = DarkIrIdleText;
+        }
+    }
+
+    private void UpdateRtxSettingsRows()
+    {
+        RtxConfigurationText.Text = _rtxOn ? "REQUESTED" : "OFF";
+        RtxConfigurationText.Foreground = (System.Windows.Media.Brush)FindResource(_rtxOn ? "TextBrush" : "MutedTextBrush");
+        bool active = _engine?.RtxActive == true;
+        RtxActivityText.Text = active ? "ACTIVE" : "INACTIVE";
+        RtxActivityText.Foreground = active ? ReadyBrush : (System.Windows.Media.Brush)FindResource("MutedTextBrush");
+        RtxSummaryText.Text = active
+            ? "RTX Super Resolution has been requested inside Lowbeam. A visible change is not confirmed yet."
+            : "RTX Super Resolution runs inside Lowbeam. Turn it on from the Picture panel. It is off until you do.";
+    }
+
+    private void RefreshBrighterLamp()
+    {
+        // The rail button glows mint while any picture slider is moved off zero.
+        bool active = !CurrentLook.IsNeutral;
+        PictureRailButton.Tag = PictureOpen || active ? "Active" : null;
+    }
+
+    private bool _comparing;
+
+    private void PicCompare_Down(object sender, MouseButtonEventArgs e)
+    {
+        _comparing = true;
+        _engine?.SetPicture(PictureLook.Neutral);
+    }
+
+    private void PicCompare_Up(object sender, MouseButtonEventArgs e)
+    {
+        _comparing = false;
+        _engine?.SetPicture(CurrentLook);
+    }
+
+    private void PicReset_Click(object sender, RoutedEventArgs e)
+    {
+        _picLoading = true;
+        foreach (Slider slider in PictureSliders)
+        {
+            slider.Value = 0;
+        }
+
+        _picLoading = false;
+        UpdatePictureLabels();
+        _engine?.SetPicture(PictureLook.Neutral);
+        RefreshBrighterLamp();
+    }
+
+    private async void PicDarkIr_Click(object sender, RoutedEventArgs e)
+    {
+        if (_picDarkIrCancellation is not null)
+        {
+            _picDarkIrCancellation.Cancel();
+            return;
+        }
+
+        if (_picDarkIrResult is { } ready && File.Exists(ready))
+        {
+            string path = ready;
+            _picDarkIrResult = null;
+            PicDarkIrButton.Content = DarkIrIdleText;
+            await LaunchMediaAsync(path, null, null);
+            return;
+        }
+
+        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready)
+        {
+            PicDarkIrStatus.Text = "Play a video first.";
+            return;
+        }
+
+        if (_enhCancellation is not null)
+        {
+            PicDarkIrStatus.Text = "A better copy is still being made. One graphics-card job at a time.";
+            return;
+        }
+
+        if (!DarkIrCopyService.FindRuntime().Ready)
+        {
+            PicDarkIrStatus.Text = "The DarkIR model is not on this PC yet.";
+            return;
+        }
+
+        long start = _engine?.Read()?.PositionMilliseconds ?? 0;
+        using CancellationTokenSource cancellation = new();
+        _picDarkIrCancellation = cancellation;
+        PicDarkIrButton.Content = "Cancel";
+        PicDarkIrProgress.Visibility = Visibility.Visible;
+        PicDarkIrStatus.Text = "Working. This takes a few minutes. Keep watching meanwhile.";
+        HeavyJob(true);
+        try
+        {
+            DarkIrResult result = await new DarkIrCopyService().CreateAsync(
+                media, start / 1000d, _darkIrSeconds, TimeSpan.FromMilliseconds(start).ToString("m\\:ss"), cancellation.Token);
+            _picDarkIrResult = result.OutputPath;
+            RememberCopy(result.OutputPath, "Brighter (AI)");
+            PicDarkIrStatus.Text = $"Ready: {Path.GetFileName(result.OutputPath)}. Your original is untouched.";
+            PicDarkIrButton.Content = "Watch the brighter copy";
+        }
+        catch (OperationCanceledException)
+        {
+            PicDarkIrStatus.Text = "Cancelled. Nothing changed.";
+            PicDarkIrButton.Content = DarkIrIdleText;
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or InvalidDataException or
+            InvalidOperationException or ArgumentException or TimeoutException)
+        {
+            PicDarkIrStatus.Text = $"It could not finish: {exception.Message}";
+            PicDarkIrButton.Content = DarkIrIdleText;
+        }
+        finally
+        {
+            HeavyJob(false);
+            _picDarkIrCancellation = null;
+            PicDarkIrProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+}

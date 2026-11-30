@@ -1,0 +1,1832 @@
+using Lowbeam.App;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Input;
+
+namespace Lowbeam.AcceptanceTests;
+
+internal static class Program
+{
+    private static int Main(string[] args)
+    {
+        if (args.Length == 1 && args[0].Equals("--register-installed-transcription", StringComparison.Ordinal))
+        {
+            LocalTranscriptionRuntimeStore store = new();
+            LocalTranscriptionAdmission? admission = store.TryLoad() ?? store.TryRegisterInstalledDefault();
+            Console.WriteLine(admission?.Summary ?? "Installed local transcription runtime was not found.");
+            return admission?.Ready == true ? 0 : 1;
+        }
+        if (args.Length is 2 or 3 && args[0].Equals("--verify-installed-transcription", StringComparison.Ordinal))
+        {
+            LocalTranscriptionRuntimeStore store = new();
+            LocalTranscriptionAdmission? admission = store.TryLoad() ?? store.TryRegisterInstalledDefault();
+            if (admission?.Ready != true)
+            {
+                Console.Error.WriteLine(admission?.Summary ?? "Installed local transcription runtime was not found.");
+                return 1;
+            }
+
+            LocalTranscriptionService service = new(
+                Path.Combine(Path.GetTempPath(), "Lowbeam.InstalledTranscriptionProof"),
+                FfmpegRuntimeValidator.Validate(),
+                admission.Manifest,
+                new WhisperCppTranscriptionWorker());
+            // A third word "voices" writes the subtitles from the voices alone (music taken out first).
+            LocalTranscriptionResult result = service.GenerateAsync(
+                args[1],
+                new LocalTranscriptionOptions(RemoveMusic: Environment.GetCommandLineArgs().Contains("voices")))
+                .GetAwaiter().GetResult();
+            Console.WriteLine($"{result.EngineId} {result.EngineVersion} · {result.ModelName} · cache={result.FromCache}");
+            Console.WriteLine(result.Document.SourcePath);
+            Console.WriteLine(string.Join(Environment.NewLine, result.Document.Cues.Select(cue => $"{cue.TimeLabel}  {cue.Text}")));
+            return 0;
+        }
+        if (args.Length == 1 && args[0].Equals("--verify-video-compare", StringComparison.Ordinal))
+        {
+            VideoCompareRuntimeValidation result = VideoCompareRuntimeValidator.Validate();
+            Console.WriteLine(result.Summary);
+            Console.WriteLine(result.Version);
+            Console.WriteLine(result.ExecutablePath);
+            return result.Ready ? 0 : 1;
+        }
+        if (args.Length == 1 && args[0].Equals("--verify-video-similarity", StringComparison.Ordinal))
+        {
+            VideoSimilarityRuntimeValidation result = VideoSimilarityRuntimeValidator.Validate();
+            Console.WriteLine(result.Summary);
+            Console.WriteLine(result.Version);
+            Console.WriteLine(result.ExecutablePath);
+            return result.Ready ? 0 : 1;
+        }
+        if (args.Length == 1 && args[0].Equals("--verify-nvenc", StringComparison.Ordinal))
+        {
+            NvencRuntimeValidation result = NvencRuntimeValidator.Validate();
+            Console.WriteLine(result.Summary);
+            Console.WriteLine(result.Version);
+            Console.WriteLine(result.ExecutablePath);
+            return result.Ready ? 0 : 1;
+        }
+        if (args.Length == 2 && args[0].Equals("--verify-nvenc-preview", StringComparison.Ordinal))
+        {
+            NvencPreviewResult result = new NvencEnhancedCopyService()
+                .CreatePreviewAsync(args[1]).GetAwaiter().GetResult();
+            Console.WriteLine(result.Summary);
+            Console.WriteLine(result.OutputPath);
+            return 0;
+        }
+        if (args.Length == 4 && args[0].Equals("--verify-darkir-copy", StringComparison.Ordinal))
+        {
+            DarkIrResult result = new DarkIrCopyService().CreateAsync(
+                args[1],
+                double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture),
+                double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture),
+                "proof",
+                CancellationToken.None).GetAwaiter().GetResult();
+            Console.WriteLine(result.Summary + " " + result.DurationSeconds.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "s");
+            Console.WriteLine(result.OutputPath);
+            return 0;
+        }
+        if (args.Length == 4 && args[0].Equals("--verify-darkir-cancel", StringComparison.Ordinal))
+        {
+            using CancellationTokenSource darkCancel = new();
+            darkCancel.CancelAfter(TimeSpan.FromSeconds(double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture)));
+            try
+            {
+                DarkIrResult cancelled = new DarkIrCopyService().CreateAsync(args[1], 0, double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture), "cancelproof", darkCancel.Token).GetAwaiter().GetResult();
+                Console.WriteLine("NOT CANCELLED: " + cancelled.Summary);
+                return 1;
+            }
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Cancelled cleanly.");
+                return 0;
+            }
+        }
+        if (args.Length == 3 && args[0].Equals("--verify-nvenc-cancel", StringComparison.Ordinal))
+        {
+            string jobsRoot = Path.GetFullPath(args[2]);
+            Directory.CreateDirectory(jobsRoot);
+            using CancellationTokenSource cancellation = new();
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(1));
+            try
+            {
+                _ = new NvencEnhancedCopyService(jobsRoot)
+                    .CreatePreviewAsync(args[1], durationSeconds: 60, cancellationToken: cancellation.Token)
+                    .GetAwaiter().GetResult();
+                Console.Error.WriteLine("NVEncC cancellation proof unexpectedly completed.");
+                return 1;
+            }
+            catch (OperationCanceledException)
+            {
+                bool clean = !Directory.EnumerateFileSystemEntries(jobsRoot).Any();
+                Console.WriteLine(clean
+                    ? "NVEncC preview cancelled and removed its owned partial job."
+                    : "NVEncC preview cancelled but left owned partial state.");
+                return clean ? 0 : 1;
+            }
+        }
+        if (args.Length == 2 && args[0].Equals("--verify-video-similarity-scan", StringComparison.Ordinal))
+        {
+            VideoSimilarityService service = new();
+            VideoSimilarityScanResult result = service.ScanAsync(
+                new VideoSimilarityScanRequest([args[1]], IncludeSubdirectories: false)).GetAwaiter().GetResult();
+            Console.WriteLine(result.Summary);
+            Console.WriteLine(result.ResultsPath);
+            foreach (VideoSimilarityGroup group in result.Groups)
+            {
+                Console.WriteLine($"{group.Id}: {string.Join(" | ", group.Items.Select(item => Path.GetFileName(item.Path)))}");
+            }
+            return 0;
+        }
+        if (args.Length == 3 && args[0].Equals("--verify-video-similarity-cancel", StringComparison.Ordinal))
+        {
+            string jobsRoot = Path.GetFullPath(args[2]);
+            Directory.CreateDirectory(jobsRoot);
+            using CancellationTokenSource cancellation = new();
+            cancellation.CancelAfter(TimeSpan.FromMilliseconds(1));
+            try
+            {
+                VideoSimilarityService service = new(jobsRoot);
+                _ = service.ScanAsync(
+                    new VideoSimilarityScanRequest([args[1]], IncludeSubdirectories: false),
+                    cancellation.Token).GetAwaiter().GetResult();
+                Console.Error.WriteLine("Similarity cancellation proof unexpectedly completed.");
+                return 1;
+            }
+            catch (OperationCanceledException)
+            {
+                bool clean = !Directory.EnumerateFileSystemEntries(jobsRoot).Any();
+                Console.WriteLine(clean
+                    ? "Similarity scan cancelled and removed its owned partial job."
+                    : "Similarity scan cancelled but left owned partial state.");
+                return clean ? 0 : 1;
+            }
+        }
+        if (args.Length == 3 && args[0].Equals("--verify-hard-to-hear-matrix", StringComparison.Ordinal))
+        {
+            return VerifyHardToHearMatrix(args[1], args[2]);
+        }
+
+        (string Name, Action Test)[] tests =
+        [
+            ("playlist round trip", PlaylistRoundTrip),
+            ("playlist folders round trip and migrate", PlaylistFoldersRoundTripAndMigrate),
+            ("playlist folder move preserves identity", PlaylistFolderMovePreservesIdentity),
+            ("Up Next removal undo preserves identity and order", QueueRemovalUndoPreservesIdentityAndOrder),
+            ("workbench accessibility metadata", WorkbenchAccessibilityMetadata),
+            ("keyboard slider commit keys", KeyboardSliderCommitKeys),
+            ("SRT ingest and contextual search", SrtIngestAndContextualSearch),
+            ("WebVTT ingest and metadata skip", WebVttIngestAndMetadataSkip),
+            ("timed text fails bounded and honest", TimedTextFailsBoundedAndHonest),
+            ("local transcription caches verified output", LocalTranscriptionCachesVerifiedOutput),
+            ("local transcription separates language choices", LocalTranscriptionSeparatesLanguageChoices),
+            ("hard-to-hear review preserves original and alternative", HardToHearReviewPreservesOriginalAndAlternative),
+            ("hard-to-hear invalid output becomes unclear", HardToHearInvalidOutputBecomesUnclear),
+            ("hard-to-hear edited copy preserves range and sources", HardToHearEditedCopyPreservesRangeAndSources),
+            ("Windows Open with registration is reversible and default-safe", WindowsOpenWithRegistrationIsReversibleAndDefaultSafe),
+            ("local transcription rejects changed model", LocalTranscriptionRejectsChangedModel),
+            ("local transcription runtime manifest round trip", LocalTranscriptionRuntimeManifestRoundTrip),
+            ("local transcription cancellation starts clean", LocalTranscriptionCancellationStartsClean),
+            ("missing item honesty", MissingItemHonesty),
+            ("changed item honesty", ChangedItemHonesty),
+            ("playlist name validation", PlaylistNameValidation),
+            ("duplicate suppression", DuplicateSuppression),
+            ("recent history round trip", RecentHistoryRoundTrip),
+            ("recent history fail-honest", RecentHistoryFailHonest),
+            ("playlist moved-file relink", PlaylistMovedFileRelink),
+            ("recent moved-file relink", RecentMovedFileRelink),
+            ("pinned scene tools admitted", PinnedSceneToolsAdmitted),
+            ("missing scene tools fail closed", MissingSceneToolsFailClosed),
+            ("scene timestamps evenly span media", SceneTimestampsEvenlySpanMedia),
+            ("scene thumbnails generate and reuse cache", SceneThumbnailsGenerateAndReuseCache),
+            ("scene generation cancels cleanly", SceneGenerationCancelsCleanly),
+            ("shot boundaries detect and segment", ShotBoundariesDetectAndSegment),
+            ("shot thumbnails preserve detected positions", ShotThumbnailsPreserveDetectedPositions),
+            ("bookmarks round trip with stable identity", BookmarksRoundTripWithStableIdentity),
+            ("bookmark duplicate suppression", BookmarkDuplicateSuppression),
+            ("bookmark fail-honest relink", BookmarkFailHonestRelink),
+            ("bookmark notes and ranges round trip", BookmarkNotesAndRangesRoundTrip),
+            ("legacy bookmarks migrate to annotation schema", LegacyBookmarksMigrateToAnnotationSchema),
+            ("bookmark editor accessibility metadata", BookmarkEditorAccessibilityMetadata),
+            ("video comparison runtime admitted", VideoComparisonRuntimeAdmitted),
+            ("video comparison launch preserves identity", VideoComparisonLaunchPreservesIdentity),
+            ("missing video comparison runtime fails closed", MissingVideoComparisonRuntimeFailsClosed),
+            ("video similarity runtime admitted", VideoSimilarityRuntimeAdmitted),
+            ("video similarity launch is review only and bounded", VideoSimilarityLaunchIsReviewOnlyAndBounded),
+            ("video similarity results preserve review identity", VideoSimilarityResultsPreserveReviewIdentity),
+            ("missing video similarity runtime fails closed", MissingVideoSimilarityRuntimeFailsClosed),
+            ("NVEncC runtime admitted", NvencRuntimeAdmitted),
+            ("NVEncC preview is bounded and non-destructive", NvencPreviewIsBoundedAndNonDestructive),
+            ("saved range binds preview and comparison identity", SavedRangeBindsPreviewAndComparisonIdentity),
+            ("missing NVEncC runtime fails closed", MissingNvencRuntimeFailsClosed)
+        ];
+        int failures = 0;
+        foreach ((string name, Action test) in tests)
+        {
+            try
+            {
+                test();
+                Console.WriteLine($"PASS  {name}");
+            }
+            catch (Exception exception)
+            {
+                failures++;
+                Console.Error.WriteLine($"FAIL  {name}: {exception.Message}");
+            }
+        }
+
+        Console.WriteLine($"{tests.Length - failures}/{tests.Length} acceptance checks passed.");
+        return failures == 0 ? 0 : 1;
+    }
+
+    private static void PlaylistRoundTrip() => WithTestRoot(root =>
+    {
+        string first = CreateMedia(root, "first.mp4", [1, 2, 3]);
+        string second = CreateMedia(root, "second.mkv", [4, 5, 6, 7]);
+        StudioPlaylist playlist = PlaylistStore.Create(
+            "Evening set",
+            [
+                QueueStateStore.CreateEntry(first, null),
+                QueueStateStore.CreateEntry(second, null)
+            ]);
+        PlaylistStore store = new(root);
+
+        store.Save([playlist]);
+        StudioPlaylist loaded = Single(store.TryLoad(), "one saved playlist");
+
+        Require(loaded.Name == "Evening set", "playlist name changed during round trip");
+        Require(loaded.Items.Select(item => item.MediaPath).SequenceEqual([first, second]), "item order changed");
+        Require(loaded.Items.All(item => item.Availability == PlaylistItemAvailability.Ready), "ready items did not reload ready");
+        Require(!File.Exists(store.StatePath + ".tmp"), "temporary save file remained after success");
+    });
+
+    private static void PlaylistFoldersRoundTripAndMigrate() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "foldered.mp4", [1, 2, 3]);
+        PlaylistStore store = new(root);
+        StudioPlaylist foldered = PlaylistStore.Create(
+            "Reference",
+            [QueueStateStore.CreateEntry(media, null)],
+            "Film school");
+        store.Save([foldered]);
+
+        StudioPlaylist loaded = Single(store.TryLoad(), "one foldered playlist");
+        Require(loaded.Folder == "Film school", "playlist folder changed during round trip");
+
+        Guid legacyId = Guid.NewGuid();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        File.WriteAllText(
+            store.StatePath,
+            $$"""
+            {
+              "schemaVersion": 1,
+              "playlists": [
+                {
+                  "id": "{{legacyId}}",
+                  "name": "Legacy list",
+                  "items": [],
+                  "createdAt": "{{now:O}}",
+                  "updatedAt": "{{now:O}}"
+                }
+              ],
+              "savedAt": "{{now:O}}"
+            }
+            """);
+
+        StudioPlaylist migrated = Single(store.TryLoad(), "one legacy playlist");
+        Require(
+            migrated.Folder == PlaylistStore.DefaultFolderName,
+            "legacy playlist was not migrated to Unfiled");
+    });
+
+    private static void PlaylistFolderMovePreservesIdentity() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "identity.mp4", [4, 5, 6]);
+        StudioPlaylist original = PlaylistStore.Create(
+            "Watchlist",
+            [QueueStateStore.CreateEntry(media, null)],
+            "Inbox");
+        StudioPlaylist moved = PlaylistStore.MoveToFolder(original, "Favorites");
+
+        Require(moved.Id == original.Id, "folder move changed durable playlist identity");
+        Require(moved.Items.Select(item => item.Id).SequenceEqual(original.Items.Select(item => item.Id)), "folder move changed item identity or order");
+        Require(moved.Folder == "Favorites", "folder move did not normalize the destination");
+        Require(
+            PlaylistStore.HasNameConflict([original], "Watchlist", "Inbox"),
+            "same-folder duplicate was not detected");
+        Require(
+            !PlaylistStore.HasNameConflict([original], "Watchlist", "Favorites"),
+            "same playlist name was incorrectly blocked across folders");
+
+        bool rejected = false;
+        try
+        {
+            PlaylistStore.NormalizeFolder(new string('x', 61));
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Require(rejected, "overlong folder name was accepted");
+    });
+
+    private static void QueueRemovalUndoPreservesIdentityAndOrder() => WithTestRoot(root =>
+    {
+        StudioQueueEntry first = QueueStateStore.CreateEntry(CreateMedia(root, "first-undo.mp4", [1]), null);
+        StudioQueueEntry second = QueueStateStore.CreateEntry(CreateMedia(root, "second-undo.mp4", [2]), null);
+        List<StudioQueueEntry> queue = [first, second];
+        QueueUndoBuffer undo = new();
+        queue.Remove(first);
+        undo.Capture(first, 0);
+
+        StudioQueueEntry? restored = undo.Restore(queue);
+
+        Require(restored?.Id == first.Id, "undo changed the queue item identity");
+        Require(queue.Select(item => item.Id).SequenceEqual([first.Id, second.Id]), "undo did not restore queue order");
+        Require(!undo.CanUndo, "undo remained available after restoration");
+    });
+
+    private static void WorkbenchAccessibilityMetadata()
+    {
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new(persistStartupQueue: false);
+                foreach (string fieldName in new[]
+                {
+                    "NowPlayingRailButton",
+                    "LibraryRailButton",
+                    "QueueRailButton",
+                    "ScenesRailButton",
+                    "HistoryRailButton",
+                    "TranscriptRailButton",
+                    "SettingsRailButton",
+                    "QueueList",
+                    "UndoQueueButton",
+                    "PlaylistFolderList",
+                    "RefreshLibraryButton",
+                    "PlaylistList",
+                    "PlaylistItemsList",
+                    "PlaylistItemActionButton",
+                    "FindSimilarVideosButton",
+                    "SimilarityScanButton",
+                    "CancelSimilarityScanButton",
+                    "SimilarityGroupsList",
+                    "SimilarityItemsList",
+                    "PlaySimilarityItemButton",
+                    "RangeBookmarkButton",
+                    "CancelRangeButton",
+                    "BookmarkActionsButton",
+                    "CreateEnhancedPreviewMenuItem",
+                    "CancelEnhancedPreviewMenuItem",
+                    "CompareEnhancedPreviewMenuItem",
+                    "TranscriptSearchTextBox",
+                    "TranscriptResultsList",
+                    "TranscriptLanguageButton",
+                    "HardToHearButton",
+                    "HardToHearOriginalText",
+                    "HardToHearRelaxedText",
+                    "MarkOriginalUnclearButton",
+                    "ExportOriginalReviewButton",
+                    "MarkRelaxedUnclearButton",
+                    "ExportRelaxedReviewButton",
+                    "GenerateTranscriptButton",
+                    "GoToTranscriptButton",
+                    "RegisterFileAssociationButton",
+                    "RemoveFileAssociationButton",
+                    "OpenWindowsDefaultsButton",
+                    "TimelineSlider",
+                    "VolumeSlider",
+                    "MuteButton",
+                    "PlayPauseButton"
+                })
+                {
+                    FrameworkElement element = GetWindowElement(window, fieldName);
+                    Require(
+                        !string.IsNullOrWhiteSpace(AutomationProperties.GetName(element)),
+                        $"{fieldName} has no accessible name");
+                }
+
+                Require(
+                    !string.IsNullOrWhiteSpace(AutomationProperties.GetHelpText(
+                        GetWindowElement(window, "TimelineSlider"))),
+                    "timeline slider has no keyboard guidance");
+                Require(
+                    !string.IsNullOrWhiteSpace(AutomationProperties.GetHelpText(
+                        GetWindowElement(window, "VolumeSlider"))),
+                    "volume slider has no keyboard guidance");
+                foreach (string fieldName in new[]
+                {
+                    "ConnectionText",
+                    "ActionStatusText",
+                    "LibraryStatusText",
+                    "SimilarityStatusText",
+                    "RecentStatusText",
+                    "ScenesStatusText",
+                    "TranscriptStatusText",
+                    "SettingsStatusText"
+                })
+                {
+                    Require(
+                        AutomationProperties.GetLiveSetting(GetWindowElement(window, fieldName)) ==
+                            AutomationLiveSetting.Polite,
+                        $"{fieldName} is not a polite live region");
+                }
+
+                window.Close();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
+    }
+
+    private static FrameworkElement GetWindowElement(object window, string fieldName)
+    {
+        FieldInfo? field = window.GetType().GetField(
+            fieldName,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+        return field?.GetValue(window) as FrameworkElement ??
+            throw new InvalidOperationException($"WPF field {fieldName} was not found");
+    }
+
+    private static void KeyboardSliderCommitKeys()
+    {
+        foreach (Key key in new[]
+        {
+            Key.Left,
+            Key.Right,
+            Key.Up,
+            Key.Down,
+            Key.PageUp,
+            Key.PageDown,
+            Key.Home,
+            Key.End
+        })
+        {
+            Require(MainWindow.IsSliderCommitKey(key), $"{key} does not commit a slider action");
+        }
+
+        Require(!MainWindow.IsSliderCommitKey(Key.Tab), "Tab incorrectly commits a slider action");
+        Require(!MainWindow.IsSliderCommitKey(Key.Enter), "Enter incorrectly commits a slider action");
+    }
+
+    private static void SrtIngestAndContextualSearch() => WithTestRoot(root =>
+    {
+        string path = Path.Combine(root, "dialogue.srt");
+        File.WriteAllText(
+            path,
+            """
+            1
+            00:00:01,250 --> 00:00:02,500
+            <i>Hello &amp; welcome</i>
+
+            2
+            00:00:03,000 --> 00:00:04,250
+            This is Lowbeam.
+
+            3
+            00:00:05,500 --> 00:00:06,750
+            Search finds this moment.
+            """,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+        TimedTextDocument document = TimedTextService.Load(path);
+        Require(document.Format == TimedTextFormat.SubRip, "SRT format was not identified");
+        Require(document.Cues.Count == 3, "SRT cue count changed");
+        Require(document.Cues[0].StartMilliseconds == 1_250, "SRT start time parsed incorrectly");
+        Require(document.Cues[0].Text == "Hello & welcome", "SRT markup or entities were not normalized");
+        TimedTextSearchHit hit = Single(
+            TimedTextService.Search(document, "lowBEAM"),
+            "one case-insensitive SRT search result");
+        Require(hit.StartMilliseconds == 3_000, "search result lost cue timestamp identity");
+        Require(hit.ContextText.Contains("Hello & welcome", StringComparison.Ordinal), "previous cue context missing");
+        Require(hit.ContextText.Contains("Search finds this moment", StringComparison.Ordinal), "next cue context missing");
+        Require(document.Availability == TimedTextAvailability.Ready, "unchanged SRT did not remain ready");
+
+        File.AppendAllText(path, "\n");
+        Require(document.Availability == TimedTextAvailability.Changed, "changed SRT was not detected");
+    });
+
+    private static void WebVttIngestAndMetadataSkip() => WithTestRoot(root =>
+    {
+        string path = Path.Combine(root, "captions.vtt");
+        File.WriteAllText(
+            path,
+            """
+            WEBVTT
+            Kind: captions
+
+            NOTE this block is private metadata
+            It is not a cue.
+
+            opening
+            00:01.000 --> 00:02.500 align:start position:10%
+            First line
+            continues here
+
+            00:03.000 --> 00:04.000
+            Second cue
+            """,
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        TimedTextDocument document = TimedTextService.Load(path);
+        Require(document.Format == TimedTextFormat.WebVtt, "WebVTT format was not identified");
+        Require(document.Cues.Count == 2, "WebVTT metadata became a cue");
+        Require(document.Cues[0].StartMilliseconds == 1_000, "WebVTT minute timestamp parsed incorrectly");
+        Require(document.Cues[0].Text == "First line continues here", "multiline WebVTT cue was not normalized");
+        Require(document.IgnoredBlockCount == 0, "valid WebVTT metadata was reported malformed");
+    });
+
+    private static void TimedTextFailsBoundedAndHonest() => WithTestRoot(root =>
+    {
+        string empty = Path.Combine(root, "empty.srt");
+        File.WriteAllText(empty, "not a timed cue");
+        RequireThrows<InvalidDataException>(
+            () => TimedTextService.Load(empty),
+            "malformed SRT was admitted");
+
+        string unsupported = Path.Combine(root, "captions.ass");
+        File.WriteAllText(unsupported, "[Script Info]");
+        RequireThrows<NotSupportedException>(
+            () => TimedTextService.Load(unsupported),
+            "unsupported timed-text format was admitted");
+
+        TimedTextCue[] cues = Enumerable.Range(0, 105)
+            .Select(index => new TimedTextCue(index + 1, index * 1_000, index * 1_000 + 500, $"match {index}"))
+            .ToArray();
+        TimedTextDocument document = new(
+            empty,
+            TimedTextFormat.SubRip,
+            1,
+            DateTimeOffset.UtcNow,
+            cues,
+            0);
+        Require(
+            TimedTextService.Search(document, "match").Count == TimedTextService.MaximumSearchResults,
+            "timed-text search exceeded its result cap");
+        RequireThrows<ArgumentException>(
+            () => TimedTextService.Search(document, new string('q', 121)),
+            "overlong transcript query was admitted");
+    });
+
+    private static void LocalTranscriptionCachesVerifiedOutput() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(runtimeRoot);
+        DeterministicTranscriptionWorker worker = new();
+        LocalTranscriptionService service = new(
+            Path.Combine(root, "transcription"),
+            FfmpegRuntimeValidator.Validate(),
+            manifest,
+            worker);
+
+        LocalTranscriptionResult generated = service.GenerateAsync(media).GetAwaiter().GetResult();
+        LocalTranscriptionResult cached = service.GenerateAsync(media).GetAwaiter().GetResult();
+
+        Require(!generated.FromCache, "first local transcription incorrectly reported a cache hit");
+        Require(cached.FromCache, "second local transcription did not reuse verified output");
+        Require(worker.RunCount == 1, "verified transcript cache reran the worker");
+        Require(generated.Document.Cues.Count == 2, "generated transcript did not pass through timed-text validation");
+        Require(generated.Document.Cues[1].Text == "Lowbeam keeps media local.", "generated transcript text changed");
+        Require(!Directory.Exists(Path.Combine(root, "transcription", "Jobs")) ||
+            !Directory.EnumerateFileSystemEntries(Path.Combine(root, "transcription", "Jobs")).Any(),
+            "completed transcription left job artifacts");
+
+        File.AppendAllText(generated.Document.SourcePath, "tampered");
+        LocalTranscriptionResult repaired = service.GenerateAsync(media).GetAwaiter().GetResult();
+        Require(!repaired.FromCache, "tampered transcript was trusted as a cache hit");
+        Require(worker.RunCount == 2, "tampered transcript did not rerun the local worker");
+    });
+
+    private static void LocalTranscriptionRejectsChangedModel() => WithTestRoot(root =>
+    {
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(runtimeRoot);
+        File.AppendAllBytes(manifest.ModelPath, [0x7F]);
+
+        LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(manifest);
+
+        Require(!admission.Ready, "changed transcription model was admitted");
+        Require(admission.Summary.Contains("size", StringComparison.OrdinalIgnoreCase),
+            "changed model failure did not explain the mismatch");
+    });
+
+    private static void LocalTranscriptionSeparatesLanguageChoices() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        DeterministicTranscriptionWorker worker = new();
+        LocalTranscriptionService service = new(
+            Path.Combine(root, "transcription"),
+            FfmpegRuntimeValidator.Validate(),
+            CreateTranscriptionManifest(runtimeRoot),
+            worker);
+
+        LocalTranscriptionResult english = service.GenerateAsync(
+            media,
+            new LocalTranscriptionOptions(LocalTranscriptionLanguage.English)).GetAwaiter().GetResult();
+        LocalTranscriptionResult spanish = service.GenerateAsync(
+            media,
+            new LocalTranscriptionOptions(LocalTranscriptionLanguage.Spanish)).GetAwaiter().GetResult();
+        LocalTranscriptionResult englishCached = service.GenerateAsync(
+            media,
+            new LocalTranscriptionOptions(LocalTranscriptionLanguage.English)).GetAwaiter().GetResult();
+
+        Require(worker.RunCount == 2, "language-specific transcript caches were conflated or rerun");
+        Require(english.Language == LocalTranscriptionLanguage.English &&
+            spanish.Language == LocalTranscriptionLanguage.Spanish,
+            "explicit transcription language was not retained");
+        Require(englishCached.FromCache, "explicit-language transcript did not reuse its own cache");
+        Require(worker.Options.Select(option => option.LanguageCode).SequenceEqual(["en", "es"]),
+            "worker did not receive exact English and Spanish language codes");
+    });
+
+    private static void HardToHearReviewPreservesOriginalAndAlternative() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        DeterministicTranscriptionWorker worker = new();
+        LocalTranscriptionService service = new(
+            Path.Combine(root, "transcription"),
+            FfmpegRuntimeValidator.Validate(),
+            CreateTranscriptionManifest(runtimeRoot),
+            worker);
+
+        HardToHearTranscriptionResult generated = service.GenerateHardToHearRangeAsync(
+            media,
+            1_000,
+            4_000,
+            LocalTranscriptionLanguage.French).GetAwaiter().GetResult();
+        HardToHearTranscriptionResult cached = service.GenerateHardToHearRangeAsync(
+            media,
+            1_000,
+            4_000,
+            LocalTranscriptionLanguage.French).GetAwaiter().GetResult();
+
+        Require(!generated.FromCache && cached.FromCache, "hard-to-hear review cache provenance was wrong");
+        Require(worker.RunCount == 2, "hard-to-hear review did not run exactly the original and relaxed passes");
+        Require(worker.Options.All(option => option.LanguageCode == "fr"),
+            "hard-to-hear review did not preserve the chosen spoken language");
+        Require(!worker.Options[0].RelaxedSpeechFiltering && worker.Options[1].RelaxedSpeechFiltering,
+            "hard-to-hear review did not keep normal and relaxed recognition distinct");
+        Require(!generated.Original.SourcePath.Equals(
+                generated.RelaxedAlternative.SourcePath,
+                StringComparison.OrdinalIgnoreCase),
+            "hard-to-hear alternatives overwrote one another");
+        Require(generated.Original.Cues.All(cue => cue.EndMilliseconds > 1_000 && cue.StartMilliseconds < 4_000),
+            "hard-to-hear original retained cues outside the selected range");
+        Require(generated.RelaxedAlternative.Cues.Count > 0,
+            "hard-to-hear relaxed alternative was not retained for review");
+    });
+
+    private static void HardToHearInvalidOutputBecomesUnclear() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        LocalTranscriptionService service = new(
+            Path.Combine(root, "transcription"),
+            FfmpegRuntimeValidator.Validate(),
+            CreateTranscriptionManifest(runtimeRoot),
+            new InvalidUnicodeTranscriptionWorker());
+
+        HardToHearTranscriptionResult generated = service.GenerateHardToHearRangeAsync(
+            media,
+            1_000,
+            4_000,
+            LocalTranscriptionLanguage.Auto).GetAwaiter().GetResult();
+
+        Require(
+            generated.Original.Cues.Single().Text == "[unclear or inaudible]" &&
+            generated.RelaxedAlternative.Cues.Single().Text == "[unclear or inaudible]",
+            "invalid recognition output forced invented or unreadable text into review");
+    });
+
+    private static void HardToHearEditedCopyPreservesRangeAndSources() => WithTestRoot(root =>
+    {
+        string sourcePath = Path.Combine(root, "original.srt");
+        TimedTextService.WriteSubRip(
+            sourcePath,
+            [new TimedTextCue(1, 1_000, 2_000, "Unconfirmed words")]);
+        byte[] sourceBefore = File.ReadAllBytes(sourcePath);
+        TimedTextDocument source = TimedTextService.Load(sourcePath);
+
+        TimedTextDocument reviewed = HardToHearReviewStore.SaveReviewedCopy(
+            source,
+            3_000,
+            6_000,
+            "Corrected words");
+        string exportPath = Path.Combine(root, "review-export.srt");
+        HardToHearReviewStore.ExportReviewedCopy(exportPath, 3_000, 6_000, string.Empty);
+
+        Require(File.ReadAllBytes(sourcePath).SequenceEqual(sourceBefore),
+            "editing a review changed the generated original transcript");
+        Require(reviewed.Cues.Single() is { StartMilliseconds: 3_000, EndMilliseconds: 6_000, Text: "Corrected words" },
+            "edited review did not preserve the exact selected range and text");
+        Require(TimedTextService.Load(exportPath).Cues.Single().Text == "[unclear or inaudible]",
+            "empty reviewed export did not retain an honest unclear result");
+        RequireThrows<IOException>(
+            () => HardToHearReviewStore.ExportReviewedCopy(exportPath, 3_000, 6_000, "replacement"),
+            "review export silently overwrote an existing subtitle");
+    });
+
+    private static void WindowsOpenWithRegistrationIsReversibleAndDefaultSafe() => WithTestRoot(root =>
+    {
+        string executable = Path.Combine(root, WindowsFileAssociationService.ApplicationExecutableName);
+        File.WriteAllBytes(executable, [0x4D, 0x5A]);
+        MemoryFileAssociationStore store = new();
+        int notifications = 0;
+        WindowsFileAssociationService service = new(store, () => notifications++);
+
+        WindowsAssociationStatus empty = service.Inspect(executable);
+        WindowsAssociationStatus registered = service.Register(executable);
+        Require(empty.State == WindowsAssociationState.NotRegistered, "empty association store was not reported honestly");
+        Require(registered.State == WindowsAssociationState.Registered, "Open with registration did not round trip");
+        Require(notifications == 1, "Windows was not notified after registration");
+        Require(
+            store.Read(@"Software\Classes\.mp4", string.Empty) is null,
+            "registration silently replaced the Windows default association");
+        Require(
+            store.Read(@"Software\Classes\.mp4\OpenWithProgids", WindowsFileAssociationService.ProgId) == string.Empty,
+            "admitted MP4 Open with identity was not registered");
+        string command = store.Read(
+            @"Software\Classes\Lowbeam.Media\shell\open\command",
+            string.Empty) ?? string.Empty;
+        Require(command == $"\"{executable}\" --open-media \"%1\"",
+            "Open with command did not route the exact selected path through Lowbeam");
+
+        store.Write(
+            @"Software\Classes\Lowbeam.Media\shell\open\command",
+            string.Empty,
+            "changed");
+        Require(service.Inspect(executable).State == WindowsAssociationState.NeedsRepair,
+            "changed association was not reported as repairable");
+        Require(service.Register(executable).State == WindowsAssociationState.Registered,
+            "registration repair did not restore the exact command");
+
+        WindowsAssociationStatus removed = service.Unregister(executable);
+        Require(removed.State == WindowsAssociationState.NotRegistered,
+            "owned Open with registration was not removed cleanly");
+        Require(notifications == 3, "registration, repair and removal did not each notify Windows");
+        Require(!store.KeyExists(@"Software\Classes\Lowbeam.Media"),
+            "owned ProgID remained after removal");
+        Require(store.KeyExists(@"Software\Classes\.mp4\OpenWithProgids"),
+            "removal deleted the shared Windows extension key");
+    });
+
+    private static void LocalTranscriptionCancellationStartsClean() => WithTestRoot(root =>
+    {
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(runtimeRoot);
+        string cacheRoot = Path.Combine(root, "transcription");
+        LocalTranscriptionService service = new(
+            cacheRoot,
+            FfmpegRuntimeValidator.Validate(),
+            manifest,
+            new DeterministicTranscriptionWorker());
+        using CancellationTokenSource cancellation = new();
+        cancellation.Cancel();
+
+        RequireThrows<OperationCanceledException>(
+            () => service.GenerateAsync(
+                FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4")),
+                cancellationToken: cancellation.Token).GetAwaiter().GetResult(),
+            "an already-cancelled transcription job continued");
+        Require(!Directory.Exists(cacheRoot), "an already-cancelled transcription job created state");
+    });
+
+    private static void LocalTranscriptionRuntimeManifestRoundTrip() => WithTestRoot(root =>
+    {
+        string runtimeRoot = Path.Combine(root, "runtime");
+        Directory.CreateDirectory(runtimeRoot);
+        LocalTranscriptionWorkerManifest fixture = CreateTranscriptionManifest(runtimeRoot);
+        File.WriteAllBytes(Path.Combine(runtimeRoot, "worker-core.dll"), [0x20, 0x21, 0x22]);
+        LocalTranscriptionRuntimeStore store = new(Path.Combine(root, "state"));
+
+        LocalTranscriptionAdmission registered = store.Register(
+            fixture.EngineVersion,
+            fixture.ExecutablePath,
+            fixture.ModelName,
+            fixture.ModelPath);
+        LocalTranscriptionAdmission? loaded = store.TryLoad();
+
+        Require(registered.Ready && loaded?.Ready == true, "registered local transcription runtime did not reload ready");
+        LocalTranscriptionAdmission admitted = loaded ?? throw new InvalidOperationException("runtime manifest was not loaded");
+        Require(admitted.Manifest.RuntimeFiles.Count == 1, "runtime companion manifest was not retained");
+        Require(!File.Exists(store.ManifestPath + ".tmp"), "runtime manifest temporary file remained");
+        File.AppendAllBytes(admitted.Manifest.RuntimeFiles[0].Path, [0x23]);
+        Require(store.TryLoad()?.Ready == false, "changed runtime companion was admitted");
+    });
+
+    private static void MissingItemHonesty() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "missing.mp4", [1, 2, 3]);
+        PlaylistStore store = new(root);
+        store.Save([PlaylistStore.Create("Missing proof", [QueueStateStore.CreateEntry(media, null)])]);
+        File.Delete(media);
+
+        StudioPlaylistItem item = Single(Single(store.TryLoad(), "one playlist").Items, "one playlist item");
+
+        Require(item.Availability == PlaylistItemAvailability.Missing, "missing item was not retained and labeled missing");
+        Require(item.AvailabilityLabel == "MISSING", "missing label is not truthful");
+    });
+
+    private static void ChangedItemHonesty() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "changed.mp4", [1, 2, 3]);
+        PlaylistStore store = new(root);
+        store.Save([PlaylistStore.Create("Changed proof", [QueueStateStore.CreateEntry(media, null)])]);
+        using (FileStream stream = new(media, FileMode.Append, FileAccess.Write, FileShare.None))
+        {
+            stream.Write([4, 5]);
+        }
+
+        StudioPlaylistItem item = Single(Single(store.TryLoad(), "one playlist").Items, "one playlist item");
+
+        Require(item.Availability == PlaylistItemAvailability.Changed, "changed item was not retained and labeled changed");
+        Require(item.AvailabilityLabel == "CHANGED", "changed label is not truthful");
+    });
+
+    private static void PlaylistNameValidation() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "named.mp4", [1]);
+        bool rejected = false;
+        try
+        {
+            PlaylistStore.Create("   ", [QueueStateStore.CreateEntry(media, null)]);
+        }
+        catch (ArgumentException)
+        {
+            rejected = true;
+        }
+
+        Require(rejected, "blank playlist name was accepted");
+    });
+
+    private static void DuplicateSuppression() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "duplicate.mp4", [1]);
+        StudioPlaylist playlist = PlaylistStore.Create(
+            "No duplicates",
+            [
+                QueueStateStore.CreateEntry(media, null),
+                QueueStateStore.CreateEntry(media.ToUpperInvariant(), null)
+            ]);
+
+        Require(playlist.Items.Count == 1, "duplicate media path was retained");
+    });
+
+    private static void RecentHistoryRoundTrip() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "recent.mp4", [1, 2, 3]);
+        DateTimeOffset openedAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+        StudioRecentItem first = RecentStore.RecordOpen(
+            null,
+            media,
+            null,
+            12_000,
+            60_000,
+            true,
+            openedAt);
+        StudioRecentItem updated = RecentStore.UpdateProgress(first, 25_000, 60_000, false);
+        RecentStore store = new(root);
+
+        store.Save([updated]);
+        StudioRecentItem loaded = Single(store.TryLoad(), "one recent item");
+
+        Require(loaded.Id == first.Id, "recent identity changed during progress update");
+        Require(loaded.LastOpenedAt == openedAt, "progress update changed open order");
+        Require(loaded.LastPositionMilliseconds == 25_000, "recent position did not round trip");
+        Require(loaded.TotalTimeMilliseconds == 60_000, "recent duration did not round trip");
+        Require(!loaded.WasPlaying, "recent play state did not round trip");
+        Require(loaded.Availability == PlaylistItemAvailability.Ready, "recent media did not reload ready");
+        Require(!File.Exists(store.StatePath + ".tmp"), "recent temporary file remained after success");
+    });
+
+    private static void RecentHistoryFailHonest() => WithTestRoot(root =>
+    {
+        string missing = CreateMedia(root, "missing-recent.mp4", [1]);
+        string changed = CreateMedia(root, "changed-recent.mp4", [2]);
+        RecentStore store = new(root);
+        store.Save([
+            RecentStore.RecordOpen(null, missing, null, 0, 1_000, false),
+            RecentStore.RecordOpen(null, changed, null, 0, 1_000, false)
+        ]);
+        File.Delete(missing);
+        File.AppendAllBytes(changed, [3]);
+
+        IReadOnlyList<StudioRecentItem> loaded = store.TryLoad();
+        StudioRecentItem missingItem = loaded.Single(item => item.MediaPath == missing);
+        StudioRecentItem changedItem = loaded.Single(item => item.MediaPath == changed);
+
+        Require(missingItem.Availability == PlaylistItemAvailability.Missing, "missing recent media was hidden or mislabeled");
+        Require(changedItem.Availability == PlaylistItemAvailability.Changed, "changed recent media was hidden or mislabeled");
+    });
+
+    private static void PlaylistMovedFileRelink() => WithTestRoot(root =>
+    {
+        string original = CreateMedia(root, "original.mp4", [1, 2, 3]);
+        StudioPlaylistItem item = Single(
+            PlaylistStore.Create("Moved", [QueueStateStore.CreateEntry(original, null)]).Items,
+            "one playlist item");
+        string moved = Path.Combine(root, "moved.mp4");
+        File.Move(original, moved);
+
+        StudioPlaylistItem relinked = PlaylistStore.Relink(item, moved, null);
+
+        Require(relinked.Id == item.Id, "playlist relink changed durable item identity");
+        Require(relinked.MediaPath == moved, "playlist relink did not store the replacement path");
+        Require(relinked.Availability == PlaylistItemAvailability.Ready, "playlist relink did not return to ready");
+
+        string wrong = CreateMedia(root, "wrong.mp4", [9, 9]);
+        RequireThrows<InvalidDataException>(
+            () => PlaylistStore.Relink(item, wrong, null),
+            "playlist relink accepted the wrong file size");
+    });
+
+    private static void RecentMovedFileRelink() => WithTestRoot(root =>
+    {
+        string original = CreateMedia(root, "recent-original.mp4", [1, 2, 3, 4]);
+        StudioRecentItem item = RecentStore.RecordOpen(null, original, null, 4_000, 12_000, false);
+        string moved = Path.Combine(root, "recent-moved.mp4");
+        File.Move(original, moved);
+
+        StudioRecentItem relinked = RecentStore.Relink(item, moved, null);
+
+        Require(relinked.Id == item.Id, "recent relink changed durable item identity");
+        Require(relinked.LastPositionMilliseconds == 4_000, "recent relink discarded resume position");
+        Require(relinked.MediaPath == moved, "recent relink did not store the replacement path");
+        Require(relinked.Availability == PlaylistItemAvailability.Ready, "recent relink did not return to ready");
+
+        string wrong = CreateMedia(root, "recent-wrong.mp4", [9]);
+        RequireThrows<InvalidDataException>(
+            () => RecentStore.Relink(item, wrong, null),
+            "recent relink accepted the wrong file size");
+    });
+
+    private static void PinnedSceneToolsAdmitted()
+    {
+        FfmpegRuntimeValidation result = FfmpegRuntimeValidator.Validate();
+
+        Require(result.Ready, result.Summary);
+        Require(File.Exists(result.FfmpegPath), "admitted FFmpeg executable was not found");
+        Require(File.Exists(result.FfprobePath), "admitted FFprobe executable was not found");
+    }
+
+    private static void MissingSceneToolsFailClosed() => WithTestRoot(root =>
+    {
+        FfmpegRuntimeValidation result = FfmpegRuntimeValidator.Validate(root);
+
+        Require(!result.Ready, "missing scene tools were admitted");
+        Require(result.Summary.Contains("missing", StringComparison.OrdinalIgnoreCase), "failure did not explain the missing tool");
+    });
+
+    private static void SceneTimestampsEvenlySpanMedia()
+    {
+        IReadOnlyList<long> timestamps = SceneThumbnailService.CalculateTimestamps(60_000, 6);
+
+        Require(timestamps.SequenceEqual([5_000L, 15_000L, 25_000L, 35_000L, 45_000L, 55_000L]), "scene timestamps were not centered evenly across the duration");
+        Require(timestamps.SequenceEqual(timestamps.Order()), "scene timestamps were not chronological");
+    }
+
+    private static void SceneThumbnailsGenerateAndReuseCache() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation target ü space 8s.mp4"));
+        SceneThumbnailService service = new(root, FfmpegRuntimeValidator.Validate());
+
+        SceneThumbnailResult generated = service.GenerateAsync(media, count: 4).GetAwaiter().GetResult();
+        SceneThumbnailResult cached = service.GenerateAsync(media, count: 4).GetAwaiter().GetResult();
+
+        Require(!generated.FromCache, "first scene pass incorrectly reported a cache hit");
+        Require(cached.FromCache, "second scene pass did not reuse the verified cache");
+        Require(generated.Scenes.Count == 4, "scene pass returned the wrong number of thumbnails");
+        Require(generated.DurationMilliseconds is >= 7_900 and <= 8_100, "scene pass reported an unexpected duration");
+        foreach (SceneThumbnail scene in generated.Scenes)
+        {
+            byte[] header = File.ReadAllBytes(scene.ImagePath)[..2];
+            Require(header.SequenceEqual(new byte[] { 0xFF, 0xD8 }), "scene output was not a JPEG image");
+            Require(scene.PositionMilliseconds > 0, "scene timestamp did not avoid the exact opening frame");
+        }
+
+        string firstImage = generated.Scenes[0].ImagePath;
+        byte[] tampered = File.ReadAllBytes(firstImage);
+        tampered[tampered.Length / 2] ^= 0x01;
+        File.WriteAllBytes(firstImage, tampered);
+        SceneThumbnailResult repaired = service.GenerateAsync(media, count: 4).GetAwaiter().GetResult();
+        Require(!repaired.FromCache, "a tampered thumbnail was trusted as a cache hit");
+    });
+
+    private static void SceneGenerationCancelsCleanly() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        SceneThumbnailService service = new(root, FfmpegRuntimeValidator.Validate());
+        using CancellationTokenSource cancellation = new();
+        cancellation.Cancel();
+
+        RequireThrows<OperationCanceledException>(
+            () => service.GenerateAsync(media, count: 4, cancellationToken: cancellation.Token).GetAwaiter().GetResult(),
+            "an already-cancelled scene job continued");
+        Require(!Directory.EnumerateFileSystemEntries(root).Any(), "cancelled scene job left cache artifacts");
+    });
+
+    private static void ShotBoundariesDetectAndSegment()
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "shot-boundaries-8s.mp4"));
+        ShotDetectionResult result = ShotBoundaryDetector.DetectAsync(
+            media,
+            FfmpegRuntimeValidator.Validate(),
+            threshold: 0.18).GetAwaiter().GetResult();
+
+        Require(!result.UsedCenteredFallback, "clear synthetic cuts incorrectly used the centered fallback");
+        Require(result.Boundaries.Select(boundary => boundary.PositionMilliseconds).SequenceEqual([2_000L, 4_000L, 6_000L]), "shot cuts did not land at 2, 4, and 6 seconds");
+        Require(result.RepresentativePositions.SequenceEqual([1_000L, 3_000L, 5_000L, 7_000L]), "shot representatives were not centered inside each detected segment");
+    }
+
+    private static void ShotThumbnailsPreserveDetectedPositions() => WithTestRoot(root =>
+    {
+        string media = FindRepositoryFile(Path.Combine("artifacts", "shot-boundaries-8s.mp4"));
+        FfmpegRuntimeValidation runtime = FfmpegRuntimeValidator.Validate();
+        ShotDetectionResult detection = ShotBoundaryDetector.DetectAsync(media, runtime).GetAwaiter().GetResult();
+        SceneThumbnailService service = new(root, runtime);
+
+        SceneThumbnailResult generated = service.GenerateAtPositionsAsync(
+            media,
+            detection.RepresentativePositions,
+            "SHOT").GetAwaiter().GetResult();
+        SceneThumbnailResult cached = service.GenerateAtPositionsAsync(
+            media,
+            detection.RepresentativePositions,
+            "SHOT").GetAwaiter().GetResult();
+
+        Require(generated.Scenes.Select(scene => scene.PositionMilliseconds).SequenceEqual([1_000L, 3_000L, 5_000L, 7_000L]), "shot thumbnails drifted from detected segment centers");
+        Require(generated.Scenes.All(scene => scene.Kind == "SHOT" && scene.OrdinalLabel.StartsWith("SHOT", StringComparison.Ordinal)), "shot thumbnails lost their visual identity");
+        Require(cached.FromCache, "shot thumbnail cache was not reused");
+    });
+
+    private static void BookmarksRoundTripWithStableIdentity() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "bookmark.mp4", [1, 2, 3, 4]);
+        StudioBookmark first = BookmarkStore.Create(media, 12_345, "Opening detail");
+        StudioBookmark second = BookmarkStore.Create(media, 45_000, createdAt: first.CreatedAt.AddSeconds(1));
+        BookmarkStore store = new(root);
+
+        store.Save([first, second]);
+        IReadOnlyList<StudioBookmark> loaded = store.TryLoad();
+
+        Require(loaded.Count == 2, "bookmark count changed during round trip");
+        Require(loaded[0].Id == first.Id && loaded[1].Id == second.Id, "bookmark identity or order changed");
+        Require(loaded[0].PositionMilliseconds == 12_345, "bookmark timestamp changed");
+        Require(loaded.All(bookmark => bookmark.Availability == PlaylistItemAvailability.Ready), "ready bookmarks did not reload ready");
+        Require(!File.Exists(store.StatePath + ".tmp"), "bookmark temporary file remained after save");
+    });
+
+    private static void BookmarkDuplicateSuppression() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "duplicate-bookmark.mp4", [1]);
+        StudioBookmark bookmark = BookmarkStore.Create(media, 10_000);
+
+        Require(BookmarkStore.IsDuplicate([bookmark], media, 10_800), "nearby duplicate bookmark was not detected");
+        Require(!BookmarkStore.IsDuplicate([bookmark], media, 12_000), "distinct bookmark was incorrectly suppressed");
+    });
+
+    private static void BookmarkFailHonestRelink() => WithTestRoot(root =>
+    {
+        string original = CreateMedia(root, "bookmark-original.mp4", [1, 2, 3]);
+        StudioBookmark bookmark = BookmarkStore.Create(original, 9_000);
+        string moved = Path.Combine(root, "bookmark-moved.mp4");
+        File.Move(original, moved);
+
+        Require(bookmark.Availability == PlaylistItemAvailability.Missing, "moved bookmark media was not marked missing");
+        StudioBookmark relinked = BookmarkStore.Relink(bookmark, moved);
+        Require(relinked.Id == bookmark.Id, "bookmark relink changed durable identity");
+        Require(relinked.PositionMilliseconds == bookmark.PositionMilliseconds, "bookmark relink changed timestamp");
+        Require(relinked.Availability == PlaylistItemAvailability.Ready, "bookmark relink did not restore readiness");
+
+        string wrong = CreateMedia(root, "bookmark-wrong.mp4", [9]);
+        RequireThrows<InvalidDataException>(
+            () => BookmarkStore.Relink(bookmark, wrong),
+            "bookmark relink accepted a different file size");
+    });
+
+    private static void BookmarkNotesAndRangesRoundTrip() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "annotated range.mp4", [1, 2, 3, 4]);
+        StudioBookmark range = BookmarkStore.CreateRange(media, 24_000, 10_000);
+        range = BookmarkStore.UpdateDetails(range, "Entrance and reveal", "Watch the lighting change before the cut.");
+        string preview = CreateMedia(root, "enhanced preview.mp4", [9, 8, 7, 6]);
+        range = BookmarkStore.AttachEnhancedPreview(range, preview);
+        BookmarkStore store = new(root);
+        store.Save([range]);
+
+        StudioBookmark loaded = Single(store.TryLoad(), "saved range annotation");
+        Require(loaded.Id == range.Id, "range annotation identity changed");
+        Require(loaded.PositionMilliseconds == 10_000 && loaded.EndPositionMilliseconds == 24_000, "range boundaries changed");
+        Require(loaded.Label == "Entrance and reveal", "range name changed");
+        Require(loaded.NormalizedNote == "Watch the lighting change before the cut.", "range note changed");
+        Require(loaded.LatestEnhancedPreviewPath == preview, "validated enhanced-preview identity changed");
+        Require(loaded.IsRange && loaded.RangeLabel == "0:10–0:24", "range display contract changed");
+        Require(BookmarkStore.IsDuplicateRange([loaded], media, 10_500, 23_500), "near-identical range was not detected");
+        RequireThrows<ArgumentOutOfRangeException>(
+            () => BookmarkStore.CreateRange(media, 10_000, 10_500),
+            "sub-second range was accepted");
+    });
+
+    private static void LegacyBookmarksMigrateToAnnotationSchema() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "legacy bookmark.mp4", [1, 2, 3]);
+        StudioBookmark bookmark = BookmarkStore.Create(media, 5_000, "Legacy mark");
+        string statePath = Path.Combine(root, "bookmarks.json");
+        File.WriteAllText(statePath, JsonSerializer.Serialize(
+            new StudioBookmarkCatalog(1, [bookmark], DateTimeOffset.UtcNow)));
+
+        BookmarkStore store = new(root);
+        StudioBookmark loaded = Single(store.TryLoad(), "legacy bookmark");
+        Require(!loaded.IsRange && loaded.NormalizedNote.Length == 0, "legacy bookmark gained invented annotation data");
+        store.Save([loaded]);
+        using JsonDocument saved = JsonDocument.Parse(File.ReadAllText(statePath));
+        Require(saved.RootElement.GetProperty("SchemaVersion").GetInt32() == 3, "legacy bookmark was not migrated on save");
+    });
+
+    private static void BookmarkEditorAccessibilityMetadata() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "editor range.mp4", [1, 2, 3]);
+        StudioBookmark bookmark = BookmarkStore.CreateRange(media, 1_000, 8_000, "Editor range", "Private note");
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                BookmarkEditorWindow window = new(bookmark);
+                foreach (string fieldName in new[]
+                {
+                    "NameTextBox",
+                    "NoteTextBox",
+                    "CloseBookmarkEditorButton",
+                    "CancelBookmarkEditorButton",
+                    "SaveBookmarkEditorButton"
+                })
+                {
+                    FrameworkElement element = GetWindowElement(window, fieldName);
+                    Require(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(element)), $"{fieldName} has no accessible name");
+                }
+                System.Windows.Controls.TextBlock summary =
+                    (System.Windows.Controls.TextBlock)GetWindowElement(window, "RangeSummaryText");
+                Require(summary.Text.Contains("0:01–0:08", StringComparison.Ordinal), "editor did not identify the selected range");
+                window.Close();
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.ToString(), failure);
+        }
+    });
+
+    private static void VideoComparisonRuntimeAdmitted()
+    {
+        VideoCompareRuntimeValidation result = VideoCompareRuntimeValidator.Validate();
+
+        Require(result.Ready, result.Summary);
+        Require(File.Exists(result.ExecutablePath), "admitted video comparison executable was not found");
+        Require(result.Version == "video-compare 20261004-osaka", "video comparison version changed");
+    }
+
+    private static void VideoComparisonLaunchPreservesIdentity() => WithTestRoot(root =>
+    {
+        string source = CreateMedia(root, "original ü source.mp4", [1, 2, 3]);
+        string resultPath = CreateMedia(root, "processed result.mp4", [4, 5, 6]);
+        VideoCompareLaunchPlan plan = VideoCompareService.CreatePlan(source, resultPath, 0.125);
+        VideoCompareRuntimeValidation runtime = new(
+            root,
+            true,
+            Path.Combine(root, "video-compare.exe"),
+            "fixture",
+            "ready");
+
+        ProcessStartInfo startInfo = VideoCompareService.BuildStartInfo(runtime, plan);
+        string[] arguments = [.. startInfo.ArgumentList];
+
+        Require(arguments.SequenceEqual([
+            "--no-auto-options-file",
+            "--window-fit-display",
+            "--auto-loop-mode",
+            "on",
+            "--time-shift",
+            "0.125",
+            source,
+            resultPath]), "comparison arguments lost source/result identity or alignment");
+        Require(!startInfo.UseShellExecute, "comparison launch used shell parsing");
+        Require(VideoCompareService.CreatePlan(source, resultPath, 5_400).TimeShiftSeconds == 5_400, "comparison rejected an ordinary feature-length range offset");
+        RequireThrows<ArgumentOutOfRangeException>(
+            () => VideoCompareService.CreatePlan(source, resultPath, 86_401),
+            "comparison accepted an unbounded alignment offset");
+    });
+
+    private static void MissingVideoComparisonRuntimeFailsClosed() => WithTestRoot(root =>
+    {
+        VideoCompareRuntimeValidation result = VideoCompareRuntimeValidator.Validate(root);
+
+        Require(!result.Ready, "missing video comparison runtime was admitted");
+        Require(result.Summary.Contains("incomplete", StringComparison.OrdinalIgnoreCase), "missing runtime failure was not explained");
+    });
+
+    private static void VideoSimilarityRuntimeAdmitted()
+    {
+        VideoSimilarityRuntimeValidation result = VideoSimilarityRuntimeValidator.Validate();
+
+        Require(result.Ready, result.Summary);
+        Require(File.Exists(result.ExecutablePath), "admitted video similarity executable was not found");
+        Require(result.Version.StartsWith("4.1.1+21ec967", StringComparison.Ordinal), "video similarity version changed");
+    }
+
+    private static void VideoSimilarityLaunchIsReviewOnlyAndBounded() => WithTestRoot(root =>
+    {
+        string mediaRoot = Path.Combine(root, "media");
+        string jobsRoot = Path.Combine(root, "jobs");
+        string jobRoot = Path.Combine(jobsRoot, new string('a', 32));
+        Directory.CreateDirectory(mediaRoot);
+        Directory.CreateDirectory(jobRoot);
+        VideoSimilarityRuntimeValidation runtime = new(
+            root,
+            true,
+            Path.Combine(root, "vdf-cli.exe"),
+            "fixture",
+            "ready");
+        FfmpegRuntimeValidation ffmpeg = new(
+            root,
+            true,
+            "ready",
+            Path.Combine(root, "ffmpeg.exe"),
+            Path.Combine(root, "ffprobe.exe"));
+        VideoSimilarityService service = new(jobsRoot, runtime, ffmpeg);
+
+        ProcessStartInfo startInfo = service.BuildStartInfo(
+            new VideoSimilarityScanRequest([mediaRoot], IncludeSubdirectories: false, SimilarityPercent: 97),
+            jobRoot);
+        string[] arguments = [.. startInfo.ArgumentList];
+
+        Require(arguments.Contains("--parallelism") && arguments.Contains("--matching-parallelism"), "similarity scan did not bound both worker pools");
+        Require(arguments.Contains("--format") && arguments.Contains("json"), "similarity scan did not request reviewable JSON");
+        Require(arguments.Contains("--no-subdirs"), "similarity scan ignored the selected folder boundary");
+        Require(!arguments.Any(argument => argument.Contains("delete", StringComparison.OrdinalIgnoreCase) || argument == "--action"), "similarity scan exposed a mutation action");
+        Require(!arguments.Any(argument => argument.StartsWith("--ai", StringComparison.Ordinal) || argument == "--partial-clip-detection"), "first similarity route enabled an unqualified optional matcher");
+    });
+
+    private static void VideoSimilarityResultsPreserveReviewIdentity() => WithTestRoot(root =>
+    {
+        string original = CreateMedia(root, "original.mp4", [1, 2, 3]);
+        string restored = CreateMedia(root, "restored copy.mp4", [1, 2, 3]);
+        Guid groupId = Guid.NewGuid();
+        string resultsPath = Path.Combine(root, "results.json");
+        var resultDocument = new[]
+        {
+            new
+            {
+                GroupId = groupId,
+                Items = new[]
+                {
+                    new { GroupId = groupId, Path = original, SizeLong = 3, Similarity = 100.0, Duration = "00:00:12", FrameSize = "1280x720", Format = "h264", AudioFormat = "aac", Flags = "None", PartialClipOffset = "00:00:00" },
+                    new { GroupId = groupId, Path = restored, SizeLong = 3, Similarity = 100.0, Duration = "00:00:12", FrameSize = "1280x720", Format = "h264", AudioFormat = "aac", Flags = "None", PartialClipOffset = "00:00:00" }
+                }
+            }
+        };
+        File.WriteAllText(resultsPath, JsonSerializer.Serialize(resultDocument));
+
+        IReadOnlyList<VideoSimilarityGroup> groups = VideoSimilarityService.ParseResults(resultsPath, [root]);
+
+        VideoSimilarityGroup group = Single(groups, "one similarity review group");
+        Require(group.Id == groupId, "similarity group identity changed");
+        Require(group.Items.Select(item => item.Path).SequenceEqual([original, restored]), "similarity result file identity/order changed");
+        VideoSimilarityGroupDisplay display = new(1, group);
+        Require(display.Title == "GROUP 01" && display.Summary == "2 files", "similarity review group labels are inaccurate");
+        Require(group.Items[0].DisplayName == "original.mp4", "similarity review hid the exact result filename");
+        Require(group.Items[0].ReviewSummary.Contains("100% match", StringComparison.Ordinal), "similarity review omitted the match confidence");
+        Require(File.Exists(original) && File.Exists(restored), "review parsing changed a media file");
+    });
+
+    private static void MissingVideoSimilarityRuntimeFailsClosed() => WithTestRoot(root =>
+    {
+        VideoSimilarityRuntimeValidation result = VideoSimilarityRuntimeValidator.Validate(root);
+
+        Require(!result.Ready, "missing video similarity runtime was admitted");
+        Require(result.Summary.Contains("incomplete", StringComparison.OrdinalIgnoreCase), "missing similarity runtime failure was not explained");
+    });
+
+    private static void NvencRuntimeAdmitted()
+    {
+        NvencRuntimeValidation result = NvencRuntimeValidator.Validate();
+
+        Require(result.Ready, result.Summary);
+        Require(File.Exists(result.ExecutablePath), "admitted NVEncC executable was not found");
+        Require(result.Version == "NVEncC (x64) 9.40 (r4221)", "NVEncC version changed");
+    }
+
+    private static void NvencPreviewIsBoundedAndNonDestructive() => WithTestRoot(root =>
+    {
+        string source = CreateMedia(root, "original ü source.mp4", [1, 2, 3]);
+        string output = Path.Combine(root, "enhanced preview.mp4");
+        NvencPreviewPlan plan = NvencEnhancedCopyService.CreatePlan(source, output, 2.5, 12);
+        NvencRuntimeValidation runtime = new(
+            root,
+            true,
+            Path.Combine(root, "NVEncC64.exe"),
+            "fixture",
+            "ready");
+
+        ProcessStartInfo startInfo = NvencEnhancedCopyService.BuildStartInfo(runtime, plan);
+        string[] arguments = [.. startInfo.ArgumentList];
+
+        Require(arguments.Contains("--seek") && arguments.Contains("00:00:02.500"), "NVEncC preview lost its requested start");
+        Require(arguments.Contains("--seekto") && arguments.Contains("00:00:14.500"), "NVEncC preview was not bounded to its requested end");
+        Require(arguments.Contains("--audio-copy") && arguments.Contains("--chapter-copy"), "NVEncC preview did not preserve qualified companion content");
+        Require(!arguments.Contains("--data-copy"), "NVEncC preview exposed the incompatible opaque-data passthrough");
+        Require(arguments[^2] == "--output" && arguments[^1] == output, "NVEncC preview lost output identity");
+        Require(!startInfo.UseShellExecute, "NVEncC launch used shell parsing");
+        RequireThrows<InvalidDataException>(
+            () => NvencEnhancedCopyService.CreatePlan(source, source),
+            "NVEncC plan accepted source overwrite");
+        RequireThrows<ArgumentOutOfRangeException>(
+            () => NvencEnhancedCopyService.CreatePlan(source, output, durationSeconds: 61),
+            "NVEncC plan accepted an unbounded preview");
+    });
+
+    private static void MissingNvencRuntimeFailsClosed() => WithTestRoot(root =>
+    {
+        NvencRuntimeValidation result = NvencRuntimeValidator.Validate(root);
+
+        Require(!result.Ready, "missing NVEncC runtime was admitted");
+        Require(result.Summary.Contains("incomplete", StringComparison.OrdinalIgnoreCase), "missing NVEncC failure was not explained");
+    });
+
+    private static void SavedRangeBindsPreviewAndComparisonIdentity() => WithTestRoot(root =>
+    {
+        string source = CreateMedia(root, "source range.mp4", [1, 2, 3]);
+        string output = Path.Combine(root, "new enhanced preview.mp4");
+        StudioBookmark range = BookmarkStore.CreateRange(source, 10_000, 24_000, "Bound range");
+        NvencPreviewPlan encode = NvencEnhancedCopyService.CreatePlan(
+            range.MediaPath,
+            output,
+            range.PositionMilliseconds / 1_000d,
+            (range.EndPositionMilliseconds!.Value - range.PositionMilliseconds) / 1_000d);
+
+        Require(encode.SourcePath == source && encode.StartSeconds == 10 && encode.DurationSeconds == 14, "saved range did not bind exact encode identity");
+        File.WriteAllBytes(output, [9, 8, 7, 6]);
+        range = BookmarkStore.AttachEnhancedPreview(range, output);
+        VideoCompareLaunchPlan compare = VideoCompareService.CreatePlan(
+            range.MediaPath,
+            range.LatestEnhancedPreviewPath!,
+            range.PositionMilliseconds / 1_000d);
+
+        Require(compare.SourcePath == source && compare.ResultPath == output, "comparison lost saved source/result identity");
+        Require(compare.TimeShiftSeconds == 10, "comparison did not align the range result to its original start");
+    });
+
+    private static void WithTestRoot(Action<string> test)
+    {
+        string root = Path.Combine(
+            Path.GetTempPath(),
+            "Lowbeam.AcceptanceTests",
+            Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            test(root);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static string CreateMedia(string root, string name, byte[] content)
+    {
+        string path = Path.Combine(root, name);
+        File.WriteAllBytes(path, content);
+        return path;
+    }
+
+    private static LocalTranscriptionWorkerManifest CreateTranscriptionManifest(string root)
+    {
+        string executablePath = Path.Combine(root, "local-worker.exe");
+        string modelPath = Path.Combine(root, "local-model.bin");
+        File.WriteAllBytes(executablePath, [0x4D, 0x5A, 0x01, 0x02]);
+        File.WriteAllBytes(modelPath, [0x10, 0x20, 0x30, 0x40, 0x50]);
+        return new(
+            "acceptance-worker",
+            "1.0.0",
+            executablePath,
+            new FileInfo(executablePath).Length,
+            HashFile(executablePath),
+            "acceptance-tiny",
+            modelPath,
+            new FileInfo(modelPath).Length,
+            HashFile(modelPath),
+            []);
+    }
+
+    private static string HashFile(string path)
+    {
+        using FileStream stream = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    private static string FindRepositoryFile(string relativePath)
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            string candidate = Path.Combine(directory.FullName, relativePath);
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+            directory = directory.Parent;
+        }
+
+        throw new FileNotFoundException($"Could not find repository test asset: {relativePath}");
+    }
+
+    private static T Single<T>(IReadOnlyList<T> items, string expectation)
+    {
+        Require(items.Count == 1, $"expected {expectation}; found {items.Count}");
+        return items[0];
+    }
+
+    private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)
+    {
+        string fullManifestPath = Path.GetFullPath(manifestPath);
+        string fullOutputPath = Path.GetFullPath(outputPath);
+        SpeechFixtureManifest? fixtureManifest = JsonSerializer.Deserialize<SpeechFixtureManifest>(
+            File.ReadAllText(fullManifestPath),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        if (fixtureManifest is null || fixtureManifest.Fixtures.Count == 0)
+        {
+            Console.Error.WriteLine("The authorized speech-fixture manifest is empty or invalid.");
+            return 1;
+        }
+
+        LocalTranscriptionRuntimeStore runtimeStore = new();
+        LocalTranscriptionAdmission? admission = runtimeStore.TryLoad() ?? runtimeStore.TryRegisterInstalledDefault();
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        if (admission?.Ready != true || !ffmpeg.Ready)
+        {
+            Console.Error.WriteLine(admission?.Summary ?? ffmpeg.Summary);
+            return 1;
+        }
+
+        string outputDirectory = Path.GetDirectoryName(fullOutputPath) ?? Path.GetTempPath();
+        Directory.CreateDirectory(outputDirectory);
+        string cacheRoot = Path.Combine(outputDirectory, "hard-to-hear-evaluation-cache");
+        LocalTranscriptionService service = new(
+            cacheRoot,
+            ffmpeg,
+            admission.Manifest,
+            new WhisperCppTranscriptionWorker());
+        List<object> results = [];
+        int failedFixtures = 0;
+        foreach (SpeechFixtureDefinition fixture in fixtureManifest.Fixtures)
+        {
+            Console.WriteLine($"RUN   {fixture.Id} · {fixture.Category} · {fixture.Language}");
+            try
+            {
+                LocalTranscriptionLanguage language = fixture.Language.ToLowerInvariant() switch
+                {
+                    "english" => LocalTranscriptionLanguage.English,
+                    "spanish" => LocalTranscriptionLanguage.Spanish,
+                    "french" => LocalTranscriptionLanguage.French,
+                    _ => LocalTranscriptionLanguage.Auto
+                };
+                HardToHearTranscriptionResult generated = service.GenerateHardToHearRangeAsync(
+                    fixture.Path,
+                    checked((long)Math.Round(fixture.RangeStartSeconds * 1000)),
+                    checked((long)Math.Round(fixture.RangeEndSeconds * 1000)),
+                    language).GetAwaiter().GetResult();
+                string originalText = JoinTranscript(generated.Original);
+                string relaxedText = JoinTranscript(generated.RelaxedAlternative);
+                WordComparison originalComparison = CompareWords(fixture.ExpectedText, originalText);
+                WordComparison relaxedComparison = CompareWords(fixture.ExpectedText, relaxedText);
+                results.Add(new
+                {
+                    fixture.Id,
+                    fixture.Category,
+                    fixture.Language,
+                    fixture.Path,
+                    fixture.ExpectSpeech,
+                    fixture.ExpectedText,
+                    fixture.Notes,
+                    original = new
+                    {
+                        text = originalText,
+                        generated.Original.SourcePath,
+                        comparison = originalComparison,
+                        inventedSpeech = !fixture.ExpectSpeech && originalComparison.Insertions > 0
+                    },
+                    relaxed = new
+                    {
+                        text = relaxedText,
+                        generated.RelaxedAlternative.SourcePath,
+                        comparison = relaxedComparison,
+                        inventedSpeech = !fixture.ExpectSpeech && relaxedComparison.Insertions > 0
+                    },
+                    generated.FromCache,
+                    status = "completed"
+                });
+                Console.WriteLine($"      original: {originalText}");
+                Console.WriteLine($"      relaxed:  {relaxedText}");
+            }
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or InvalidOperationException or
+                InvalidDataException or ArgumentException)
+            {
+                failedFixtures++;
+                results.Add(new
+                {
+                    fixture.Id,
+                    fixture.Category,
+                    fixture.Language,
+                    fixture.Path,
+                    fixture.ExpectSpeech,
+                    fixture.ExpectedText,
+                    fixture.Notes,
+                    error = exception.Message,
+                    status = "failed"
+                });
+                Console.WriteLine($"FAIL  {fixture.Id}: {exception.Message}");
+            }
+        }
+
+        object report = new
+        {
+            schemaVersion = 1,
+            evaluatedAtUtc = DateTimeOffset.UtcNow,
+            fixtureManifest.Authorization,
+            fixtureManifest.Limitations,
+            engine = admission.Manifest.EngineId,
+            engineVersion = admission.Manifest.EngineVersion,
+            model = admission.Manifest.ModelName,
+            resultCount = results.Count,
+            results
+        };
+        File.WriteAllText(
+            fullOutputPath,
+            JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }),
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        Console.WriteLine(fullOutputPath);
+        return failedFixtures == 0 ? 0 : 1;
+    }
+
+    private static string JoinTranscript(TimedTextDocument document)
+    {
+        string text = string.Join(" ", document.Cues.Select(cue => cue.Text)).Trim();
+        return text.Equals("[unclear or inaudible]", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : text;
+    }
+
+    private static WordComparison CompareWords(string expectedText, string actualText)
+    {
+        string[] expected = NormalizeWords(expectedText);
+        string[] actual = NormalizeWords(actualText);
+        int[,] cost = new int[expected.Length + 1, actual.Length + 1];
+        for (int row = 0; row <= expected.Length; row++)
+        {
+            cost[row, 0] = row;
+        }
+        for (int column = 0; column <= actual.Length; column++)
+        {
+            cost[0, column] = column;
+        }
+        for (int row = 1; row <= expected.Length; row++)
+        {
+            for (int column = 1; column <= actual.Length; column++)
+            {
+                int substitution = cost[row - 1, column - 1] +
+                    (expected[row - 1] == actual[column - 1] ? 0 : 1);
+                cost[row, column] = Math.Min(
+                    substitution,
+                    Math.Min(cost[row - 1, column] + 1, cost[row, column - 1] + 1));
+            }
+        }
+
+        int substitutions = 0;
+        int deletions = 0;
+        int insertions = 0;
+        int i = expected.Length;
+        int j = actual.Length;
+        while (i > 0 || j > 0)
+        {
+            if (i > 0 && j > 0 && expected[i - 1] == actual[j - 1] && cost[i, j] == cost[i - 1, j - 1])
+            {
+                i--;
+                j--;
+            }
+            else if (i > 0 && j > 0 && cost[i, j] == cost[i - 1, j - 1] + 1)
+            {
+                substitutions++;
+                i--;
+                j--;
+            }
+            else if (i > 0 && cost[i, j] == cost[i - 1, j] + 1)
+            {
+                deletions++;
+                i--;
+            }
+            else
+            {
+                insertions++;
+                j--;
+            }
+        }
+
+        double? wordErrorRate = expected.Length == 0
+            ? null
+            : Math.Round((double)(substitutions + deletions + insertions) / expected.Length, 4);
+        return new(
+            expected.Length,
+            actual.Length,
+            substitutions,
+            deletions,
+            insertions,
+            wordErrorRate,
+            substitutions == 0 && deletions == 0 && insertions == 0);
+    }
+
+    private static string[] NormalizeWords(string text)
+    {
+        StringBuilder builder = new(text.Length);
+        foreach (char character in text.ToLowerInvariant())
+        {
+            builder.Append(char.IsLetterOrDigit(character) ? character : ' ');
+        }
+        return builder.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+    }
+
+    private sealed record SpeechFixtureManifest(
+        int SchemaVersion,
+        string Authorization,
+        string Limitations,
+        IReadOnlyList<SpeechFixtureDefinition> Fixtures);
+
+    private sealed record SpeechFixtureDefinition(
+        string Id,
+        string Category,
+        string Language,
+        string Path,
+        double DurationSeconds,
+        double RangeStartSeconds,
+        double RangeEndSeconds,
+        bool ExpectSpeech,
+        string ExpectedText,
+        string Notes);
+
+    private sealed record WordComparison(
+        int ExpectedWords,
+        int ActualWords,
+        int Substitutions,
+        int Deletions,
+        int Insertions,
+        double? WordErrorRate,
+        bool LiteralMatch);
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition)
+        {
+            throw new InvalidOperationException(message);
+        }
+    }
+
+    private static void RequireThrows<TException>(Action action, string message)
+        where TException : Exception
+    {
+        try
+        {
+            action();
+        }
+        catch (TException)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(message);
+    }
+
+    private sealed class DeterministicTranscriptionWorker : ILocalTranscriptionWorker
+    {
+        internal int RunCount { get; private set; }
+
+        internal List<LocalTranscriptionOptions> Options { get; } = [];
+
+        public Task RunAsync(
+            LocalTranscriptionWorkerManifest manifest,
+            string wavePath,
+            string outputSrtPath,
+            LocalTranscriptionOptions options,
+            IProgress<LocalTranscriptionProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Require(File.Exists(wavePath) && new FileInfo(wavePath).Length > 44,
+                "local worker did not receive prepared audio");
+            RunCount++;
+            Options.Add(options);
+            progress?.Report(new("transcribing", 0.75, "Acceptance transcript generated locally"));
+            File.WriteAllText(
+                outputSrtPath,
+                "1\n00:00:00,250 --> 00:00:01,500\nPrivate playback.\n\n" +
+                "2\n00:00:01,500 --> 00:00:03,750\nLowbeam keeps media local.\n",
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class InvalidUnicodeTranscriptionWorker : ILocalTranscriptionWorker
+    {
+        public Task RunAsync(
+            LocalTranscriptionWorkerManifest manifest,
+            string wavePath,
+            string outputSrtPath,
+            LocalTranscriptionOptions options,
+            IProgress<LocalTranscriptionProgress>? progress,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            File.WriteAllBytes(outputSrtPath, [0xFF, 0xFE, 0xFF]);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class MemoryFileAssociationStore : IFileAssociationStore
+    {
+        private readonly Dictionary<string, Dictionary<string, string>> _keys =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public string? Read(string keyPath, string valueName) =>
+            _keys.TryGetValue(keyPath, out Dictionary<string, string>? values) &&
+            values.TryGetValue(valueName, out string? value)
+                ? value
+                : null;
+
+        public bool KeyExists(string keyPath) => _keys.ContainsKey(keyPath);
+
+        public void Write(string keyPath, string valueName, string value)
+        {
+            if (!_keys.TryGetValue(keyPath, out Dictionary<string, string>? values))
+            {
+                values = new(StringComparer.OrdinalIgnoreCase);
+                _keys[keyPath] = values;
+            }
+            values[valueName] = value;
+        }
+
+        public void DeleteValue(string keyPath, string valueName)
+        {
+            if (_keys.TryGetValue(keyPath, out Dictionary<string, string>? values))
+            {
+                values.Remove(valueName);
+            }
+        }
+
+        public void DeleteTree(string keyPath)
+        {
+            string prefix = keyPath + "\\";
+            foreach (string path in _keys.Keys
+                .Where(path => path.Equals(keyPath, StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ToArray())
+            {
+                _keys.Remove(path);
+            }
+        }
+    }
+}

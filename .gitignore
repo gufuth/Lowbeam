@@ -1,0 +1,14 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+*.tmp
+*.bak
+.venv*/
+libmpv/
+artifacts/*
+!artifacts/.gitkeep
+Lowbeam v2 Master Audti and Rebuild Blueprint.pdf

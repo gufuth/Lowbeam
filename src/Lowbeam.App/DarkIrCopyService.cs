@@ -1,0 +1,214 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+
+namespace Lowbeam.App;
+
+internal sealed record DarkIrRuntime(bool Ready, string Summary, string PythonPath, string ScriptPath);
+
+internal sealed record DarkIrResult(string OutputPath, double DurationSeconds, string Summary);
+
+/// <summary>
+/// "Brighter dark scenes": runs the local DarkIR low-light model on one saved range and writes a
+/// brightened copy next to the original. The source file is never touched, an existing file is
+/// never overwritten, and cancelling kills the whole worker process tree.
+/// </summary>
+internal sealed class DarkIrCopyService
+{
+    internal const double MaxSeconds = 60;
+    private static readonly TimeSpan SafetyTimeout = TimeSpan.FromMinutes(40);
+
+    internal static DarkIrRuntime FindRuntime()
+    {
+        List<string> roots = new();
+        string? fromEnvironment = Environment.GetEnvironmentVariable("LOWBEAM_DARKIR_ROOT");
+        if (!string.IsNullOrWhiteSpace(fromEnvironment))
+        {
+            roots.Add(fromEnvironment);
+        }
+        roots.Add(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Lowbeam", "Components", "DarkIR"));
+        roots.Add(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Desktop", "PROJECT ZERO", "tools", "DarkIR"));
+
+        foreach (string root in roots)
+        {
+            string python = File.Exists(LowbeamPaths.VisionPython)
+                ? LowbeamPaths.VisionPython
+                : Path.Combine(root, "venv312", "Scripts", "python.exe");
+            string script = Path.Combine(root, "darkir_local.py");
+            string weight = Path.Combine(root, "models", "DarkIR_384.pt");
+            if (File.Exists(python) && File.Exists(script) && File.Exists(weight))
+            {
+                return new DarkIrRuntime(true, "Ready.", python, script);
+            }
+        }
+        return new DarkIrRuntime(false, "The DarkIR model files were not found on this PC.", string.Empty, string.Empty);
+    }
+
+    internal async Task<DarkIrResult> CreateAsync(
+        string sourcePath,
+        double startSeconds,
+        double durationSeconds,
+        string rangeLabel,
+        CancellationToken cancellationToken)
+    {
+        if (durationSeconds is < 1 or > MaxSeconds)
+        {
+            throw new ArgumentException("Brighter dark scenes works on saved ranges of 1 to 60 seconds.");
+        }
+        DarkIrRuntime runtime = FindRuntime();
+        if (!runtime.Ready)
+        {
+            throw new InvalidOperationException(runtime.Summary);
+        }
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        if (!ffmpeg.Ready)
+        {
+            throw new InvalidOperationException(ffmpeg.Summary);
+        }
+        if (!File.Exists(sourcePath))
+        {
+            throw new FileNotFoundException("The original video is missing.", sourcePath);
+        }
+
+        string jobRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Lowbeam", "Jobs", "darkir-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(jobRoot);
+        string clip = Path.Combine(jobRoot, "range.mp4");
+        string restored = Path.Combine(jobRoot, "brighter.mp4");
+
+        using CancellationTokenSource timeout = new(SafetyTimeout);
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        try
+        {
+            await RunAsync(ffmpeg.FfmpegPath, new[]
+            {
+                "-hide_banner", "-loglevel", "error", "-n",
+                "-ss", Seconds(startSeconds), "-i", sourcePath, "-t", Seconds(durationSeconds),
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "aac", "-b:a", "192k", clip
+            }, linked.Token).ConfigureAwait(false);
+
+            // The video may end before the stretch the user asked for, so judge the result against the real cut.
+            double expectedSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, clip, linked.Token).ConfigureAwait(false);
+            await RunAsync(runtime.PythonPath, new[] { "-I", runtime.ScriptPath, clip, restored }, linked.Token)
+                .ConfigureAwait(false);
+
+            if (!File.Exists(restored) || new FileInfo(restored).Length < 50_000)
+            {
+                throw new InvalidDataException("DarkIR did not produce a usable video.");
+            }
+            double resultSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, restored, linked.Token).ConfigureAwait(false);
+            if (Math.Abs(resultSeconds - expectedSeconds) > 1.5)
+            {
+                throw new InvalidDataException("The brightened copy has the wrong length, so it was discarded.");
+            }
+
+            string folder = Path.GetDirectoryName(sourcePath) ?? jobRoot;
+            string stem = Path.GetFileNameWithoutExtension(sourcePath);
+            string label = rangeLabel.Replace(':', '-').Replace('–', '-').Replace(" ", string.Empty);
+            string output = Path.Combine(folder, $"{stem} brighter {label}.mp4");
+            for (int copy = 2; File.Exists(output); copy++)
+            {
+                output = Path.Combine(folder, $"{stem} brighter {label} ({copy}).mp4");
+            }
+            File.Move(restored, output);
+            return new DarkIrResult(output, resultSeconds, "Brightened copy saved next to your video.");
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("Brighter dark scenes took longer than 40 minutes and was stopped.");
+        }
+        finally
+        {
+            TryDeleteFolder(jobRoot);
+        }
+    }
+
+    private static string Seconds(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+
+    private static async Task RunAsync(string file, IEnumerable<string> arguments, CancellationToken token)
+    {
+        ProcessStartInfo info = new()
+        {
+            FileName = file,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true,
+            RedirectStandardOutput = true
+        };
+        foreach (string argument in arguments)
+        {
+            info.ArgumentList.Add(argument);
+        }
+        using Process process = new() { StartInfo = info };
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"{Path.GetFileName(file)} did not start.");
+        }
+        // Keep the player smooth: the worker yields the processor to the video you are watching.
+        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
+        Task<string> errors = process.StandardError.ReadToEndAsync();
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+            }
+            throw;
+        }
+        string errorText = await errors.ConfigureAwait(false);
+        await output.ConfigureAwait(false);
+        if (process.ExitCode != 0)
+        {
+            string tail = errorText.Length > 300 ? errorText[^300..] : errorText;
+            throw new InvalidOperationException($"{Path.GetFileName(file)} stopped: {tail.Trim()}");
+        }
+    }
+
+    private static async Task<double> ProbeSecondsAsync(string ffprobe, string path, CancellationToken token)
+    {
+        ProcessStartInfo info = new()
+        {
+            FileName = ffprobe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true
+        };
+        foreach (string argument in new[] { "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path })
+        {
+            info.ArgumentList.Add(argument);
+        }
+        using Process process = new() { StartInfo = info };
+        process.Start();
+        string text = await process.StandardOutput.ReadToEndAsync(token).ConfigureAwait(false);
+        await process.WaitForExitAsync(token).ConfigureAwait(false);
+        return double.TryParse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : 0;
+    }
+
+    private static void TryDeleteFolder(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // Leftover temp files in LocalAppData are harmless.
+        }
+    }
+}
