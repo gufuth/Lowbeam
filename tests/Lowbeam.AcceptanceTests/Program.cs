@@ -232,7 +232,9 @@ internal static class Program
             ("LlmBatchTranslationParser validates exact cue mapping", LlmBatchTranslationParserValidatesExactCueMapping),
             ("TranscriptionCacheKey separates music removal and translation", TranscriptionCacheKeySeparatesMusicRemovalAndTranslation),
             ("JobRow allows cancel when queued", JobRowAllowsCancelWhenQueued),
-            ("SubtitleCleaner drops repetition loops", SubtitleCleanerDropsRepetitionLoops)
+            ("SubtitleCleaner drops repetition loops", SubtitleCleanerDropsRepetitionLoops),
+            ("ExifStripService strips JPEG and PNG metadata losslessly", ExifStripServiceStripsJpegAndPngMetadataLosslessly),
+            ("ZoomBoxMath maps region and clamps bounds", ZoomBoxMathMapsRegionAndClampsBounds)
         ];
         int failures = 0;
         foreach ((string name, Action test) in tests)
@@ -1673,6 +1675,50 @@ internal static class Program
         string srt = "1\n00:00:01,000 --> 00:00:05,000\nGo, go, go, go, go, go, go, go.\n\n";
         string cleaned = SubtitleCleaner.Clean(srt);
         Require(string.IsNullOrWhiteSpace(cleaned), $"expected repetition loop to be dropped, got '{cleaned}'");
+    }
+
+    private static void ExifStripServiceStripsJpegAndPngMetadataLosslessly() => WithTestRoot(root =>
+    {
+        // Minimal JPEG with SOI + APP1(Exif/GPS) + DQT + SOS + EOI
+        byte[] sosPayload = [0xFF, 0xDA, 0x00, 0x08, 0x01, 0x01, 0x00, 0x00, 0x3F, 0x00, 0xAA, 0xBB, 0xFF, 0xD9];
+        byte[] app1 = [0xFF, 0xE1, 0x00, 0x10, (byte)'E', (byte)'x', (byte)'i', (byte)'f', 0, 0, (byte)'G', (byte)'P', (byte)'S', (byte)'_', (byte)'T', (byte)'E', (byte)'S', (byte)'T'];
+        byte[] dqt = [0xFF, 0xDB, 0x00, 0x04, 0x00, 0x01];
+        byte[] jpg = [0xFF, 0xD8, .. app1, .. dqt, .. sosPayload];
+        string jpgPath = Path.Combine(root, "photo.jpg");
+        File.WriteAllBytes(jpgPath, jpg);
+
+        string strippedJpg = ExifStripService.StripToCopy(jpgPath);
+        Require(File.Exists(strippedJpg) && strippedJpg != jpgPath, "expected new stripped JPEG copy");
+        byte[] outJpg = File.ReadAllBytes(strippedJpg);
+        Require(!System.Text.Encoding.ASCII.GetString(outJpg).Contains("GPS_TEST", StringComparison.Ordinal), "GPS metadata remained in stripped JPEG");
+        Require(outJpg.AsSpan(outJpg.Length - sosPayload.Length).SequenceEqual(sosPayload), "JPEG scan data was altered");
+
+        // Minimal PNG with Signature + IHDR + tEXt + IDAT + IEND
+        byte[] sig = [137, 80, 78, 71, 13, 10, 26, 10];
+        byte[] ihdr = [0, 0, 0, 1, (byte)'I', (byte)'H', (byte)'D', (byte)'R', 0x42, 0, 0, 0, 0];
+        byte[] textChunk = [0, 0, 0, 4, (byte)'t', (byte)'E', (byte)'X', (byte)'t', (byte)'G', (byte)'P', (byte)'S', (byte)'!', 0, 0, 0, 0];
+        byte[] idat = [0, 0, 0, 2, (byte)'I', (byte)'D', (byte)'A', (byte)'T', 0x11, 0x22, 0, 0, 0, 0];
+        byte[] iend = [0, 0, 0, 0, (byte)'I', (byte)'E', (byte)'N', (byte)'D', 0, 0, 0, 0];
+        byte[] png = [.. sig, .. ihdr, .. textChunk, .. idat, .. iend];
+        string pngPath = Path.Combine(root, "shot.png");
+        File.WriteAllBytes(pngPath, png);
+
+        string strippedPng = ExifStripService.StripToCopy(pngPath);
+        byte[] outPng = File.ReadAllBytes(strippedPng);
+        Require(!System.Text.Encoding.ASCII.GetString(outPng).Contains("tEXt", StringComparison.Ordinal), "tEXt chunk remained in stripped PNG");
+        Require(System.Text.Encoding.ASCII.GetString(outPng).Contains("IDAT", StringComparison.Ordinal), "IDAT chunk missing in stripped PNG");
+    });
+
+    private static void ZoomBoxMathMapsRegionAndClampsBounds()
+    {
+        foreach (double z in new[] { 1.0, 2.0, 4.0, 6.0 })
+        {
+            System.Windows.Rect box = ZoomBoxMath.ZoomToRegion(z, 0.35, 0.65);
+            (double gotZ, double gotCx, double gotCy) = ZoomBoxMath.RegionToZoom(box);
+            Require(Math.Abs(gotZ - z) < 0.01, $"zoom round-trip mismatch at {z}: got {gotZ}");
+            Require(box.Left >= 0 && box.Top >= 0 && box.Right <= 1.0001 && box.Bottom <= 1.0001, "box out of [0..1] bounds");
+            _ = (gotCx, gotCy);
+        }
     }
 
     private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)

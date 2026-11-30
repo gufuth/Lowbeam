@@ -29,10 +29,11 @@ internal static class EnhanceCopyService
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
         new("voices", "Remove background noise", "Takes hiss, hum, fans and room noise out of the sound so talking is clearer. The picture is kept as it is.", "clean voices", "deepfilter", "deep-filter.exe"),
         // Python tools: about 10 to 15 seconds per picture, so they work on the frame you are looking at.
-        new("clean", "Clean this frame", "Removes noise and blur from the picture on screen. Saves a PNG.", "clean", "", "", "restormer.py"),
+        new("clean", "Clean this frame", "Removes noise and grain from the picture on screen. Saves a PNG.", "clean", "", "", "restormer.py"),
+        new("deblur", "Fix motion blur", "Sharpens motion blur in the picture on screen using Restormer. Saves a PNG.", "deblurred", "", "", "restormer.py"),
         new("faces", "Fix faces in this frame", "Restores blurry or damaged faces in the picture on screen. Saves a PNG.", "faces", "", "", "codeformer.py"),
         new("colour", "Colour this frame", "Adds colour to a black and white picture on screen. Saves a PNG.", "coloured", "", "", "ddcolor.py"),
-        new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "rembg_cutout.py", "rembg_venv"),
+        new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "birefnet_cutout.py"),
         // Sound: splits voices + effects from music & singing, keeping both as separate sound tracks.
         new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py")
     ];
@@ -40,7 +41,7 @@ internal static class EnhanceCopyService
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
     private static string VenvPythonFor(EnhanceTool tool)
     {
-        if (tool.Id is "clean" or "faces" or "colour" && File.Exists(LowbeamPaths.VisionPython))
+        if (tool.Id is "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
         }
@@ -55,7 +56,9 @@ internal static class EnhanceCopyService
         EnhanceTool tool, string media, double atSeconds, FfmpegRuntimeValidation ffmpeg,
         Action<string> status, CancellationToken cancellation)
     {
-        string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
+        string script = tool.Id == "cutout"
+            ? LowbeamPaths.BiRefNetScript
+            : Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
         return await GpuJobCoordinator.Shared.EnqueueAsync(
             tool.Label,
             Path.GetFileName(media),
@@ -87,10 +90,29 @@ internal static class EnhanceCopyService
 
                     ctx.ReportProgress(35, "Running AI model…");
                     status($"{tool.Label}: working on one picture. About 15 seconds.");
-                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script, "--input", frame, "--output", result);
+                    List<string> scriptArgs = [script, "--input", frame, "--output", result];
+                    if (tool.Id == "clean")
+                    {
+                        scriptArgs.AddRange(["--task", "Real_Denoising"]);
+                    }
+                    else if (tool.Id == "deblur")
+                    {
+                        scriptArgs.AddRange(["--task", "Motion_Deblurring"]);
+                    }
+
+                    try
+                    {
+                        await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, scriptArgs.ToArray());
+                    }
+                    catch (InvalidOperationException) when (tool.Id == "faces")
+                    {
+                        throw new InvalidDataException("No faces were detected in this frame.");
+                    }
                     if (!File.Exists(result) || new FileInfo(result).Length < 1024)
                     {
-                        throw new InvalidDataException($"{tool.Label} produced no picture.");
+                        throw new InvalidDataException(tool.Id == "faces"
+                            ? "No faces were detected in this frame."
+                            : $"{tool.Label} produced no picture.");
                     }
 
                     File.Move(result, target, overwrite: false);
@@ -125,9 +147,12 @@ internal static class EnhanceCopyService
     {
         if (tool.Script is not null)
         {
-            string scriptPath = tool.Id == "stems"
-                ? LowbeamPaths.AudioSeparateScript
-                : Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script);
+            string scriptPath = tool.Id switch
+            {
+                "stems" => LowbeamPaths.AudioSeparateScript,
+                "cutout" => LowbeamPaths.BiRefNetScript,
+                _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)
+            };
             return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;
         }
 
@@ -207,7 +232,7 @@ internal static class EnhanceCopyService
                     status("Splitting into pictures…");
                     await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
                         "-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-t", len, "-i", media, "-map", "0:v:0",
-                        "-threads", HalfTheCores, "-vf", $"fps={fps.ToString("0.####", CultureInfo.InvariantCulture)}",
+                        "-threads", HalfTheCores, "-fps_mode", "cfr", "-vf", $"fps={fps.ToString("0.####", CultureInfo.InvariantCulture)}",
                         "-compression_level", "1", Path.Combine(inDir, "%08d.png"));
                     int frames = Directory.GetFiles(inDir, "*.png").Length;
                     if (frames == 0)

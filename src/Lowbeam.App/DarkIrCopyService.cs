@@ -35,10 +35,13 @@ internal sealed class DarkIrCopyService
 
         foreach (string root in roots)
         {
-            string python = File.Exists(LowbeamPaths.VisionPython)
+            bool useFast = File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.DarkIrFastScript);
+            string python = useFast
                 ? LowbeamPaths.VisionPython
                 : Path.Combine(root, "venv312", "Scripts", "python.exe");
-            string script = Path.Combine(root, "darkir_local.py");
+            string script = useFast
+                ? LowbeamPaths.DarkIrFastScript
+                : Path.Combine(root, "darkir_local.py");
             string weight = Path.Combine(root, "models", "DarkIR_384.pt");
             if (File.Exists(python) && File.Exists(script) && File.Exists(weight))
             {
@@ -164,7 +167,18 @@ internal sealed class DarkIrCopyService
         // Keep the player smooth: the worker yields the processor to the video you are watching.
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
         Task<string> errors = process.StandardError.ReadToEndAsync();
-        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task output = Task.Run(async () =>
+        {
+            string? line;
+            while ((line = await process.StandardOutput.ReadLineAsync(CancellationToken.None).ConfigureAwait(false)) is not null)
+            {
+                if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                    double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                {
+                    ctx.ReportProgress(25 + (pct * 0.70), "Running DarkIR on GPU…");
+                }
+            }
+        }, CancellationToken.None);
         try
         {
             await process.WaitForExitAsync(token).ConfigureAwait(false);

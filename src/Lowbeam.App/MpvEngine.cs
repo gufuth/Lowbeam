@@ -369,12 +369,21 @@ internal sealed class MpvEngine : IPlaybackEngine
         return true;
     }
 
-    public string? SetRtx(bool on)
+    private string _upscaleMode = "off";
+
+    public string? SetRtx(bool on) => SetUpscaleMode(on ? "rtx" : "off");
+
+    internal string? SetUpscaleMode(string mode)
     {
-        _rtxWanted = on;
+        _upscaleMode = mode.ToLowerInvariant() switch
+        {
+            "rtx" or "artcnn" or "anime4k" => mode.ToLowerInvariant(),
+            _ => "off"
+        };
+        _rtxWanted = _upscaleMode == "rtx";
         if (_h == nint.Zero)
         {
-            return on ? "Play a video first." : null;
+            return _upscaleMode != "off" ? "Play a video first." : null;
         }
 
         return ApplyVideoFilters();
@@ -398,23 +407,37 @@ internal sealed class MpvEngine : IPlaybackEngine
             Set("deband-grain", F(6 + 18 * band));
         }
 
-        bool any = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0;
-        bool skipHeavyDenoise = GpuPicker.IsRemoteSession;
-        string[] paths = ShaderFiles
-            .Where(f => !skipHeavyDenoise || !string.Equals(f, "lb_denoise_knlm.glsl", StringComparison.OrdinalIgnoreCase))
-            .Select(f => System.IO.Path.Combine(ShaderDir, f))
-            .Where(System.IO.File.Exists)
-            .Select(p => p.Replace('\\', '/'))
-            .ToArray();
-        if (!any || paths.Length == 0)
+        bool anyLook = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0;
+        bool skipHeavy = GpuPicker.IsRemoteSession;
+        List<string> paths = [];
+        if (anyLook)
+        {
+            paths.AddRange(ShaderFiles
+                .Where(f => !skipHeavy || !string.Equals(f, "lb_denoise_knlm.glsl", StringComparison.OrdinalIgnoreCase))
+                .Select(f => System.IO.Path.Combine(ShaderDir, f))
+                .Where(System.IO.File.Exists)
+                .Select(p => p.Replace('\\', '/')));
+        }
+        if (!skipHeavy && _upscaleMode is "artcnn" or "anime4k")
+        {
+            string upShader = System.IO.Path.Combine(ShaderDir, _upscaleMode == "artcnn" ? "lb_artcnn_lite.glsl" : "lb_anime4k_lite.glsl");
+            if (System.IO.File.Exists(upShader))
+            {
+                paths.Add(upShader.Replace('\\', '/'));
+            }
+        }
+        if (paths.Count == 0)
         {
             Set("glsl-shaders", string.Empty);
             return;
         }
 
         Set("glsl-shaders", string.Join(';', paths));
-        Set("glsl-shader-opts",
-            $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)}");
+        if (anyLook)
+        {
+            Set("glsl-shader-opts",
+                $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)}");
+        }
     }
 
     // One place decides the decoder and filter chain, because RTX needs the picture to stay on the

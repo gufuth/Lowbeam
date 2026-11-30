@@ -45,6 +45,7 @@ public partial class MainWindow
     private Point _zDragAnchor;
     private string? _zStillForPath;
     private DispatcherTimer? _zoomPointerTimer;
+    private ZoomBoxOverlay? _zoomBoxOverlay;
 
     private bool ZoomOpen => ZoomCard.Visibility == Visibility.Visible;
 
@@ -59,6 +60,34 @@ public partial class MainWindow
         ZoomButton.Foreground = show || _zCurZoom > 1.001
             ? new SolidColorBrush(Color.FromRgb(0xED, 0xBF, 0x58))
             : new SolidColorBrush(Color.FromRgb(0xA0, 0x9E, 0x9A));
+        if (show && _embedded && !AnyScreenOpen)
+        {
+            EnsureZoomBoxOverlay();
+            _zoomBoxOverlay?.Show(_zTargetZoom, _zTargetCx, _zTargetCy);
+        }
+        else
+        {
+            _zoomBoxOverlay?.Hide();
+        }
+    }
+
+    private void EnsureZoomBoxOverlay()
+    {
+        if (_zoomBoxOverlay is not null)
+        {
+            return;
+        }
+        _zoomBoxOverlay = new ZoomBoxOverlay(VideoStage);
+        _zoomBoxOverlay.RegionChanged += (zoom, cx, cy) => ZoomTo(zoom, cx, cy, glide: false);
+        _zoomBoxOverlay.ResetRequested += () => ZoomTo(1.0, 0.5, 0.5, glide: false);
+        Deactivated += (_, _) => _zoomBoxOverlay?.Hide();
+        StateChanged += (_, _) =>
+        {
+            if (WindowState == WindowState.Minimized)
+            {
+                _zoomBoxOverlay?.Hide();
+            }
+        };
     }
 
     private void ToggleZoomPanel()

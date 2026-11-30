@@ -61,6 +61,14 @@ internal static class LowbeamPaths
 
     internal static string CedTaggerScript => Path.Combine(RepoRoot, "python", "ced_tagger.py");
 
+    internal static string DarkIrFastScript => Path.Combine(RepoRoot, "python", "darkir_fast.py");
+
+    internal static string BiRefNetScript => Path.Combine(RepoRoot, "python", "birefnet_cutout.py");
+
+    internal static string LamaInpaintScript => Path.Combine(RepoRoot, "python", "lama_inpaint.py");
+
+    internal static string SpandrelUpscaleScript => Path.Combine(RepoRoot, "python", "spandrel_upscale.py");
+
     internal static string WhisperCppDirectory
     {
         get
