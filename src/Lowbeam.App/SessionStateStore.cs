@@ -38,12 +38,20 @@ internal sealed class SessionStateStore
 
     internal string StatePath { get; }
 
+    private bool _lastLoadFailed;
+
     internal WorkspaceSessionState? TryLoad()
     {
+        _lastLoadFailed = false;
         try
         {
             string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
-            if (!exists || json is null || readError is not null)
+            if (readError is not null)
+            {
+                _lastLoadFailed = true;
+                return null;
+            }
+            if (!exists || json is null)
             {
                 return null;
             }
@@ -62,6 +70,7 @@ internal sealed class SessionStateStore
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException)
         {
+            _lastLoadFailed = true;
             return null;
         }
     }
@@ -73,8 +82,13 @@ internal sealed class SessionStateStore
             throw new ArgumentException("The session-state schema version is not current.", nameof(state));
         }
 
+        if (_lastLoadFailed && File.Exists(StatePath))
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+        }
         string json = JsonSerializer.Serialize(state, JsonOptions);
         DurableFile.WriteAllTextAtomic(StatePath, json);
+        _lastLoadFailed = false;
     }
 
     internal static WorkspaceSessionState Create(

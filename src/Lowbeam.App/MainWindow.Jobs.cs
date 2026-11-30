@@ -44,7 +44,7 @@ public sealed class JobRow : INotifyPropertyChanged
 
     public string? ResultPath { get => _resultPath; set { _resultPath = value; Raise(nameof(ResultPath)); Raise(nameof(CanShow)); } }
 
-    public bool CanCancel => State == "working" && Cancel is not null;
+    public bool CanCancel => State is "working" or "queued" && Cancel is not null;
     public bool CanShow => State == "done" && ResultPath is { } p && File.Exists(p);
 
     public string Icon => State switch
@@ -159,7 +159,7 @@ public partial class MainWindow
 
     private void JobDismiss_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.DataContext is JobRow row && row.State != "working")
+        if ((sender as FrameworkElement)?.DataContext is JobRow row && row.State is not ("working" or "queued"))
         {
             _jobs.Remove(row);
         }

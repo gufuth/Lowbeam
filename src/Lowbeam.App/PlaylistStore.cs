@@ -98,13 +98,20 @@ internal sealed class PlaylistStore
     internal string DirectoryPath { get; }
 
     internal string StatePath { get; }
+    private bool _lastLoadFailed;
 
     internal IReadOnlyList<StudioPlaylist> TryLoad()
     {
+        _lastLoadFailed = false;
         try
         {
             string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
-            if (!exists || json is null || readError is not null)
+            if (readError is not null)
+            {
+                _lastLoadFailed = true;
+                return Array.Empty<StudioPlaylist>();
+            }
+            if (!exists || json is null)
             {
                 return Array.Empty<StudioPlaylist>();
             }
@@ -189,18 +196,24 @@ internal sealed class PlaylistStore
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            _lastLoadFailed = true;
             return Array.Empty<StudioPlaylist>();
         }
     }
 
     internal void Save(IEnumerable<StudioPlaylist> playlists)
     {
+        if (_lastLoadFailed && File.Exists(StatePath))
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+        }
         StudioPlaylistCatalog catalog = new(
             CurrentSchemaVersion,
             playlists.ToArray(),
             DateTimeOffset.UtcNow);
         string json = JsonSerializer.Serialize(catalog, JsonOptions);
         DurableFile.WriteAllTextAtomic(StatePath, json);
+        _lastLoadFailed = false;
     }
 
     internal static StudioPlaylist Create(

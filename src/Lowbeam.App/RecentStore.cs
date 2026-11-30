@@ -121,13 +121,20 @@ internal sealed class RecentStore
     internal string DirectoryPath { get; }
 
     internal string StatePath { get; }
+    private bool _lastLoadFailed;
 
     internal IReadOnlyList<StudioRecentItem> TryLoad()
     {
+        _lastLoadFailed = false;
         try
         {
             string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
-            if (!exists || json is null || readError is not null)
+            if (readError is not null)
+            {
+                _lastLoadFailed = true;
+                return Array.Empty<StudioRecentItem>();
+            }
+            if (!exists || json is null)
             {
                 return Array.Empty<StudioRecentItem>();
             }
@@ -188,17 +195,23 @@ internal sealed class RecentStore
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            _lastLoadFailed = true;
             return Array.Empty<StudioRecentItem>();
         }
     }
 
     internal void Save(IEnumerable<StudioRecentItem> items)
     {
+        if (_lastLoadFailed && File.Exists(StatePath))
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+        }
         StudioRecentCatalog catalog = new(
             CurrentSchemaVersion,
             items.OrderByDescending(item => item.LastOpenedAt).Take(MaximumItems).ToArray(),
             DateTimeOffset.UtcNow);
         DurableFile.WriteAllTextAtomic(StatePath, JsonSerializer.Serialize(catalog, JsonOptions));
+        _lastLoadFailed = false;
     }
 
     internal static StudioRecentItem RecordOpen(

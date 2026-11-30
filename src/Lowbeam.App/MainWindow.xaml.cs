@@ -2446,31 +2446,26 @@ public partial class MainWindow : Window
         UpdateSceneSelectionUi();
         try
         {
-            ProcessStartInfo startInfo = new()
-            {
-                FileName = ffmpeg.FfmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            foreach (string argument in new[]
-            {
-                "-hide_banner", "-loglevel", "error", "-n",
-                "-ss", start.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
-                "-i", bookmark.MediaPath,
-                "-t", length.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                output
-            })
-            {
-                startInfo.ArgumentList.Add(argument);
-            }
-            using Process process = new() { StartInfo = startInfo };
-            process.Start();
-            Task<string> errors = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync().ConfigureAwait(true);
-            if (process.ExitCode != 0 || !File.Exists(output))
+            int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Save bookmark clip",
+                Path.GetFileName(bookmark.MediaPath),
+                async (ctx, ct) =>
+                {
+                    string[] args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                        "-ss", start.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+                        "-i", bookmark.MediaPath,
+                        "-t", length.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                        output
+                    ];
+                    return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, args, length, "Saving clip…", ct);
+                });
+
+            if (exitCode != 0 || !File.Exists(output))
             {
                 if (File.Exists(output))
                 {
@@ -2480,6 +2475,14 @@ public partial class MainWindow : Window
                 return;
             }
             ScenesStatusText.Text = $"Clip saved next to your video: {Path.GetFileName(output)}";
+        }
+        catch (OperationCanceledException)
+        {
+            if (File.Exists(output))
+            {
+                File.Delete(output);
+            }
+            ScenesStatusText.Text = "Cancelled. Your video was not changed.";
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

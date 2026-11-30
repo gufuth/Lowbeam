@@ -11,7 +11,7 @@ internal static class MediaRegistry
 
     internal static readonly string[] AudioExtensions =
     [
-        ".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".wma", ".mka"
+        ".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".wma", ".mka", ".aiff", ".ape"
     ];
 
     internal static readonly string[] ImageExtensions =

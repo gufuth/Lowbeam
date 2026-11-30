@@ -68,13 +68,20 @@ internal sealed class QueueStateStore
     internal string DirectoryPath { get; }
 
     internal string StatePath { get; }
+    private bool _lastLoadFailed;
 
     internal IReadOnlyList<StudioQueueEntry> TryLoad()
     {
+        _lastLoadFailed = false;
         try
         {
             string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
-            if (!exists || json is null || readError is not null)
+            if (readError is not null)
+            {
+                _lastLoadFailed = true;
+                return Array.Empty<StudioQueueEntry>();
+            }
+            if (!exists || json is null)
             {
                 return Array.Empty<StudioQueueEntry>();
             }
@@ -116,18 +123,24 @@ internal sealed class QueueStateStore
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
+            _lastLoadFailed = true;
             return Array.Empty<StudioQueueEntry>();
         }
     }
 
     internal void Save(IEnumerable<StudioQueueEntry> entries)
     {
+        if (_lastLoadFailed && File.Exists(StatePath))
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+        }
         StudioQueueState state = new(
             CurrentSchemaVersion,
             entries.ToArray(),
             DateTimeOffset.UtcNow);
         string json = JsonSerializer.Serialize(state, JsonOptions);
         DurableFile.WriteAllTextAtomic(StatePath, json);
+        _lastLoadFailed = false;
     }
 
     internal static StudioQueueEntry CreateEntry(string mediaPath, string? subtitlePath) => new(

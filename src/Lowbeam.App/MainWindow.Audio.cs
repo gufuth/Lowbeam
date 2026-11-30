@@ -11,10 +11,7 @@ namespace Lowbeam.App;
 /// </summary>
 public partial class MainWindow
 {
-    private static readonly HashSet<string> AudioExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".mp3", ".flac", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".wma", ".aiff", ".ape", ".mka"
-    };
+    private static HashSet<string> AudioExtensions => MediaRegistry.AudioExtensionSet;
 
     private static readonly string VoiceBoostFlag = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
