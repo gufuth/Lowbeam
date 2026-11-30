@@ -88,12 +88,13 @@ internal sealed class BookmarkStore
     {
         try
         {
-            if (!File.Exists(StatePath))
+            string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
+            if (!exists || json is null || readError is not null)
             {
                 return Array.Empty<StudioBookmark>();
             }
             StudioBookmarkCatalog? catalog = JsonSerializer.Deserialize<StudioBookmarkCatalog>(
-                File.ReadAllText(StatePath),
+                json,
                 JsonOptions);
             if (catalog is not { Bookmarks: not null } || catalog.SchemaVersion is < 1 or > CurrentSchemaVersion)
             {
@@ -140,8 +141,13 @@ internal sealed class BookmarkStore
             }
             return valid;
         }
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+            return Array.Empty<StudioBookmark>();
+        }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return Array.Empty<StudioBookmark>();
         }
@@ -149,14 +155,11 @@ internal sealed class BookmarkStore
 
     internal void Save(IEnumerable<StudioBookmark> bookmarks)
     {
-        Directory.CreateDirectory(_directoryPath);
         StudioBookmarkCatalog catalog = new(
             CurrentSchemaVersion,
             bookmarks.OrderBy(bookmark => bookmark.CreatedAt).TakeLast(MaximumBookmarks).ToArray(),
             DateTimeOffset.UtcNow);
-        string temporaryPath = StatePath + ".tmp";
-        DurableFile.WriteAllText(temporaryPath, JsonSerializer.Serialize(catalog, JsonOptions));
-        File.Move(temporaryPath, StatePath, overwrite: true);
+        DurableFile.WriteAllTextAtomic(StatePath, JsonSerializer.Serialize(catalog, JsonOptions));
     }
 
     internal static StudioBookmark Create(

@@ -113,17 +113,14 @@ public partial class MainWindow
         button.Content = "Cancel";
         EnhProgress.Visibility = Visibility.Visible;
         EnhStatus.Text = "Starting…";
-        HeavyJob(true);
-        JobRow job = BeginJob(tool.Label, Path.GetFileName(media), () => cancellation.Cancel());
         try
         {
             // Run on a worker thread so folder cleanup and process waits never freeze the window.
             double darkIrSeconds = _darkIrSeconds;
             string result = await Task.Run(() => EnhanceCopyService.CreateAsync(
                 tool, media, start, darkIrSeconds, ffmpeg,
-                text => Dispatcher.Invoke(() => { EnhStatus.Text = text; job.Status = text; }), cancellation.Token));
+                text => Dispatcher.BeginInvoke(() => EnhStatus.Text = text), cancellation.Token));
             _enhResult = result;
-            EndJob(job, "done", "Done. Saved next to the original.", result);
             RememberCopy(result, tool.Label);
             EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
             _enhCancellation = null;
@@ -144,7 +141,6 @@ public partial class MainWindow
         catch (OperationCanceledException)
         {
             EnhStatus.Text = "Cancelled. Nothing changed.";
-            EndJob(job, "stopped", "Cancelled. Nothing changed.");
             _enhActiveTool = null;
             _enhCancellation = null;
             _musicOffAuto = false;
@@ -156,14 +152,12 @@ public partial class MainWindow
             System.ComponentModel.Win32Exception)
         {
             EnhStatus.Text = $"It could not finish: {exception.Message}";
-            EndJob(job, "failed", $"Could not finish: {exception.Message}");
             _enhActiveTool = null;
             _enhCancellation = null;
             ResetEnhButtons();
         }
         finally
         {
-            HeavyJob(false);
             _enhCancellation = null;
             EnhProgress.Visibility = Visibility.Collapsed;
         }

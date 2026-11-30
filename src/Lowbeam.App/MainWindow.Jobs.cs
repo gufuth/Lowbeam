@@ -73,18 +73,44 @@ public sealed class JobRow : INotifyPropertyChanged
 public partial class MainWindow
 {
     private readonly ObservableCollection<JobRow> _jobs = new();
+    private readonly Dictionary<Guid, JobRow> _coordinatorRows = new();
 
     private void InitJobsTray()
     {
         JobsList.ItemsSource = _jobs;
         _jobs.CollectionChanged += (_, _) => RefreshJobsTray();
+
+        GpuJobCoordinator.Shared.JobAdded += item =>
+            Dispatcher.BeginInvoke(() =>
+            {
+                JobRow row = BeginJob(item.Name, item.Detail, item.Cancel);
+                row.State = item.State;
+                row.Status = item.Status;
+                row.ResultPath = item.ResultPath;
+                _coordinatorRows[item.Id] = row;
+            });
+
+        GpuJobCoordinator.Shared.JobUpdated += item =>
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (_coordinatorRows.TryGetValue(item.Id, out JobRow? row))
+                {
+                    row.State = item.State;
+                    row.Status = item.Status;
+                    row.ResultPath = item.ResultPath;
+                    RefreshJobsTray();
+                }
+            });
+
+        GpuJobCoordinator.Shared.BusyChanged += busy =>
+            Dispatcher.BeginInvoke(() => HeavyJob(busy));
     }
 
     private void RefreshJobsTray()
     {
-        int running = _jobs.Count(j => j.State == "working");
+        int running = _jobs.Count(j => j.State is "working" or "queued");
         JobsTray.Visibility = _jobs.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        JobsHeader.Text = running == 0 ? "Jobs · all finished" : $"Jobs · {running} working";
+        JobsHeader.Text = running == 0 ? "Jobs · all finished" : $"Jobs · {running} active";
     }
 
     /// <summary>Adds a working line at the top. Call from the UI thread.</summary>

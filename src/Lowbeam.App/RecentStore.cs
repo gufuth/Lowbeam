@@ -126,13 +126,14 @@ internal sealed class RecentStore
     {
         try
         {
-            if (!File.Exists(StatePath))
+            string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
+            if (!exists || json is null || readError is not null)
             {
                 return Array.Empty<StudioRecentItem>();
             }
 
             StudioRecentCatalog? catalog = JsonSerializer.Deserialize<StudioRecentCatalog>(
-                File.ReadAllText(StatePath),
+                json,
                 JsonOptions);
             if (catalog is not { SchemaVersion: CurrentSchemaVersion } || catalog.Items is null)
             {
@@ -179,8 +180,13 @@ internal sealed class RecentStore
 
             return items;
         }
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+            return Array.Empty<StudioRecentItem>();
+        }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return Array.Empty<StudioRecentItem>();
         }
@@ -188,14 +194,11 @@ internal sealed class RecentStore
 
     internal void Save(IEnumerable<StudioRecentItem> items)
     {
-        Directory.CreateDirectory(DirectoryPath);
-        string temporaryPath = StatePath + ".tmp";
         StudioRecentCatalog catalog = new(
             CurrentSchemaVersion,
             items.OrderByDescending(item => item.LastOpenedAt).Take(MaximumItems).ToArray(),
             DateTimeOffset.UtcNow);
-        DurableFile.WriteAllText(temporaryPath, JsonSerializer.Serialize(catalog, JsonOptions));
-        File.Move(temporaryPath, StatePath, overwrite: true);
+        DurableFile.WriteAllTextAtomic(StatePath, JsonSerializer.Serialize(catalog, JsonOptions));
     }
 
     internal static StudioRecentItem RecordOpen(

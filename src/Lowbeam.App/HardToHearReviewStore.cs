@@ -64,13 +64,16 @@ internal static class HardToHearReviewStore
             throw new IOException("The export destination already exists; choose a new file name.");
         }
         Directory.CreateDirectory(Path.GetDirectoryName(fullPath) ?? string.Empty);
-        string temporaryPath = fullPath + ".tmp";
+        string temporaryPath = $"{fullPath}.tmp.{Environment.ProcessId}.{Guid.NewGuid():N}";
         try
         {
-            TimedTextService.WriteSubRip(
-                temporaryPath,
-                [new TimedTextCue(1, rangeStartMilliseconds, rangeEndMilliseconds, text)]);
-            File.Move(temporaryPath, fullPath, overwrite);
+            DurableFile.WithFileLock(fullPath, () =>
+            {
+                TimedTextService.WriteSubRip(
+                    temporaryPath,
+                    [new TimedTextCue(1, rangeStartMilliseconds, rangeEndMilliseconds, text)]);
+                File.Move(temporaryPath, fullPath, overwrite);
+            });
         }
         finally
         {

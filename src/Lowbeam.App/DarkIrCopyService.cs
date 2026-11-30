@@ -83,54 +83,65 @@ internal sealed class DarkIrCopyService
 
         using CancellationTokenSource timeout = new(SafetyTimeout);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
-        try
-        {
-            await RunAsync(ffmpeg.FfmpegPath, new[]
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Brighter dark scenes",
+            Path.GetFileName(sourcePath),
+            async (ctx, jobToken) =>
             {
-                "-hide_banner", "-loglevel", "error", "-n",
-                "-ss", Seconds(startSeconds), "-i", sourcePath, "-t", Seconds(durationSeconds),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "aac", "-b:a", "192k", clip
-            }, linked.Token).ConfigureAwait(false);
+                try
+                {
+                    ctx.ReportProgress(5, "Extracting clip…");
+                    await RunAsync(ffmpeg.FfmpegPath, new[]
+                    {
+                        "-hide_banner", "-loglevel", "error", "-n",
+                        "-ss", Seconds(startSeconds), "-i", sourcePath, "-t", Seconds(durationSeconds),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "aac", "-b:a", "192k", clip
+                    }, ctx, jobToken).ConfigureAwait(false);
 
-            // The video may end before the stretch the user asked for, so judge the result against the real cut.
-            double expectedSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, clip, linked.Token).ConfigureAwait(false);
-            await RunAsync(runtime.PythonPath, new[] { "-I", runtime.ScriptPath, clip, restored }, linked.Token)
-                .ConfigureAwait(false);
+                    // The video may end before the stretch the user asked for, so judge the result against the real cut.
+                    double expectedSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, clip, jobToken).ConfigureAwait(false);
+                    ctx.ReportProgress(25, "Running DarkIR on GPU…");
+                    await RunAsync(runtime.PythonPath, new[] { "-I", runtime.ScriptPath, clip, restored }, ctx, jobToken)
+                        .ConfigureAwait(false);
 
-            if (!File.Exists(restored) || new FileInfo(restored).Length < 50_000)
-            {
-                throw new InvalidDataException("DarkIR did not produce a usable video.");
-            }
-            double resultSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, restored, linked.Token).ConfigureAwait(false);
-            if (Math.Abs(resultSeconds - expectedSeconds) > 1.5)
-            {
-                throw new InvalidDataException("The brightened copy has the wrong length, so it was discarded.");
-            }
+                    ctx.ReportProgress(95, "Verifying output…");
+                    if (!File.Exists(restored) || new FileInfo(restored).Length < 50_000)
+                    {
+                        throw new InvalidDataException("DarkIR did not produce a usable video.");
+                    }
+                    double resultSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, restored, jobToken).ConfigureAwait(false);
+                    if (Math.Abs(resultSeconds - expectedSeconds) > 1.5)
+                    {
+                        throw new InvalidDataException("The brightened copy has the wrong length, so it was discarded.");
+                    }
 
-            string folder = Path.GetDirectoryName(sourcePath) ?? jobRoot;
-            string stem = Path.GetFileNameWithoutExtension(sourcePath);
-            string label = rangeLabel.Replace(':', '-').Replace('–', '-').Replace(" ", string.Empty);
-            string output = Path.Combine(folder, $"{stem} brighter {label}.mp4");
-            for (int copy = 2; File.Exists(output); copy++)
-            {
-                output = Path.Combine(folder, $"{stem} brighter {label} ({copy}).mp4");
-            }
-            File.Move(restored, output);
-            return new DarkIrResult(output, resultSeconds, "Brightened copy saved next to your video.");
-        }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            throw new TimeoutException("Brighter dark scenes took longer than 40 minutes and was stopped.");
-        }
-        finally
-        {
-            TryDeleteFolder(jobRoot);
-        }
+                    string folder = Path.GetDirectoryName(sourcePath) ?? jobRoot;
+                    string stem = Path.GetFileNameWithoutExtension(sourcePath);
+                    string label = rangeLabel.Replace(':', '-').Replace('–', '-').Replace(" ", string.Empty);
+                    string output = Path.Combine(folder, $"{stem} brighter {label}.mp4");
+                    for (int copy = 2; File.Exists(output); copy++)
+                    {
+                        output = Path.Combine(folder, $"{stem} brighter {label} ({copy}).mp4");
+                    }
+                    File.Move(restored, output);
+                    return new DarkIrResult(output, resultSeconds, "Brightened copy saved next to your video.");
+                }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Brighter dark scenes took longer than 40 minutes and was stopped.");
+                }
+                finally
+                {
+                    TryDeleteFolder(jobRoot);
+                }
+            },
+            linked.Token,
+            r => r.OutputPath).ConfigureAwait(false);
     }
 
     private static string Seconds(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
-    private static async Task RunAsync(string file, IEnumerable<string> arguments, CancellationToken token)
+    private static async Task RunAsync(string file, IEnumerable<string> arguments, GpuJobContext ctx, CancellationToken token)
     {
         ProcessStartInfo info = new()
         {
@@ -149,6 +160,7 @@ internal sealed class DarkIrCopyService
         {
             throw new InvalidOperationException($"{Path.GetFileName(file)} did not start.");
         }
+        ctx.TrackProcess(process);
         // Keep the player smooth: the worker yields the processor to the video you are watching.
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
         Task<string> errors = process.StandardError.ReadToEndAsync();
@@ -159,14 +171,12 @@ internal sealed class DarkIrCopyService
         }
         catch (OperationCanceledException)
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-            }
+            ctx.KillOwnedProcesses();
             throw;
+        }
+        finally
+        {
+            ctx.UntrackProcess(process);
         }
         string errorText = await errors.ConfigureAwait(false);
         await output.ConfigureAwait(false);

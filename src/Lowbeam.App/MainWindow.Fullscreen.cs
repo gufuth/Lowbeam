@@ -57,6 +57,7 @@ public partial class MainWindow
                 return;
             }
 
+            _fullscreen = true;
             WindowState = WindowState.Normal;
             Matrix toDips = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
             Point topLeft = toDips.Transform(new Point(info.MonitorArea.Left, info.MonitorArea.Top));
@@ -74,7 +75,6 @@ public partial class MainWindow
             RailColumn.Width = new GridLength(0);
             SetDrawerOpen(false);
             CloseScenes();
-            _fullscreen = true;
             _lastMove = DateTime.UtcNow;
             GetCursorPos(out _lastCursor);
         }

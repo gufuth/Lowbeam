@@ -103,12 +103,12 @@ internal sealed class PlaylistStore
     {
         try
         {
-            if (!File.Exists(StatePath))
+            string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
+            if (!exists || json is null || readError is not null)
             {
                 return Array.Empty<StudioPlaylist>();
             }
 
-            string json = File.ReadAllText(StatePath);
             StudioPlaylistCatalog? catalog = JsonSerializer.Deserialize<StudioPlaylistCatalog>(json, JsonOptions);
             if (catalog is not { SchemaVersion: CurrentSchemaVersion } || catalog.Playlists is null)
             {
@@ -181,8 +181,13 @@ internal sealed class PlaylistStore
 
             return playlists.OrderByDescending(playlist => playlist.UpdatedAt).ToArray();
         }
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+            return Array.Empty<StudioPlaylist>();
+        }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return Array.Empty<StudioPlaylist>();
         }
@@ -190,15 +195,12 @@ internal sealed class PlaylistStore
 
     internal void Save(IEnumerable<StudioPlaylist> playlists)
     {
-        Directory.CreateDirectory(DirectoryPath);
-        string temporaryPath = StatePath + ".tmp";
         StudioPlaylistCatalog catalog = new(
             CurrentSchemaVersion,
             playlists.ToArray(),
             DateTimeOffset.UtcNow);
         string json = JsonSerializer.Serialize(catalog, JsonOptions);
-        DurableFile.WriteAllText(temporaryPath, json);
-        File.Move(temporaryPath, StatePath, overwrite: true);
+        DurableFile.WriteAllTextAtomic(StatePath, json);
     }
 
     internal static StudioPlaylist Create(

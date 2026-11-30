@@ -42,20 +42,25 @@ internal sealed class SessionStateStore
     {
         try
         {
-            if (!File.Exists(StatePath))
+            string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
+            if (!exists || json is null || readError is not null)
             {
                 return null;
             }
 
-            string json = File.ReadAllText(StatePath);
             WorkspaceSessionState? state = JsonSerializer.Deserialize<WorkspaceSessionState>(json, JsonOptions);
             return state is { SchemaVersion: CurrentSchemaVersion } &&
                 !string.IsNullOrWhiteSpace(state.MediaPath)
                 ? state
                 : null;
         }
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+            return null;
+        }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException)
+            exception is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -68,11 +73,8 @@ internal sealed class SessionStateStore
             throw new ArgumentException("The session-state schema version is not current.", nameof(state));
         }
 
-        Directory.CreateDirectory(DirectoryPath);
-        string temporaryPath = StatePath + ".tmp";
         string json = JsonSerializer.Serialize(state, JsonOptions);
-        DurableFile.WriteAllText(temporaryPath, json);
-        File.Move(temporaryPath, StatePath, overwrite: true);
+        DurableFile.WriteAllTextAtomic(StatePath, json);
     }
 
     internal static WorkspaceSessionState Create(

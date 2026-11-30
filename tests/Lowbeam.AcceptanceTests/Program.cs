@@ -224,7 +224,11 @@ internal static class Program
             ("NVEncC runtime admitted", NvencRuntimeAdmitted),
             ("NVEncC preview is bounded and non-destructive", NvencPreviewIsBoundedAndNonDestructive),
             ("saved range binds preview and comparison identity", SavedRangeBindsPreviewAndComparisonIdentity),
-            ("missing NVEncC runtime fails closed", MissingNvencRuntimeFailsClosed)
+            ("missing NVEncC runtime fails closed", MissingNvencRuntimeFailsClosed),
+            ("MediaRegistry covers all formats and expands folders", MediaRegistryCoversAllFormatsAndExpandsFolders),
+            ("DurableFile concurrent writes and corrupt quarantine", DurableFileConcurrentWritesAndCorruptQuarantine),
+            ("GpuJobCoordinator serializes and cancels process tree", GpuJobCoordinatorSerializesAndCancelsProcessTree),
+            ("ToolHealthService reports honest environment", ToolHealthServiceReportsHonestEnvironment)
         ];
         int failures = 0;
         foreach ((string name, Action test) in tests)
@@ -1480,6 +1484,133 @@ internal static class Program
     {
         Require(items.Count == 1, $"expected {expectation}; found {items.Count}");
         return items[0];
+    }
+
+    private static void MediaRegistryCoversAllFormatsAndExpandsFolders() => WithTestRoot(root =>
+    {
+        Require(MediaRegistry.AllSupportedExtensions.Count >= 33, "expected at least 33 supported extensions");
+        foreach (string ext in new[] { ".opus", ".aac", ".wma", ".mka", ".wmv", ".ts", ".jpg", ".png", ".webp", ".avif", ".heic" })
+        {
+            Require(MediaRegistry.IsSupported("test" + ext), $"MediaRegistry missing {ext}");
+        }
+
+        string nested = Path.Combine(root, "drop_folder", "sub");
+        Directory.CreateDirectory(nested);
+        string mp4 = CreateMedia(root, "drop_folder\\a.mp4", [1]);
+        string opus = CreateMedia(root, "drop_folder\\sub\\b.opus", [2]);
+        string jpg = CreateMedia(root, "drop_folder\\sub\\c.jpg", [3]);
+        CreateMedia(root, "drop_folder\\notes.txt", [4]);
+
+        Require(MediaRegistry.HasAnySupportedDrop([Path.Combine(root, "drop_folder")]), "folder drop not accepted");
+        IReadOnlyList<string> expanded = MediaRegistry.ExpandDroppedPaths([Path.Combine(root, "drop_folder")]);
+        Require(expanded.Count == 3, $"expected 3 media files from folder drop, got {expanded.Count}");
+        Require(expanded.Contains(Path.GetFullPath(mp4)), "missing mp4");
+        Require(expanded.Contains(Path.GetFullPath(opus)), "missing opus");
+        Require(expanded.Contains(Path.GetFullPath(jpg)), "missing jpg");
+    });
+
+    private static void DurableFileConcurrentWritesAndCorruptQuarantine() => WithTestRoot(root =>
+    {
+        string target = Path.Combine(root, "concurrent.json");
+        Task[] writers = Enumerable.Range(0, 12).Select(i => Task.Run(() =>
+        {
+            for (int j = 0; j < 5; j++)
+            {
+                DurableFile.WriteAllTextAtomic(target, $"{{\"writer\":{i},\"iter\":{j}}}");
+                string? content = DurableFile.ReadAllTextLocked(target, out bool exists, out Exception? err);
+                Require(exists && err is null && content is not null && content.StartsWith("{\"writer\":", StringComparison.Ordinal),
+                    "concurrent read saw missing or partial JSON");
+            }
+        })).ToArray();
+        Task.WaitAll(writers);
+
+        PlaylistStore store = new(root);
+        File.WriteAllText(store.StatePath, "{corrupt json!!!");
+        IReadOnlyList<StudioPlaylist> loaded = store.TryLoad();
+        Require(loaded.Count == 0, "corrupt playlist should return empty");
+        string[] backups = Directory.GetFiles(root, "*.corrupt.*");
+        Require(backups.Length == 1, $"expected 1 corrupt quarantine backup, got {backups.Length}");
+    });
+
+    private static void GpuJobCoordinatorSerializesAndCancelsProcessTree()
+    {
+        int active = 0;
+        int maxActive = 0;
+        double lastProgress = 0;
+        Action<GpuJobItem> onUpdate = item =>
+        {
+            if (item.ProgressPercent is double p && p > lastProgress)
+            {
+                lastProgress = p;
+            }
+        };
+        GpuJobCoordinator.Shared.JobUpdated += onUpdate;
+        try
+        {
+            Task<int> j1 = GpuJobCoordinator.Shared.EnqueueAsync("Test 1", "a", async (ctx, ct) =>
+            {
+                int cur = Interlocked.Increment(ref active);
+                maxActive = Math.Max(maxActive, cur);
+                ctx.ReportProgress(50, "halfway");
+                await Task.Delay(120, ct);
+                Interlocked.Decrement(ref active);
+                return 1;
+            });
+            Task<int> j2 = GpuJobCoordinator.Shared.EnqueueAsync("Test 2", "b", async (ctx, ct) =>
+            {
+                int cur = Interlocked.Increment(ref active);
+                maxActive = Math.Max(maxActive, cur);
+                await Task.Delay(80, ct);
+                Interlocked.Decrement(ref active);
+                return 2;
+            });
+            Task.WaitAll(j1, j2);
+            Require(maxActive == 1, $"GpuJobCoordinator ran {maxActive} jobs concurrently");
+            Require(lastProgress >= 50, $"expected progress >= 50, got {lastProgress}");
+
+            using CancellationTokenSource cts = new();
+            int spawnedPid = 0;
+            Task<int> j3 = GpuJobCoordinator.Shared.EnqueueAsync("Cancel test", "ping", async (ctx, ct) =>
+            {
+                ProcessStartInfo psi = new("cmd.exe", "/c ping -n 20 127.0.0.1")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using Process proc = Process.Start(psi)!;
+                spawnedPid = proc.Id;
+                ctx.TrackProcess(proc);
+                await proc.WaitForExitAsync(ct);
+                return 0;
+            }, cts.Token);
+
+            SpinWait.SpinUntil(() => spawnedPid != 0, TimeSpan.FromSeconds(5));
+            Require(spawnedPid != 0, "child process did not start");
+            cts.Cancel();
+            RequireThrows<OperationCanceledException>(() => j3.GetAwaiter().GetResult(), "cancelled job should throw");
+            bool exited = SpinWait.SpinUntil(() =>
+            {
+                try { using Process p = Process.GetProcessById(spawnedPid); return p.HasExited; }
+                catch (ArgumentException) { return true; }
+            }, TimeSpan.FromSeconds(5));
+            Require(exited, "cancelled job left child process alive");
+        }
+        finally
+        {
+            GpuJobCoordinator.Shared.JobUpdated -= onUpdate;
+        }
+    }
+
+    private static void ToolHealthServiceReportsHonestEnvironment()
+    {
+        ToolHealthReport report = ToolHealthService.Inspect();
+        Require(report.LibMpv.Ready, $"libmpv missing: {report.LibMpv.Detail}");
+        Require(report.Ffmpeg.Ready, $"ffmpeg missing: {report.Ffmpeg.Detail}");
+        Require(report.VisionPython.Ready, $"vision python missing: {report.VisionPython.Detail}");
+        Require(report.AudioPython.Ready, $"audio python missing: {report.AudioPython.Detail}");
+        Require(report.DeepFilterNet.Ready, $"deepfilter missing: {report.DeepFilterNet.Detail}");
+        Require(report.EnhanceBinaries.Ready, $"enhance binaries missing: {report.EnhanceBinaries.Detail}");
+        Require(report.LocalLlm.Ready, $"llama-server missing: {report.LocalLlm.Detail}");
     }
 
     private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)

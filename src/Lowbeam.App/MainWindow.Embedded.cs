@@ -23,26 +23,23 @@ public partial class MainWindow
 
     private async void RefreshToolStatus()
     {
-        void Show(System.Windows.Controls.TextBlock label, bool ready)
+        void Show(System.Windows.Controls.TextBlock label, bool ready, string? detail = null)
         {
             label.Text = ready ? "Ready" : "Needs setup";
             label.Foreground = (System.Windows.Media.Brush)FindResource(ready ? "TextBrush" : "MutedTextBrush");
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                label.ToolTip = detail;
+            }
         }
 
-        Show(ToolStatusEngine, _embedded);
-        bool[] results = await Task.Run(() => new[]
-        {
-            FfmpegRuntimeValidator.Validate().Ready,
-            GetTranscriptionAdmission()?.Ready == true,
-            VideoSimilarityRuntimeValidator.Validate().Ready,
-            NvencRuntimeValidator.Validate().Ready,
-            VideoCompareRuntimeValidator.Validate().Ready
-        });
-        Show(ToolStatusFfmpeg, results[0]);
-        Show(ToolStatusWhisper, results[1]);
-        Show(ToolStatusSimilar, results[2]);
-        Show(ToolStatusNvenc, results[3]);
-        Show(ToolStatusCompare, results[4]);
+        ToolHealthReport report = await Task.Run(ToolHealthService.Inspect);
+        Show(ToolStatusEngine, _embedded && report.LibMpv.Ready, report.LibMpv.Detail);
+        Show(ToolStatusFfmpeg, report.Ffmpeg.Ready, report.Ffmpeg.Detail);
+        Show(ToolStatusWhisper, report.WhisperCuda.Ready, report.WhisperCuda.Detail);
+        Show(ToolStatusSimilar, report.VisionPython.Ready && report.AudioPython.Ready, $"{report.VisionPython.Detail} | {report.AudioPython.Detail}");
+        Show(ToolStatusNvenc, report.EnhanceBinaries.Ready, report.EnhanceBinaries.Detail);
+        Show(ToolStatusCompare, report.LocalLlm.Ready, report.LocalLlm.Detail);
     }
 
     private bool _videoPlaying;
@@ -91,6 +88,7 @@ public partial class MainWindow
         _videoHost = new VideoSurfaceHost();
         VideoStage.Child = _videoHost;
         _videoHost.VideoClicked += OnVideoClicked;
+        _videoHost.VideoWheel += HandleVideoWheel;
         EnsureFullscreenTimer();
         Closing += (_, _) =>
         {

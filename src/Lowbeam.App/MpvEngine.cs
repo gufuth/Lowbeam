@@ -16,8 +16,21 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private nint _h;
 
-    // The processor-only renderer cannot keep up with the high-quality picture, so use the light one there.
-    private static string BaseProfile => GpuPicker.HardwareVisible ? "high-quality" : "fast";
+    // Use the lighter profile when running over RDP or on software rendering.
+    private static string BaseProfile => GpuPicker.IsRemoteSession || !GpuPicker.HardwareVisible ? "fast" : "high-quality";
+
+    private static string DefaultHwdec
+    {
+        get
+        {
+            string? forced = Environment.GetEnvironmentVariable("LOWBEAM_HWDEC");
+            if (!string.IsNullOrWhiteSpace(forced))
+            {
+                return forced;
+            }
+            return GpuPicker.IsRemoteSession ? "no" : "auto-safe";
+        }
+    }
     private long _wid;
     private bool _disposed;
     private bool _hasMedia;
@@ -118,7 +131,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         [
             ("wid", ((long)windowHandle).ToString(Inv)),
             ("vo", "gpu-next"), ("gpu-api", "d3d11"), ("profile", BaseProfile),
-            ("hwdec", "auto-safe"), ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
+            ("hwdec", DefaultHwdec), ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
             ("osd-level", "0"), ("osc", "no"), ("terminal", "no"), ("idle", "yes"),
             ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"),
             ("cursor-autohide", "no"), ("force-window", "yes"), ("config", "no"),
@@ -127,6 +140,11 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no")
         ];
         List<string> problems = [];
+        if (GpuPicker.IsRemoteSession)
+        {
+            mpv_set_option_string(_h, "video-sync", "audio");
+        }
+
         string? gpuName = GpuPicker.PickName();
         if (!string.IsNullOrWhiteSpace(gpuName))
         {
@@ -381,7 +399,9 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         bool any = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0;
+        bool skipHeavyDenoise = GpuPicker.IsRemoteSession;
         string[] paths = ShaderFiles
+            .Where(f => !skipHeavyDenoise || !string.Equals(f, "lb_denoise_knlm.glsl", StringComparison.OrdinalIgnoreCase))
             .Select(f => System.IO.Path.Combine(ShaderDir, f))
             .Where(System.IO.File.Exists)
             .Select(p => p.Replace('\\', '/'))
@@ -405,7 +425,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         // so the picture never leaves the graphics card and RTX can run at the same time.
         string? note = null;
         bool useRtx = _rtxWanted;
-        string hardware = useRtx ? "d3d11va" : "auto-safe";
+        string hardware = useRtx ? "d3d11va" : DefaultHwdec;
         if (hardware != _hwNow)
         {
             Set("hwdec", hardware);
@@ -420,7 +440,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             double scale = videoHeight > 0 && screenHeight > 0
                 ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1, 4)
                 : 2;
-            _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}";
+            _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format=nv12";
         }
         else
         {

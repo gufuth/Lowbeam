@@ -22,11 +22,9 @@ public partial class MainWindow : Window
     private const int WmGetMinMaxInfo = 0x0024;
     private const uint MonitorDefaultToNearest = 0x00000002;
     private const uint ProbeTimeoutMilliseconds = 500;
-    private const string MediaFileFilter = "Media files|*.mp4;*.mkv;*.mov;*.avi;*.webm;*.m4v;*.mp3;*.flac;*.m4a;*.wav;*.ogg|All files|*.*";
+    private static readonly string MediaFileFilter = MediaRegistry.BuildOpenFileDialogFilter();
     private static readonly TimeSpan SessionSaveInterval = TimeSpan.FromSeconds(5);
-    private static readonly HashSet<string> SupportedMediaExtensions = new(
-        [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".mp3", ".flac", ".m4a", ".wav", ".ogg"],
-        StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> SupportedMediaExtensions = MediaRegistry.AllSupportedExtensions;
     private static readonly SolidColorBrush ReadyBrush = new(Color.FromRgb(104, 184, 168));
     private static readonly SolidColorBrush WarningBrush = new(Color.FromRgb(214, 153, 92));
     private static readonly SolidColorBrush IdleBrush = new(Color.FromRgb(116, 124, 126));
@@ -163,6 +161,17 @@ public partial class MainWindow : Window
         nint lParam,
         ref bool handled)
     {
+        if (message == 0x020A && _embedded && !AnyScreenOpen && CursorOverVideo(out _, out _, out _))
+        {
+            int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta != 0)
+            {
+                HandleVideoWheel(delta);
+                handled = true;
+                return nint.Zero;
+            }
+        }
+
         if (message != WmGetMinMaxInfo)
         {
             return nint.Zero;
@@ -176,10 +185,20 @@ public partial class MainWindow : Window
         }
 
         MinMaxInfo bounds = Marshal.PtrToStructure<MinMaxInfo>(lParam);
-        bounds.MaxPosition.X = monitorInfo.WorkArea.Left - monitorInfo.MonitorArea.Left;
-        bounds.MaxPosition.Y = monitorInfo.WorkArea.Top - monitorInfo.MonitorArea.Top;
-        bounds.MaxSize.X = monitorInfo.WorkArea.Right - monitorInfo.WorkArea.Left;
-        bounds.MaxSize.Y = monitorInfo.WorkArea.Bottom - monitorInfo.WorkArea.Top;
+        if (_fullscreen)
+        {
+            bounds.MaxPosition.X = 0;
+            bounds.MaxPosition.Y = 0;
+            bounds.MaxSize.X = monitorInfo.MonitorArea.Right - monitorInfo.MonitorArea.Left;
+            bounds.MaxSize.Y = monitorInfo.MonitorArea.Bottom - monitorInfo.MonitorArea.Top;
+        }
+        else
+        {
+            bounds.MaxPosition.X = monitorInfo.WorkArea.Left - monitorInfo.MonitorArea.Left;
+            bounds.MaxPosition.Y = monitorInfo.WorkArea.Top - monitorInfo.MonitorArea.Top;
+            bounds.MaxSize.X = monitorInfo.WorkArea.Right - monitorInfo.WorkArea.Left;
+            bounds.MaxSize.Y = monitorInfo.WorkArea.Bottom - monitorInfo.WorkArea.Top;
+        }
         bounds.MaxTrackSize = bounds.MaxSize;
         Marshal.StructureToPtr(bounds, lParam, false);
         handled = true;
@@ -3713,7 +3732,7 @@ public partial class MainWindow : Window
             StringComparer.OrdinalIgnoreCase);
         int added = 0;
 
-        foreach (string path in paths)
+        foreach (string path in MediaRegistry.ExpandDroppedPaths(paths))
         {
             if (!File.Exists(path) || !SupportedMediaExtensions.Contains(Path.GetExtension(path)))
             {
@@ -3834,7 +3853,7 @@ public partial class MainWindow : Window
     {
         bool hasSupportedMedia = e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] paths &&
-            paths.Any(path => File.Exists(path) && SupportedMediaExtensions.Contains(Path.GetExtension(path)));
+            MediaRegistry.HasAnySupportedDrop(paths);
         e.Effects = hasSupportedMedia ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }

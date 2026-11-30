@@ -165,32 +165,27 @@ public partial class MainWindow
         ActionStatusText.Text = "Trimming…";
         try
         {
-            ProcessStartInfo info = new()
-            {
-                FileName = ffmpeg.FfmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            foreach (string argument in new[]
-            {
-                "-hide_banner", "-loglevel", "error", "-n",
-                "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                "-i", media,
-                "-t", ((range.End - range.Start) / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                output
-            })
-            {
-                info.ArgumentList.Add(argument);
-            }
+            double clipSeconds = (range.End - range.Start) / 1000d;
+            int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Trim clip",
+                Path.GetFileName(media),
+                async (ctx, ct) =>
+                {
+                    string[] args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                        "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
+                        "-i", media,
+                        "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+                        output
+                    ];
+                    return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Trimming…", ct);
+                });
 
-            using Process process = new() { StartInfo = info };
-            process.Start();
-            Task<string> errors = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync().ConfigureAwait(true);
-            if (process.ExitCode != 0 || !File.Exists(output))
+            if (exitCode != 0 || !File.Exists(output))
             {
                 if (File.Exists(output)) { File.Delete(output); }
                 ActionStatusText.Text = "Trim failed. Your video was not changed.";
@@ -199,6 +194,11 @@ public partial class MainWindow
 
             ActionStatusText.Text = $"Trimmed: {Path.GetFileName(output)}";
             MessageBox.Show(this, $"Saved next to your video:\n{output}", "Trim done", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (OperationCanceledException)
+        {
+            if (File.Exists(output)) { File.Delete(output); }
+            ActionStatusText.Text = "Trim cancelled. Your video was not changed.";
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {

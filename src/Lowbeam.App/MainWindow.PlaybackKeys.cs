@@ -15,7 +15,7 @@ public partial class MainWindow
     private const int VkControl = 0x11;
     private const int VkAlt = 0x12;
     private static readonly int[] PlaybackVirtualKeys =
-        [0x20, 0x25, 0x26, 0x27, 0x28, 0x4D, 0x46, 0xDB, 0xDD, 0x08, 0x5A, 0xBB, 0xBD, 0x6B, 0x6D, 0x30, 0x60, 0x53, 0x49, 0x4F];
+        [0x20, 0x25, 0x26, 0x27, 0x28, 0x4D, 0x46, 0xDB, 0xDD, 0xBC, 0xBE, 0x08, 0x5A, 0xBB, 0xBD, 0x6B, 0x6D, 0x30, 0x60, 0x53, 0x49, 0x4F];
 
     private readonly Dictionary<int, int> _keyHeldTicks = [];
     private double _playbackRate = 1.0;
@@ -72,9 +72,9 @@ public partial class MainWindow
 
             _keyHeldTicks.TryGetValue(key, out int held);
             _keyHeldTicks[key] = held + 1;
-            bool arrow = key is 0x25 or 0x26 or 0x27 or 0x28;
-            // First press fires once; arrows keep firing after a short hold (about 0.4 s, then ten a second).
-            if (held == 0 || (arrow && held > 25 && held % 6 == 0))
+            bool repeatable = key is 0x25 or 0x26 or 0x27 or 0x28 or 0xBC or 0xBE;
+            // First press fires once; arrows and frame-step keep firing after a short hold.
+            if (held == 0 || (repeatable && held > 25 && held % 6 == 0))
             {
                 _ = RunPlaybackKeyAsync(key);
             }
@@ -158,6 +158,15 @@ public partial class MainWindow
             case 0x4F:
                 ClipMarkOut();
                 break;
+            case 0xBC:
+            case 0xBE:
+                {
+                    bool forward = key == 0xBE;
+                    EngineSnapshot? snap = _engine?.Read();
+                    _engine?.StepFrame(forward, snap?.PositionMilliseconds ?? 0, snap?.FramesPerSecond ?? 0);
+                    ActionStatusText.Text = forward ? "Next frame" : "Previous frame";
+                    break;
+                }
             case 0x08:
                 _playbackRate = 1.0;
                 await ExecuteControlAsync(new ControlRequest(ControlKind.Speed, 100));

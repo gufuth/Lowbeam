@@ -17,13 +17,18 @@ internal static class RecentCopies
     {
         try
         {
-            if (File.Exists(StoreFile)
-                && JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(StoreFile)) is { } list)
+            string? json = DurableFile.ReadAllTextLocked(StoreFile, out bool exists, out Exception? readError);
+            if (exists && json is not null && readError is null
+                && JsonSerializer.Deserialize<List<Entry>>(json) is { } list)
             {
                 return list.Where(e => File.Exists(e.Path)).OrderByDescending(e => e.Made).ToList();
             }
         }
-        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StoreFile);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
 
@@ -34,12 +39,12 @@ internal static class RecentCopies
     {
         try
         {
-            List<Entry> all = Load().Where(e => !string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)).ToList();
-            all.Insert(0, new Entry(path, kind, DateTime.Now));
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(StoreFile)!);
-            string temp = StoreFile + ".tmp";
-            DurableFile.WriteAllText(temp, JsonSerializer.Serialize(all.Take(Keep).ToList()));
-            File.Move(temp, StoreFile, overwrite: true);
+            DurableFile.WithFileLock(StoreFile, () =>
+            {
+                List<Entry> all = Load().Where(e => !string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase)).ToList();
+                all.Insert(0, new Entry(path, kind, DateTime.Now));
+                DurableFile.WriteAllTextAtomic(StoreFile, JsonSerializer.Serialize(all.Take(Keep).ToList()));
+            });
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

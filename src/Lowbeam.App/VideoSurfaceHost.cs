@@ -41,8 +41,12 @@ internal sealed class VideoSurfaceHost : HwndHost
     /// <summary>Raised when the picture is clicked (single) or double-clicked.</summary>
     internal event Action<bool>? VideoClicked;
 
+    /// <summary>Raised when the mouse wheel scrolls over the video surface.</summary>
+    internal event Action<int>? VideoWheel;
+
     private const int WmParentNotify = 0x0210;
     private const int WmLButtonDown = 0x0201;
+    private const int WmMouseWheel = 0x020A;
     private DateTime _lastDown = DateTime.MinValue;
 
     protected override nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -53,6 +57,16 @@ internal sealed class VideoSurfaceHost : HwndHost
             bool doubled = (now - _lastDown).TotalMilliseconds < 350;
             _lastDown = doubled ? DateTime.MinValue : now;
             VideoClicked?.Invoke(doubled);
+        }
+        else if (msg == WmMouseWheel)
+        {
+            int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
+            if (delta != 0)
+            {
+                VideoWheel?.Invoke(delta);
+                handled = true;
+                return nint.Zero;
+            }
         }
 
         return base.WndProc(hwnd, msg, wParam, lParam, ref handled);

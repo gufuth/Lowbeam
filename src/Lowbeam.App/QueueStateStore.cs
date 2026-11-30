@@ -73,12 +73,12 @@ internal sealed class QueueStateStore
     {
         try
         {
-            if (!File.Exists(StatePath))
+            string? json = DurableFile.ReadAllTextLocked(StatePath, out bool exists, out Exception? readError);
+            if (!exists || json is null || readError is not null)
             {
                 return Array.Empty<StudioQueueEntry>();
             }
 
-            string json = File.ReadAllText(StatePath);
             StudioQueueState? state = JsonSerializer.Deserialize<StudioQueueState>(json, JsonOptions);
             if (state is not { SchemaVersion: CurrentSchemaVersion } || state.Items is null)
             {
@@ -108,8 +108,13 @@ internal sealed class QueueStateStore
 
             return entries;
         }
+        catch (JsonException)
+        {
+            DurableFile.QuarantineCorruptFile(StatePath);
+            return Array.Empty<StudioQueueEntry>();
+        }
         catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return Array.Empty<StudioQueueEntry>();
         }
@@ -117,15 +122,12 @@ internal sealed class QueueStateStore
 
     internal void Save(IEnumerable<StudioQueueEntry> entries)
     {
-        Directory.CreateDirectory(DirectoryPath);
-        string temporaryPath = StatePath + ".tmp";
         StudioQueueState state = new(
             CurrentSchemaVersion,
             entries.ToArray(),
             DateTimeOffset.UtcNow);
         string json = JsonSerializer.Serialize(state, JsonOptions);
-        DurableFile.WriteAllText(temporaryPath, json);
-        File.Move(temporaryPath, StatePath, overwrite: true);
+        DurableFile.WriteAllTextAtomic(StatePath, json);
     }
 
     internal static StudioQueueEntry CreateEntry(string mediaPath, string? subtitlePath) => new(

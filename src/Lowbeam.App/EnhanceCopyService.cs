@@ -16,7 +16,6 @@ internal sealed record EnhanceTool(string Id, string Label, string Plain, string
 internal static class EnhanceCopyService
 {
     internal const double MaxSeconds = 60;
-    private static readonly SemaphoreSlim OneAtATime = new(1, 1);
 
     // Leave half the processor free so the film keeps playing while a copy is made.
     private static readonly string HalfTheCores = Math.Max(2, Environment.ProcessorCount / 2).ToString(CultureInfo.InvariantCulture);
@@ -53,68 +52,58 @@ internal static class EnhanceCopyService
         Action<string> status, CancellationToken cancellation)
     {
         string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            throw new InvalidOperationException("Another copy is already being made. One at a time keeps the graphics card free.");
-        }
-
-        SweepStale();
-        string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
-        string dir = Path.GetDirectoryName(media)!;
-        string baseName = $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {TimeSpan.FromSeconds(atSeconds):m\\-ss})";
-        string target = Path.Combine(dir, baseName + ".png");
-        for (int n = 2; File.Exists(target); n++)
-        {
-            target = Path.Combine(dir, $"{baseName} {n}.png");
-        }
-
-        try
-        {
-            Directory.CreateDirectory(work);
-            string frame = Path.Combine(work, "frame.png");
-            string result = Path.Combine(work, "result.png");
-            status("Grabbing the frame…");
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation, "-hide_banner", "-loglevel", "error", "-y",
-                "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", media, "-frames:v", "1", frame);
-            if (!File.Exists(frame))
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
             {
-                throw new InvalidDataException("Could not grab the frame.");
-            }
+                SweepStale();
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
+                string dir = Path.GetDirectoryName(media)!;
+                string baseName = $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {TimeSpan.FromSeconds(atSeconds):m\\-ss})";
+                string target = Path.Combine(dir, baseName + ".png");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{baseName} {n}.png");
+                }
 
-            status($"{tool.Label}: working on one picture. About 15 seconds.");
-            await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), cancellation, script, "--input", frame, "--output", result);
-            if (!File.Exists(result) || new FileInfo(result).Length < 1024)
-            {
-                throw new InvalidDataException($"{tool.Label} produced no picture.");
-            }
+                try
+                {
+                    Directory.CreateDirectory(work);
+                    string frame = Path.Combine(work, "frame.png");
+                    string result = Path.Combine(work, "result.png");
+                    ctx.ReportProgress(15, "Grabbing frame…");
+                    status("Grabbing the frame…");
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, "-hide_banner", "-loglevel", "error", "-y",
+                        "-ss", atSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-i", media, "-frames:v", "1", frame);
+                    if (!File.Exists(frame))
+                    {
+                        throw new InvalidDataException("Could not grab the frame.");
+                    }
 
-            File.Move(result, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            RemoveFolder(work);
-            OneAtATime.Release();
-        }
+                    ctx.ReportProgress(35, "Running AI model…");
+                    status($"{tool.Label}: working on one picture. About 15 seconds.");
+                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script, "--input", frame, "--output", result);
+                    if (!File.Exists(result) || new FileInfo(result).Length < 1024)
+                    {
+                        throw new InvalidDataException($"{tool.Label} produced no picture.");
+                    }
+
+                    File.Move(result, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    RemoveFolder(work);
+                }
+            },
+            cancellation,
+            p => p);
     }
 
-    internal static bool IsBusy => OneAtATime.CurrentCount == 0;
+    internal static bool IsBusy => GpuJobCoordinator.Shared.IsBusy;
 
-    // Workers we started, so closing the app never leaves a tool grinding the graphics card.
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, byte> Live = new();
-
-    static EnhanceCopyService()
-    {
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => KillAll();
-    }
-
-    internal static void KillAll()
-    {
-        foreach (int id in Live.Keys)
-        {
-            try { Process.GetProcessById(id).Kill(entireProcessTree: true); } catch (ArgumentException) { } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-        }
-    }
+    internal static void KillAll() => GpuJobCoordinator.Shared.KillAllTrackedProcesses();
 
     private static IEnumerable<string> Roots()
     {
@@ -178,102 +167,106 @@ internal static class EnhanceCopyService
             return await CreateCleanVoicesAsync(tool, folder, media, startSeconds, seconds, ffmpeg, status, cancellation);
         }
 
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            throw new InvalidOperationException("Another copy is already being made. One at a time keeps the graphics card free.");
-        }
-
-        SweepStale();
-        string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
-        string dir = Path.GetDirectoryName(media)!;
-        string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}).mp4");
-        for (int n = 2; File.Exists(target); n++)
-        {
-            target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
-        }
-
-        string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
-        try
-        {
-            seconds = Math.Clamp(seconds, 1, MaxSeconds);
-            string inDir = Path.Combine(work, "in");
-            string outDir = Path.Combine(work, "out");
-            Directory.CreateDirectory(inDir);
-            Directory.CreateDirectory(outDir);
-            string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-            string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
-
-            status("Reading the video…");
-            (double fps, int width, int height) = await ProbeAsync(ffmpeg.FfprobePath, media, cancellation);
-
-            status("Splitting into pictures…");
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
-                "-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-t", len, "-i", media, "-map", "0:v:0",
-                "-threads", HalfTheCores, "-vf", $"fps={fps.ToString("0.####", CultureInfo.InvariantCulture)}",
-                "-compression_level", "1", Path.Combine(inDir, "%08d.png"));
-            int frames = Directory.GetFiles(inDir, "*.png").Length;
-            if (frames == 0)
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
             {
-                throw new InvalidDataException("No pictures could be read from this stretch.");
-            }
+                SweepStale();
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
+                string dir = Path.GetDirectoryName(media)!;
+                string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
+                }
 
-            status($"{tool.Label}: working on {frames} pictures. The graphics card is busy; keep watching meanwhile.");
-            string exe = Path.Combine(folder, tool.ExeName);
-            double outFps = fps;
-            string scale = string.Empty;
-            switch (tool.Id)
-            {
-                case "sharper":
-                    // The video model at 2x: measured 3.7 s for a short test. The photo model at 4x took over 7 minutes
-                    // on 107 frames of 1080p and was abandoned.
-                    await RunAsync(exe, folder, cancellation, "-i", inDir, "-o", outDir, "-n", "realesr-animevideov3", "-s", "2", "-f", "png",
-                        "-m", Path.Combine(folder, "models"));
-                    break;
-                case "smoother":
-                    await RunAsync(exe, folder, cancellation, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
-                    outFps = fps * 2;
-                    break;
-                default:
-                    await RunAsync(exe, folder, cancellation, "-i", inDir, "-o", outDir, "-n", "1", "-s", "2", "-f", "png",
-                        "-m", Path.Combine(folder, "models-cunet"));
-                    break;
-            }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+                try
+                {
+                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    string inDir = Path.Combine(work, "in");
+                    string outDir = Path.Combine(work, "out");
+                    Directory.CreateDirectory(inDir);
+                    Directory.CreateDirectory(outDir);
+                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
 
-            int made = Directory.GetFiles(outDir, "*.png").Length;
-            if (made == 0)
-            {
-                throw new InvalidDataException($"{tool.Label} produced no pictures.");
-            }
+                    ctx.ReportProgress(5, "Reading video…");
+                    status("Reading the video…");
+                    (double fps, int width, int height) = await ProbeAsync(ffmpeg.FfprobePath, media, jobToken);
 
-            status("Putting the video back together with its sound…");
-            List<string> args =
-            [
-                "-hide_banner", "-loglevel", "error", "-n",
-                "-framerate", outFps.ToString("0.####", CultureInfo.InvariantCulture), "-i", Path.Combine(outDir, "%08d.png"),
-                "-ss", ss, "-t", len, "-i", media,
-                "-map", "0:v:0", "-map", "1:a:0?"
-            ];
-            if (scale.Length > 0)
-            {
-                args.AddRange(["-vf", scale]);
-            }
+                    ctx.ReportProgress(15, "Splitting frames…");
+                    status("Splitting into pictures…");
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
+                        "-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-t", len, "-i", media, "-map", "0:v:0",
+                        "-threads", HalfTheCores, "-vf", $"fps={fps.ToString("0.####", CultureInfo.InvariantCulture)}",
+                        "-compression_level", "1", Path.Combine(inDir, "%08d.png"));
+                    int frames = Directory.GetFiles(inDir, "*.png").Length;
+                    if (frames == 0)
+                    {
+                        throw new InvalidDataException("No pictures could be read from this stretch.");
+                    }
 
-            args.AddRange(["-threads", HalfTheCores, "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp]);
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation, args.ToArray());
-            if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException("The finished copy was empty.");
-            }
+                    ctx.ReportProgress(35, $"Running {tool.Label}…");
+                    status($"{tool.Label}: working on {frames} pictures. The graphics card is busy; keep watching meanwhile.");
+                    string exe = Path.Combine(folder, tool.ExeName);
+                    double outFps = fps;
+                    string scale = string.Empty;
+                    switch (tool.Id)
+                    {
+                        case "sharper":
+                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "realesr-animevideov3", "-s", "2", "-f", "png",
+                                "-m", Path.Combine(folder, "models"));
+                            break;
+                        case "smoother":
+                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
+                            outFps = fps * 2;
+                            break;
+                        default:
+                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "1", "-s", "2", "-f", "png",
+                                "-m", Path.Combine(folder, "models-cunet"));
+                            break;
+                    }
 
-            File.Move(temp, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            TryDelete(temp);
-            RemoveFolder(work);
-            OneAtATime.Release();
-        }
+                    int made = Directory.GetFiles(outDir, "*.png").Length;
+                    if (made == 0)
+                    {
+                        throw new InvalidDataException($"{tool.Label} produced no pictures.");
+                    }
+
+                    ctx.ReportProgress(85, "Encoding video…");
+                    status("Putting the video back together with its sound…");
+                    List<string> args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-n",
+                        "-framerate", outFps.ToString("0.####", CultureInfo.InvariantCulture), "-i", Path.Combine(outDir, "%08d.png"),
+                        "-ss", ss, "-t", len, "-i", media,
+                        "-map", "0:v:0", "-map", "1:a:0?"
+                    ];
+                    if (scale.Length > 0)
+                    {
+                        args.AddRange(["-vf", scale]);
+                    }
+
+                    args.AddRange(["-threads", HalfTheCores, "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp]);
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, args.ToArray());
+                    if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("The finished copy was empty.");
+                    }
+
+                    File.Move(temp, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(temp);
+                    RemoveFolder(work);
+                }
+            },
+            cancellation,
+            p => p);
     }
 
     /// <summary>DeepFilterNet3 voice clean-up: the sound of the stretch goes out as 48 kHz wav, the model
@@ -282,68 +275,73 @@ internal static class EnhanceCopyService
         EnhanceTool tool, string folder, string media, double startSeconds, double seconds,
         FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
     {
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            throw new InvalidOperationException("Another copy is already being made. One at a time keeps the graphics card free.");
-        }
-
-        SweepStale();
-        string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
-        string dir = Path.GetDirectoryName(media)!;
-        string baseName = Path.GetFileNameWithoutExtension(media);
-        string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}).mp4");
-        for (int n = 2; File.Exists(target); n++)
-        {
-            target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}).mp4");
-        }
-
-        string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
-        try
-        {
-            seconds = Math.Clamp(seconds, 1, MaxSeconds);
-            string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-            string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
-            string inDir = Path.Combine(work, "in");
-            string outDir = Path.Combine(work, "out");
-            Directory.CreateDirectory(inDir);
-            Directory.CreateDirectory(outDir);
-            string wav = Path.Combine(inDir, "voice.wav");
-
-            status("Pulling out the sound…");
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation, "-hide_banner", "-loglevel", "error", "-y",
-                "-ss", ss, "-t", len, "-i", media, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav);
-            if (!File.Exists(wav) || new FileInfo(wav).Length < 4096)
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
             {
-                throw new InvalidDataException("This video has no sound in that stretch.");
-            }
+                SweepStale();
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
+                string dir = Path.GetDirectoryName(media)!;
+                string baseName = Path.GetFileNameWithoutExtension(media);
+                string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}).mp4");
+                }
 
-            status($"{tool.Label}: removing the noise. A few seconds.");
-            await RunAsync(Path.Combine(folder, tool.ExeName), folder, cancellation, "-D", "-o", outDir, wav);
-            string cleaned = Path.Combine(outDir, "voice.wav");
-            if (!File.Exists(cleaned) || new FileInfo(cleaned).Length < 4096)
-            {
-                throw new InvalidDataException($"{tool.Label} produced no sound.");
-            }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+                try
+                {
+                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string inDir = Path.Combine(work, "in");
+                    string outDir = Path.Combine(work, "out");
+                    Directory.CreateDirectory(inDir);
+                    Directory.CreateDirectory(outDir);
+                    string wav = Path.Combine(inDir, "voice.wav");
 
-            status("Putting the video back together with the cleaned sound…");
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
-                "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
-                "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
-            if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException("The finished copy was empty.");
-            }
+                    ctx.ReportProgress(15, "Extracting audio…");
+                    status("Pulling out the sound…");
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, "-hide_banner", "-loglevel", "error", "-y",
+                        "-ss", ss, "-t", len, "-i", media, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "48000", "-c:a", "pcm_s16le", wav);
+                    if (!File.Exists(wav) || new FileInfo(wav).Length < 4096)
+                    {
+                        throw new InvalidDataException("This video has no sound in that stretch.");
+                    }
 
-            File.Move(temp, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            TryDelete(temp);
-            RemoveFolder(work);
-            OneAtATime.Release();
-        }
+                    ctx.ReportProgress(45, "Cleaning background noise…");
+                    status($"{tool.Label}: removing the noise. A few seconds.");
+                    await RunAsync(Path.Combine(folder, tool.ExeName), folder, jobToken, "-D", "-o", outDir, wav);
+                    string cleaned = Path.Combine(outDir, "voice.wav");
+                    if (!File.Exists(cleaned) || new FileInfo(cleaned).Length < 4096)
+                    {
+                        throw new InvalidDataException($"{tool.Label} produced no sound.");
+                    }
+
+                    ctx.ReportProgress(80, "Muxing video and cleaned audio…");
+                    status("Putting the video back together with the cleaned sound…");
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
+                        "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
+                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
+                    if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("The finished copy was empty.");
+                    }
+
+                    File.Move(temp, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(temp);
+                    RemoveFolder(work);
+                }
+            },
+            cancellation,
+            p => p);
     }
 
     /// <summary>True when the file has a real picture (not just album art on a song).</summary>
@@ -369,29 +367,28 @@ internal static class EnhanceCopyService
             return null;
         }
 
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            return null;
-        }
-
         try
         {
-            string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
-            string work = Path.Combine(outDir, "voices");
-            Directory.CreateDirectory(work);
-            await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), cancellation, script,
-                "--input", media, "--start", "0", "--seconds",
-                seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--model", "htdemucs");
-            string voice = Path.Combine(work, "voice.wav");
-            return File.Exists(voice) && new FileInfo(voice).Length > 4096 ? voice : null;
+            return await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Separate voices",
+                Path.GetFileName(media),
+                async (ctx, jobToken) =>
+                {
+                    ctx.ReportProgress(20, "Separating vocals…");
+                    string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
+                    string work = Path.Combine(outDir, "voices");
+                    Directory.CreateDirectory(work);
+                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script,
+                        "--input", media, "--start", "0", "--seconds",
+                        seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--model", "htdemucs");
+                    string voice = Path.Combine(work, "voice.wav");
+                    return File.Exists(voice) && new FileInfo(voice).Length > 4096 ? voice : null;
+                },
+                cancellation);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             return null;
-        }
-        finally
-        {
-            OneAtATime.Release();
         }
     }
 
@@ -444,7 +441,7 @@ internal static class EnhanceCopyService
             return (null, $"Music off works on videos up to {(int)(SubtitleVoiceMaxSeconds / 60)} minutes for now. This one is {(int)(seconds / 60)} minutes.");
         }
 
-        if (OneAtATime.CurrentCount == 0)
+        if (GpuJobCoordinator.Shared.IsBusy)
         {
             return (null, "Another tool is still working. One at a time keeps the graphics card free. Try again when the Jobs card is clear.");
         }
@@ -459,84 +456,87 @@ internal static class EnhanceCopyService
         EnhanceTool tool, string media, double startSeconds, double seconds,
         FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
     {
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            throw new InvalidOperationException("Another copy is already being made. One at a time keeps the graphics card free.");
-        }
-
-        SweepStale();
-        string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
-        string dir = Path.GetDirectoryName(media)!;
-        string baseName = Path.GetFileNameWithoutExtension(media);
-        bool picture = false;
-        string temp = string.Empty;
-        try
-        {
-            seconds = Math.Clamp(seconds, 1, MaxSeconds);
-            string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-            string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
-            Directory.CreateDirectory(work);
-            picture = await HasRealVideoAsync(ffmpeg.FfprobePath, media, cancellation);
-            string extension = picture ? ".mp4" : ".mka";
-            string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}){extension}");
-            for (int n = 2; File.Exists(target); n++)
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
             {
-                target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}){extension}");
-            }
+                SweepStale();
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
+                string dir = Path.GetDirectoryName(media)!;
+                string baseName = Path.GetFileNameWithoutExtension(media);
+                bool picture = false;
+                string temp = string.Empty;
+                try
+                {
+                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    Directory.CreateDirectory(work);
+                    picture = await HasRealVideoAsync(ffmpeg.FfprobePath, media, jobToken);
+                    string extension = picture ? ".mp4" : ".mka";
+                    string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}){extension}");
+                    for (int n = 2; File.Exists(target); n++)
+                    {
+                        target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}){extension}");
+                    }
 
-            temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + extension);
+                    temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + extension);
 
-            status($"{tool.Label}: separating the voices from the music. About a minute for a minute of sound.");
-            string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
-            await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), cancellation, script,
-                "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--model", "htdemucs");
-            string voice = Path.Combine(work, "voice.wav");
-            string music = Path.Combine(work, "music.wav");
-            if (!File.Exists(voice) || !File.Exists(music) || new FileInfo(voice).Length < 4096 || new FileInfo(music).Length < 4096)
-            {
-                throw new InvalidDataException($"{tool.Label} produced no sound.");
-            }
+                    ctx.ReportProgress(25, "Separating voices & music…");
+                    status($"{tool.Label}: separating the voices from the music. About a minute for a minute of sound.");
+                    string script = Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
+                    await RunAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken, script,
+                        "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--model", "htdemucs");
+                    string voice = Path.Combine(work, "voice.wav");
+                    string music = Path.Combine(work, "music.wav");
+                    if (!File.Exists(voice) || !File.Exists(music) || new FileInfo(voice).Length < 4096 || new FileInfo(music).Length < 4096)
+                    {
+                        throw new InvalidDataException($"{tool.Label} produced no sound.");
+                    }
 
-            status("Putting the voices back with the picture…");
-            List<string> args =
-            [
-                "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", voice, "-i", music
-            ];
-            if (picture)
-            {
-                args.AddRange(["-map", "0:v:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p"]);
-            }
+                    ctx.ReportProgress(80, "Muxing tracks…");
+                    status("Putting the voices back with the picture…");
+                    List<string> args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", voice, "-i", music
+                    ];
+                    if (picture)
+                    {
+                        args.AddRange(["-map", "0:v:0", "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p"]);
+                    }
 
-            // Voice only comes first, so the copy plays with the music gone; the other two are one menu click away.
-            args.AddRange(["-map", "1:a:0", "-map", "0:a:0", "-map", "2:a:0", "-c:a", "aac", "-b:a", "192k",
-                "-metadata:s:a:0", "title=Voice only (music removed)", "-metadata:s:a:1", "title=Original sound", "-metadata:s:a:2", "title=Music and effects only",
-                "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0",
-                "-shortest"]);
-            if (picture)
-            {
-                args.AddRange(["-movflags", "+faststart"]);
-            }
+                    args.AddRange(["-map", "1:a:0", "-map", "0:a:0", "-map", "2:a:0", "-c:a", "aac", "-b:a", "192k",
+                        "-metadata:s:a:0", "title=Voice only (music removed)", "-metadata:s:a:1", "title=Original sound", "-metadata:s:a:2", "title=Music and effects only",
+                        "-disposition:a:0", "default", "-disposition:a:1", "0", "-disposition:a:2", "0",
+                        "-shortest"]);
+                    if (picture)
+                    {
+                        args.AddRange(["-movflags", "+faststart"]);
+                    }
 
-            args.Add(temp);
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation, args.ToArray());
-            if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException("The finished copy was empty.");
-            }
+                    args.Add(temp);
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, args.ToArray());
+                    if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("The finished copy was empty.");
+                    }
 
-            File.Move(temp, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            if (temp.Length > 0)
-            {
-                TryDelete(temp);
-            }
+                    File.Move(temp, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    if (temp.Length > 0)
+                    {
+                        TryDelete(temp);
+                    }
 
-            RemoveFolder(work);
-            OneAtATime.Release();
-        }
+                    RemoveFolder(work);
+                }
+            },
+            cancellation,
+            p => p);
     }
 
     /// <summary>Saves a stretch of the video as its own file. Fast mode copies the pictures and sound as they are
@@ -550,55 +550,59 @@ internal static class EnhanceCopyService
             throw new InvalidOperationException("The end has to come after the start.");
         }
 
-        if (!await OneAtATime.WaitAsync(0, cancellation))
-        {
-            throw new InvalidOperationException("Another copy is already being made. One at a time keeps the graphics card free.");
-        }
-
-        string dir = Path.GetDirectoryName(media)!;
-        string extension = Path.GetExtension(media);
-        string baseName = $"{Path.GetFileNameWithoutExtension(media)} (cut {TimeSpan.FromSeconds(startSeconds):h\\-mm\\-ss} to {TimeSpan.FromSeconds(endSeconds):h\\-mm\\-ss})";
-        string target = Path.Combine(dir, baseName + extension);
-        for (int n = 2; File.Exists(target); n++)
-        {
-            target = Path.Combine(dir, $"{baseName} {n}{extension}");
-        }
-
-        string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + extension);
-        try
-        {
-            string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-            string len = (endSeconds - startSeconds).ToString("0.###", CultureInfo.InvariantCulture);
-            status(exact ? "Cutting exactly. This re-saves the pictures, so it takes a while…" : "Cutting. This copies the part without re-saving it, so it is quick…");
-            List<string> args =
-            [
-                "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-i", media, "-t", len,
-                "-map", "0:v:0?", "-map", "0:a?", "-sn"
-            ];
-            if (exact)
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Cut clip",
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
             {
-                args.AddRange(["-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
-            }
-            else
-            {
-                args.AddRange(["-c", "copy", "-avoid_negative_ts", "make_zero"]);
-            }
+                string dir = Path.GetDirectoryName(media)!;
+                string extension = Path.GetExtension(media);
+                string baseName = $"{Path.GetFileNameWithoutExtension(media)} (cut {TimeSpan.FromSeconds(startSeconds):h\\-mm\\-ss} to {TimeSpan.FromSeconds(endSeconds):h\\-mm\\-ss})";
+                string target = Path.Combine(dir, baseName + extension);
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{baseName} {n}{extension}");
+                }
 
-            args.Add(temp);
-            await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation, args.ToArray());
-            if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException("The cut file came out empty.");
-            }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + extension);
+                try
+                {
+                    double lenSeconds = endSeconds - startSeconds;
+                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = lenSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    status(exact ? "Cutting exactly. This re-saves the pictures, so it takes a while…" : "Cutting. This copies the part without re-saving it, so it is quick…");
+                    List<string> args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-n", "-ss", ss, "-i", media, "-t", len,
+                        "-map", "0:v:0?", "-map", "0:a?", "-sn"
+                    ];
+                    if (exact)
+                    {
+                        args.AddRange(["-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]);
+                    }
+                    else
+                    {
+                        args.AddRange(["-c", "copy", "-avoid_negative_ts", "make_zero"]);
+                    }
 
-            File.Move(temp, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            TryDelete(temp);
-            OneAtATime.Release();
-        }
+                    args.Add(temp);
+                    int exitCode = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, args, lenSeconds, "Cutting…", jobToken);
+                    if (exitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("The cut file came out empty.");
+                    }
+
+                    File.Move(temp, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(temp);
+                }
+            },
+            cancellation,
+            p => p);
     }
 
     private static void RemoveFolder(string folder)
@@ -680,7 +684,7 @@ internal static class EnhanceCopyService
         process.Start();
         // Keep the player smooth: the worker yields the processor to the video you are watching.
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-        Live.TryAdd(process.Id, 0);
+        GpuJobCoordinator.Shared.RegisterProcess(process.Id);
         Task<string> output = process.StandardOutput.ReadToEndAsync();
         Task<string> errors = process.StandardError.ReadToEndAsync();
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -691,8 +695,7 @@ internal static class EnhanceCopyService
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); process.WaitForExit(5000); } catch (InvalidOperationException) { }
-            Live.TryRemove(process.Id, out _);
+            GpuJobCoordinator.Shared.KillAndUnregister(process.Id);
             if (cancellation.IsCancellationRequested)
             {
                 throw;
@@ -700,8 +703,10 @@ internal static class EnhanceCopyService
 
             throw new TimeoutException("The tool took too long and was stopped.");
         }
-
-        Live.TryRemove(process.Id, out _);
+        finally
+        {
+            GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+        }
         string stdout = await output;
         string stderr = await errors;
         if (process.ExitCode != 0)

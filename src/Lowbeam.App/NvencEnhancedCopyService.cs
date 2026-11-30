@@ -284,44 +284,59 @@ internal sealed class NvencEnhancedCopyService
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
             safetyTimeout.Token);
-        using Process process = new() { StartInfo = BuildStartInfo(_runtime, plan) };
-        try
-        {
-            if (!process.Start())
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Enhanced preview",
+            Path.GetFileName(sourcePath),
+            async (ctx, jobToken) =>
             {
-                throw new InvalidOperationException("The enhanced-preview encode did not start.");
-            }
-            Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(linked.Token);
-            Task<string> standardError = process.StandardError.ReadToEndAsync(linked.Token);
-            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
-            string output = await standardOutput.ConfigureAwait(false);
-            string error = await standardError.ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(jobRoot, "NVEncC.stdout.txt"), output, linked.Token).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(jobRoot, "NVEncC.stderr.txt"), error, linked.Token).ConfigureAwait(false);
-            if (process.ExitCode != 0)
-            {
-                throw new InvalidOperationException($"Enhanced preview failed: {BoundMessage(string.IsNullOrWhiteSpace(error) ? output : error)}");
-            }
+                using Process process = new() { StartInfo = BuildStartInfo(_runtime, plan) };
+                try
+                {
+                    ctx.ReportProgress(10, "Encoding with NVEncC…");
+                    if (!process.Start())
+                    {
+                        throw new InvalidOperationException("The enhanced-preview encode did not start.");
+                    }
+                    ctx.TrackProcess(process);
+                    Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(jobToken);
+                    Task<string> standardError = process.StandardError.ReadToEndAsync(jobToken);
+                    await process.WaitForExitAsync(jobToken).ConfigureAwait(false);
+                    string output = await standardOutput.ConfigureAwait(false);
+                    string error = await standardError.ConfigureAwait(false);
+                    await File.WriteAllTextAsync(Path.Combine(jobRoot, "NVEncC.stdout.txt"), output, jobToken).ConfigureAwait(false);
+                    await File.WriteAllTextAsync(Path.Combine(jobRoot, "NVEncC.stderr.txt"), error, jobToken).ConfigureAwait(false);
+                    if (process.ExitCode != 0)
+                    {
+                        throw new InvalidOperationException($"Enhanced preview failed: {BoundMessage(string.IsNullOrWhiteSpace(error) ? output : error)}");
+                    }
 
-            await ValidateOutputAsync(plan, linked.Token).ConfigureAwait(false);
-            return new(
-                jobRoot,
-                plan.SourcePath,
-                plan.OutputPath,
-                plan.DurationSeconds,
-                "Enhanced preview created as a new file; source, audio timing, color signaling, chapters and user metadata were checked.");
-        }
-        catch (OperationCanceledException)
-        {
-            await StopAsync(process).ConfigureAwait(false);
-            RemoveOwnedJob(jobRoot);
-            throw;
-        }
-        catch
-        {
-            await StopAsync(process).ConfigureAwait(false);
-            throw;
-        }
+                    ctx.ReportProgress(95, "Verifying output…");
+                    await ValidateOutputAsync(plan, jobToken).ConfigureAwait(false);
+                    return new NvencPreviewResult(
+                        jobRoot,
+                        plan.SourcePath,
+                        plan.OutputPath,
+                        plan.DurationSeconds,
+                        "Enhanced preview created as a new file; source, audio timing, color signaling, chapters and user metadata were checked.");
+                }
+                catch (OperationCanceledException)
+                {
+                    await StopAsync(process).ConfigureAwait(false);
+                    RemoveOwnedJob(jobRoot);
+                    throw;
+                }
+                catch
+                {
+                    await StopAsync(process).ConfigureAwait(false);
+                    throw;
+                }
+                finally
+                {
+                    ctx.UntrackProcess(process);
+                }
+            },
+            linked.Token,
+            r => r.OutputPath).ConfigureAwait(false);
     }
 
     private async Task ValidateOutputAsync(NvencPreviewPlan plan, CancellationToken cancellationToken)

@@ -45,8 +45,6 @@ public partial class MainWindow
     private Point _zDragAnchor;
     private string? _zStillForPath;
     private DispatcherTimer? _zoomPointerTimer;
-    private static IntPtr _zoomHook;
-    private static ZoomNative.HookProc? _zoomHookProc;
 
     private bool ZoomOpen => ZoomCard.Visibility == Visibility.Visible;
 
@@ -243,28 +241,27 @@ public partial class MainWindow
         OrientSaveStatus.Text = "Saving a copy. This can take a few minutes; the video keeps playing.";
         try
         {
-            ProcessStartInfo info = new()
-            {
-                FileName = ffmpeg.FfmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            foreach (string a in new[] { "-hide_banner", "-loglevel", "error", "-n", "-i", media, "-map", "0:v:0", "-map", "0:a?", "-vf", vf, "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp })
-            {
-                info.ArgumentList.Add(a);
-            }
+            double durationSeconds = (_lastReport?.Candidates.SingleOrDefault()?.ControlReadback?.TotalTimeMilliseconds ?? 0) / 1000d;
+            int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Turn & flip copy",
+                Path.GetFileName(media),
+                async (ctx, ct) =>
+                {
+                    string[] args =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                        "-i", media, "-map", "0:v:0", "-map", "0:a?", "-vf", vf,
+                        "-c:v", "libx264", "-crf", "17", "-preset", "medium", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    ];
+                    return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, args, durationSeconds, "Encoding…", ct);
+                });
 
-            using Process process = new() { StartInfo = info };
-            process.Start();
-            Task<string> err = process.StandardError.ReadToEndAsync();
-            await process.WaitForExitAsync();
-            string errors = await err;
-            if (process.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+            if (exitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
             {
                 OrientSaveStatus.Text = "Could not save the copy. Your original is untouched.";
                 if (File.Exists(temp)) { File.Delete(temp); }
-                _ = errors;
                 return;
             }
 
@@ -272,6 +269,11 @@ public partial class MainWindow
             _orientSavedPath = target;
             OrientSaveBtn.Content = "Watch the new copy";
             OrientSaveStatus.Text = "Saved next to the original: " + Path.GetFileName(target);
+        }
+        catch (OperationCanceledException)
+        {
+            if (File.Exists(temp)) { File.Delete(temp); }
+            OrientSaveStatus.Text = "Cancelled. Your original is untouched.";
         }
         catch (Exception ex)
         {
@@ -761,10 +763,27 @@ public partial class MainWindow
         _wheelVolume = Math.Clamp(_wheelVolume + delta / 120.0 * 5, 0, 100);
         int volume = (int)Math.Round(_wheelVolume);
         _engine?.SetVolume(volume);
-        ActionStatusText.Text = $"Volume {volume}%";
         _syncingControls = true;
         try { VolumeSlider.Value = volume; } finally { _syncingControls = false; }
         await ExecuteControlAsync(new ControlRequest(ControlKind.Volume, volume));
+        ActionStatusText.Text = $"Volume {volume}%";
+    }
+
+    private void HandleVideoWheel(int delta)
+    {
+        if (!_embedded || AnyScreenOpen || delta == 0)
+        {
+            return;
+        }
+
+        if ((ZoomNative.GetAsyncKeyState(VkControl) & 0x8000) != 0)
+        {
+            WheelZoomAtCursor(delta);
+        }
+        else
+        {
+            WheelVolume(delta);
+        }
     }
 
     private void EnsureZoomPointer()
@@ -777,43 +796,6 @@ public partial class MainWindow
         _zoomPointerTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _zoomPointerTimer.Tick += (_, _) => ZoomPointerTick();
         _zoomPointerTimer.Start();
-
-        // Low-level hook: sees the wheel even though the picture is a native window.
-        if (_zoomHook == IntPtr.Zero)
-        {
-            _zoomHookProc = (code, wParam, lParam) =>
-            {
-                // Plain wheel over the picture: volume up/down.
-                if (code >= 0 && wParam == (IntPtr)0x020A &&
-                    (ZoomNative.GetAsyncKeyState(VkControl) & 0x8000) == 0 && _embedded && !AnyScreenOpen &&
-                    ZoomNative.GetForegroundWindow() == new WindowInteropHelper(this).Handle)
-                {
-                    int volumeData = Marshal.ReadInt32(lParam, 8);
-                    int volumeDelta = (short)((volumeData >> 16) & 0xFFFF);
-                    if (CursorOverVideo(out _, out _, out _))
-                    {
-                        Dispatcher.BeginInvoke(() => WheelVolume(volumeDelta));
-                        return (IntPtr)1;
-                    }
-                }
-
-                if (code >= 0 && wParam == (IntPtr)0x020A &&
-                    (ZoomNative.GetAsyncKeyState(VkControl) & 0x8000) != 0 && _embedded &&
-                    ZoomNative.GetForegroundWindow() == new WindowInteropHelper(this).Handle)
-                {
-                    int data = Marshal.ReadInt32(lParam, 8);
-                    int delta = (short)((data >> 16) & 0xFFFF);
-                    if (CursorOverVideo(out _, out _, out _))
-                    {
-                        Dispatcher.BeginInvoke(() => WheelZoomAtCursor(delta));
-                        return (IntPtr)1;
-                    }
-                }
-
-                return ZoomNative.CallNextHookEx(IntPtr.Zero, code, wParam, lParam);
-            };
-            _zoomHook = ZoomNative.SetWindowsHookEx(14, _zoomHookProc, ZoomNative.GetModuleHandle(null), 0);
-        }
     }
 
     private void ZoomPointerTick()
@@ -970,10 +952,7 @@ public partial class MainWindow
 
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(ZoomMemoryFile)!);
-            string temp = ZoomMemoryFile + ".tmp";
-            DurableFile.WriteAllText(temp, JsonSerializer.Serialize(_zoomMemory));
-            File.Move(temp, ZoomMemoryFile, overwrite: true);
+            DurableFile.WriteAllTextAtomic(ZoomMemoryFile, JsonSerializer.Serialize(_zoomMemory));
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -987,13 +966,8 @@ internal struct RECT { public int Left; public int Top; public int Right; public
 
 internal static class ZoomNative
 {
-    internal delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
-
     [DllImport("user32.dll")] internal static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
     [DllImport("user32.dll")] internal static extern bool GetCursorPos(out POINT point);
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll", SetLastError = true)] internal static extern IntPtr SetWindowsHookEx(int idHook, HookProc proc, IntPtr module, uint threadId);
-    [DllImport("user32.dll")] internal static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr GetModuleHandle(string? name);
 }

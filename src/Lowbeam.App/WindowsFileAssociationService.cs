@@ -67,8 +67,7 @@ internal sealed class WindowsFileAssociationService
     internal const string ApplicationRegistryName = "Lowbeam";
     internal const string ApplicationExecutableName = "Lowbeam.App.exe";
     internal const string RegisteredCapabilitiesPath = @"Software\Lowbeam\Capabilities";
-    internal static readonly IReadOnlyList<string> AdmittedExtensions =
-        [".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".wma", ".mka"];
+    internal static readonly IReadOnlyList<string> AdmittedExtensions = MediaRegistry.PlaybackExtensions;
 
     private const string ClassesRoot = @"Software\Classes";
     private const string RegisteredApplicationsPath = @"Software\RegisteredApplications";

@@ -279,7 +279,6 @@ public partial class MainWindow
         PicDarkIrButton.Content = "Cancel";
         PicDarkIrProgress.Visibility = Visibility.Visible;
         PicDarkIrStatus.Text = "Working. This takes a few minutes. Keep watching meanwhile.";
-        HeavyJob(true);
         try
         {
             DarkIrResult result = await new DarkIrCopyService().CreateAsync(
@@ -303,7 +302,6 @@ public partial class MainWindow
         }
         finally
         {
-            HeavyJob(false);
             _picDarkIrCancellation = null;
             PicDarkIrProgress.Visibility = Visibility.Collapsed;
         }

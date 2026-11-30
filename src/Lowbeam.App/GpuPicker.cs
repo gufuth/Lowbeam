@@ -30,6 +30,16 @@ internal static class GpuPicker
         }
     }
 
+    private const int SmRemoteSession = 0x1000;
+
+    /// <summary>True when running inside a Windows Remote Desktop session (or forced via LOWBEAM_RDP_MODE=1).</summary>
+    internal static bool IsRemoteSession =>
+        GetSystemMetrics(SmRemoteSession) != 0 ||
+        string.Equals(Environment.GetEnvironmentVariable("LOWBEAM_RDP_MODE"), "1", StringComparison.Ordinal);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
     [DllImport("dxgi.dll")]
     private static extern int CreateDXGIFactory1(ref Guid riid, out nint factory);
 
