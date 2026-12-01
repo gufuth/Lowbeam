@@ -3870,7 +3870,8 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 }
-                if (MediaRegistry.IsSubtitle(single))
+                string ext = Path.GetExtension(single).ToLowerInvariant();
+                if (ext is ".srt" or ".vtt" or ".ass" or ".ssa")
                 {
                     _ownedSubtitlePath = single;
                     _subsGenerated = false;
@@ -3879,7 +3880,7 @@ public partial class MainWindow : Window
                     e.Handled = true;
                     return;
                 }
-                if (MediaRegistry.IsPlayableMedia(single))
+                if (MediaRegistry.IsVideo(single) || MediaRegistry.IsAudio(single))
                 {
                     AddPathsToQueue([single], persist: true, announce: false);
                     _ = LaunchEmbeddedAsync(single, FindSidecarSubtitle(single), null);
@@ -3897,7 +3898,7 @@ public partial class MainWindow : Window
             }
 
             AddPathsToQueue(paths);
-            if (_ownedMediaPath is null && expanded.FirstOrDefault(MediaRegistry.IsPlayableMedia) is { } firstPlayable)
+            if (_ownedMediaPath is null && expanded.FirstOrDefault(p => MediaRegistry.IsVideo(p) || MediaRegistry.IsAudio(p)) is { } firstPlayable)
             {
                 _ = LaunchEmbeddedAsync(firstPlayable, FindSidecarSubtitle(firstPlayable), null);
             }
