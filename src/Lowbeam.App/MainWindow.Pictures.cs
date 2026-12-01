@@ -37,6 +37,7 @@ public partial class MainWindow
             return;
         }
 
+        _engine?.Pause();
         _currentPicturePath = imagePath;
         _currentEnhancedPicturePath = null;
         _enhancedPictureBitmap = null;

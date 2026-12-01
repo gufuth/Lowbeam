@@ -228,6 +228,8 @@ internal sealed class MpvEngine : IPlaybackEngine
             {
                 case 6: // START_FILE
                     _started = true;
+                    _failed = false;
+                    _loaded = false;
                     break;
                 case 8: // FILE_LOADED
                     if (_started)
@@ -238,7 +240,7 @@ internal sealed class MpvEngine : IPlaybackEngine
                     break;
                 case 7: // END_FILE: data -> { int reason; int error }
                     nint data = Marshal.ReadIntPtr(ev, 16);
-                    if (data != nint.Zero && Marshal.ReadInt32(data, 0) == 4)
+                    if (_started && data != nint.Zero && Marshal.ReadInt32(data, 0) == 4)
                     {
                         _failed = true;
                         WriteLog(["end-file error: " + ErrorText(Marshal.ReadInt32(data, 4))]);
@@ -309,6 +311,13 @@ internal sealed class MpvEngine : IPlaybackEngine
             _voiceChannelsChecked = false;
             _voiceSurround = false;
             _artPath = null;
+            // Clear any previous file's stem filter graph, track overrides, and external files before loading the next file.
+            Set("lavfi-complex", string.Empty);
+            Set("aid", "auto");
+            Set("sid", "auto");
+            Set("audio-files", string.Empty);
+            Set("sub-files", string.Empty);
+            Set("sub-visibility", "yes");
             Set("pause", "no");
             ApplyVoiceBoost();
             int rc = perFile.Count > 0
@@ -553,31 +562,24 @@ internal sealed class MpvEngine : IPlaybackEngine
             return null;
         }
 
+        if (_failed)
+        {
+            return new EngineSnapshot(0, 0, 7, (int)Math.Round(Num("volume") ?? 0), Flag("mute"), Num("speed") ?? 1.0, 0, 0, 0);
+        }
+        if (!_loaded)
+        {
+            return new EngineSnapshot(0, 0, 2, (int)Math.Round(Num("volume") ?? 0), Flag("mute"), Num("speed") ?? 1.0, 0, 0, 0);
+        }
+
         CheckVoiceChannels();
         double? duration = Num("duration");
         bool paused = Flag("pause");
         bool ended = Flag("eof-reached");
-        int state;
-        if (_failed)
-        {
-            state = 7; // error
-        }
-        else if (!_loaded)
-        {
-            state = 2; // opening
-        }
-        else if (ended)
-        {
-            state = EngineSnapshot.StateEnded;
-        }
-        else if (paused)
-        {
-            state = EngineSnapshot.StatePaused;
-        }
-        else
-        {
-            state = EngineSnapshot.StatePlaying;
-        }
+        int state = ended
+            ? EngineSnapshot.StateEnded
+            : paused
+                ? EngineSnapshot.StatePaused
+                : EngineSnapshot.StatePlaying;
 
         return new EngineSnapshot(
             (long)Math.Max(0, (Num("time-pos") ?? 0) * 1000),

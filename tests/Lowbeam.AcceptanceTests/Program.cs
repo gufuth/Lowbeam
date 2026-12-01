@@ -276,7 +276,8 @@ internal static class Program
             ("Anime features and shaders are completely removed", AnimeFeaturesAndShadersAreCompletelyRemoved),
             ("TranscriptExportService formats txt srt md and json with speakers", TranscriptExportServiceFormatsAllFourWithSpeakers),
             ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir),
-            ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend)
+            ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend),
+            ("MpvEngine switches media cleanly after stem filter and rapid reopen", MpvEngineSwitchesMediaCleanlyAfterStemFilter)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -1975,6 +1976,83 @@ internal static class Program
         string model = LocalLlmTranslationService.FindTranslationModel();
         Require(File.Exists(model), $"Expected Gemma GGUF translation model on disk, got '{model}'");
     }
+
+    private static void MpvEngineSwitchesMediaCleanlyAfterStemFilter() => WithTestRoot(root =>
+    {
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        Require(ffmpeg.Ready, "FFmpeg required for MpvEngine switching test");
+
+        string v1 = Path.Combine(root, "vid1.mp4");
+        string v2 = Path.Combine(root, "vid2.mp4");
+        string a1 = Path.Combine(root, "aud1.wav");
+        string s1 = Path.Combine(root, "vid1.srt");
+        File.WriteAllText(s1, "1\n00:00:00,000 --> 00:00:01,500\nFirst clip caption\n\n");
+
+        static void MakeClip(string ff, string args)
+        {
+            using Process p = Process.Start(new ProcessStartInfo
+            {
+                FileName = ff,
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            })!;
+            p.WaitForExit(15_000);
+            Require(p.ExitCode == 0, "FFmpeg clip synthesis failed");
+        }
+
+        MakeClip(ffmpeg.FfmpegPath, $"-hide_banner -loglevel error -y -f lavfi -i \"testsrc=size=320x180:rate=24:duration=2\" -f lavfi -i \"sine=f=440:d=2\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{v1}\"");
+        MakeClip(ffmpeg.FfmpegPath, $"-hide_banner -loglevel error -y -f lavfi -i \"color=c=blue:size=320x180:rate=24:duration=4\" -f lavfi -i \"sine=f=660:d=4\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{v2}\"");
+        MakeClip(ffmpeg.FfmpegPath, $"-hide_banner -loglevel error -y -f lavfi -i \"sine=f=330:d=3\" -ar 44100 -ac 1 \"{a1}\"");
+
+        using MpvEngine? engine = MpvEngine.TryCreate(out string reason);
+        Require(engine is not null, $"MpvEngine.TryCreate failed: {reason}");
+
+        System.Windows.Interop.HwndSourceParameters hp = new("LowbeamSwitchTest") { Width = 320, Height = 180, WindowStyle = 0 };
+        using System.Windows.Interop.HwndSource hwndSrc = new(hp);
+        nint hwnd = hwndSrc.Handle;
+
+        static EngineSnapshot WaitLoaded(MpvEngine eng, int timeoutMs = 6000)
+        {
+            Stopwatch sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < timeoutMs)
+            {
+                EngineSnapshot? snap = eng.Read();
+                if (snap is not null && snap.StateCode != 2)
+                {
+                    return snap;
+                }
+                Thread.Sleep(35);
+            }
+            return eng.Read() ?? new EngineSnapshot(0, 0, 2, 0, false, 1.0, 0, 0, 0);
+        }
+
+        // 1. Open v1 with subtitle, attach external audio & lavfi-complex stem filter
+        Require(engine!.Open(v1, s1, hwnd, 0, startPaused: true), "Failed to open v1");
+        EngineSnapshot s1Snap = WaitLoaded(engine);
+        Require(s1Snap.StateCode != 7 && s1Snap.LengthMilliseconds is >= 1500 and <= 2600, $"v1 failed or wrong duration: state={s1Snap.StateCode}, len={s1Snap.LengthMilliseconds}");
+
+        engine.AddAudioTrack(a1, "Voice");
+        engine.SetStemMix(1, 2, voiceOn: true, musicOn: false, originalTrack: 1);
+
+        // 2. Rapidly switch to v2 (must clear lavfi-complex & NOT fail with end-file error or stale duration)
+        Require(engine.Open(v2, null, hwnd, 0, startPaused: true), "Failed to open v2");
+        EngineSnapshot? immediate = engine.Read();
+        Require(immediate is null || immediate.StateCode == 2 && immediate.LengthMilliseconds == 0,
+            "Read() leaked previous file's length before new file loaded");
+
+        EngineSnapshot s2Snap = WaitLoaded(engine);
+        Require(s2Snap.StateCode != 7 && s2Snap.LengthMilliseconds >= 3400, $"v2 failed after stem filter: state={s2Snap.StateCode}, len={s2Snap.LengthMilliseconds}");
+
+        // 3. Switch to audio a1 and back to v1 cleanly
+        Require(engine.Open(a1, null, hwnd, 0, startPaused: true), "Failed to open audio a1");
+        EngineSnapshot a1Snap = WaitLoaded(engine);
+        Require(a1Snap.StateCode != 7 && a1Snap.LengthMilliseconds >= 2400, $"a1 failed: state={a1Snap.StateCode}, len={a1Snap.LengthMilliseconds}");
+
+        Require(engine.Open(v1, s1, hwnd, 0, startPaused: false), "Failed to reopen v1");
+        EngineSnapshot s1Reopen = WaitLoaded(engine);
+        Require(s1Reopen.StateCode != 7 && s1Reopen.LengthMilliseconds is >= 1500 and <= 2600, $"v1 reopen failed: state={s1Reopen.StateCode}, len={s1Reopen.LengthMilliseconds}");
+    });
 
     private static void WindowsFileAssociationCoversAll35MediaExtensions()
     {

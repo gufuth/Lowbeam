@@ -3858,15 +3858,49 @@ public partial class MainWindow : Window
     private void Window_Drop(object sender, DragEventArgs e)
     {
         if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
-            e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+            e.Data.GetData(DataFormats.FileDrop) is string[] paths &&
+            paths.Length > 0)
         {
-            if (paths.Length == 1 && File.Exists(paths[0]) && MediaRegistry.IsImage(paths[0]))
+            if (paths.Length == 1 && File.Exists(paths[0]))
             {
-                OpenPictureInPicturesMode(paths[0]);
+                string single = paths[0];
+                if (MediaRegistry.IsImage(single))
+                {
+                    OpenPictureInPicturesMode(single);
+                    e.Handled = true;
+                    return;
+                }
+                if (MediaRegistry.IsSubtitle(single))
+                {
+                    _ownedSubtitlePath = single;
+                    _subsGenerated = false;
+                    _engine?.ReloadSubtitle(single);
+                    LoadTranscriptDocument(single, _ownedMediaPath, announce: true);
+                    e.Handled = true;
+                    return;
+                }
+                if (MediaRegistry.IsPlayableMedia(single))
+                {
+                    AddPathsToQueue([single], persist: true, announce: false);
+                    _ = LaunchEmbeddedAsync(single, FindSidecarSubtitle(single), null);
+                    e.Handled = true;
+                    return;
+                }
+            }
+
+            List<string> expanded = MediaRegistry.ExpandDroppedPaths(paths).ToList();
+            if (expanded.Count > 0 && expanded.All(MediaRegistry.IsImage))
+            {
+                OpenPictureInPicturesMode(expanded[0]);
                 e.Handled = true;
                 return;
             }
+
             AddPathsToQueue(paths);
+            if (_ownedMediaPath is null && expanded.FirstOrDefault(MediaRegistry.IsPlayableMedia) is { } firstPlayable)
+            {
+                _ = LaunchEmbeddedAsync(firstPlayable, FindSidecarSubtitle(firstPlayable), null);
+            }
             e.Handled = true;
         }
     }

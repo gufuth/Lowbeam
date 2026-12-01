@@ -177,8 +177,19 @@ public partial class MainWindow
             return false;
         }
 
+        if (MediaRegistry.IsImage(mediaPath))
+        {
+            _engine?.Pause();
+            OpenPictureInPicturesMode(mediaPath);
+            return true;
+        }
+
+        int generation = Interlocked.Increment(ref _mediaGeneration);
+        _autoTranscriptCancellation?.Cancel();
+        _transcriptionCancellation?.Cancel();
+
         await _refreshGate.WaitAsync();
-        if (_closing)
+        if (_closing || generation != _mediaGeneration)
         {
             _refreshGate.Release();
             return false;
@@ -216,12 +227,23 @@ public partial class MainWindow
                 _hardToHearResult = null;
                 _hardToHearBookmark = null;
                 HardToHearReviewPanel.Visibility = Visibility.Collapsed;
+                if (WatchTextFilterBox is not null)
+                {
+                    WatchTextFilterBox.Text = string.Empty;
+                }
+                ClearTranscriptDocument(
+                    "No subtitles loaded yet",
+                    "Turn on Auto Subtitles or click Generate Subtitles.",
+                    "Waiting for media…");
             }
 
-            int generation = ++_mediaGeneration;
             _stemVoiceOn = true;
             _stemMusicOn = true;
             _stemMedia = null;
+            if (WatchRemoveMusicToggle is not null)
+            {
+                WatchRemoveMusicToggle.IsChecked = false;
+            }
             RefreshStemUi();
             _videoPlaying = true;
             _audioOnly = AudioExtensions.Contains(Path.GetExtension(mediaPath));
@@ -229,7 +251,7 @@ public partial class MainWindow
             {
                 SwitchMode(AppMode.Sound);
             }
-            else if (_activeMode == AppMode.Pictures)
+            else if (_activeMode != AppMode.Watch)
             {
                 SwitchMode(AppMode.Watch);
             }
@@ -255,16 +277,26 @@ public partial class MainWindow
             bool startPaused = restoreIntent is { WasPlaying: false };
             if (!_engine.Open(mediaPath, subtitlePath, _videoHost.ChildHandle, startAt, startPaused))
             {
+                _videoPlaying = false;
                 ActionStatusText.Text = "The video engine could not open that file";
+                SyncEmbeddedReport();
                 return false;
             }
 
-            if (!await WaitForEngineAsync(snapshot => snapshot.StateCode == 7 || snapshot.LengthMilliseconds > 0 || snapshot.IsPlaying, 4000)
+            if (!await WaitForEngineAsync(
+                    snapshot => snapshot.StateCode == 7 ||
+                        snapshot.StateCode == EngineSnapshot.StatePlaying ||
+                        snapshot.StateCode == EngineSnapshot.StatePaused ||
+                        snapshot.StateCode == EngineSnapshot.StateEnded,
+                    8000,
+                    generation)
                 || _closing || _engine is null || generation != _mediaGeneration)
             {
-                if (!_closing)
+                if (!_closing && generation == _mediaGeneration)
                 {
+                    _videoPlaying = false;
                     ActionStatusText.Text = "The file opened but did not start playing";
+                    SyncEmbeddedReport();
                 }
 
                 return false;
@@ -272,7 +304,9 @@ public partial class MainWindow
 
             if (_engine.Read() is { StateCode: 7 })
             {
+                _videoPlaying = false;
                 ActionStatusText.Text = "Lowbeam could not play that file (it may be damaged or a type it cannot read)";
+                SyncEmbeddedReport();
                 return false;
             }
 
@@ -404,11 +438,15 @@ public partial class MainWindow
         return verified;
     }
 
-    private async Task<bool> WaitForEngineAsync(Func<EngineSnapshot, bool> condition, int timeoutMilliseconds)
+    private async Task<bool> WaitForEngineAsync(Func<EngineSnapshot, bool> condition, int timeoutMilliseconds, int? expectedGeneration = null)
     {
         Stopwatch watch = Stopwatch.StartNew();
         while (watch.ElapsedMilliseconds < timeoutMilliseconds)
         {
+            if (_closing || (expectedGeneration is int gen && gen != _mediaGeneration))
+            {
+                return false;
+            }
             if (_engine?.Read() is { } snapshot && condition(snapshot))
             {
                 return true;

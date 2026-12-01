@@ -262,7 +262,7 @@ public partial class MainWindow
     private async Task StartAutoTranscriptAsync(string mediaPath, string? subtitlePath, bool force = false, bool refresh = false)
     {
         _autoTranscriptCancellation?.Cancel();
-        if ((!_autoSubtitles && !force) || subtitlePath is not null || _transcriptionCancellation is not null)
+        if ((!_autoSubtitles && !force) || subtitlePath is not null)
         {
             return;
         }
