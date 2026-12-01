@@ -227,6 +227,11 @@ public partial class MainWindow
                 _hardToHearResult = null;
                 _hardToHearBookmark = null;
                 HardToHearReviewPanel.Visibility = Visibility.Collapsed;
+                ResetZoom();
+                _orientRot = 0;
+                _orientFlip = false;
+                ApplyOrientation();
+                ClipClear();
                 if (WatchTextFilterBox is not null)
                 {
                     WatchTextFilterBox.Text = string.Empty;
@@ -261,7 +266,13 @@ public partial class MainWindow
             }
             UpdateTopBarFilename();
             SessionTitlePanel.Visibility = Visibility.Collapsed;
+            UpdateLayout();
             await Dispatcher.Yield(DispatcherPriority.Loaded);
+            for (int wait = 0; wait < 20 && !_closing && _videoHost is not null && _videoHost.ChildHandle == nint.Zero; wait++)
+            {
+                await Task.Delay(25);
+                UpdateLayout();
+            }
             if (_closing || _engine is null || _videoHost is null)
             {
                 return false;
@@ -349,6 +360,10 @@ public partial class MainWindow
             if (_audioOnly || _activeMode == AppMode.Sound)
             {
                 _ = LoadSoundStageForMediaAsync(mediaPath);
+            }
+            if (subtitlePath is not null && File.Exists(subtitlePath))
+            {
+                LoadTranscriptDocument(subtitlePath, mediaPath, announce: false);
             }
             _ = StartAutoTranscriptAsync(mediaPath, subtitlePath);
             return true;

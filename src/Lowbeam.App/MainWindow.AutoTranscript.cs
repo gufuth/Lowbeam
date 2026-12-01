@@ -312,12 +312,15 @@ public partial class MainWindow
                 onPartial: path =>
                 {
                     // Captions appear as each stretch finishes, instead of after the whole film.
-                    if (!cancellation.IsCancellationRequested &&
-                        _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) == true)
+                    _ = Dispatcher.BeginInvoke(() =>
                     {
-                        _engine?.ReloadSubtitle(path);
-                        livePath = path;
-                    }
+                        if (!cancellation.IsCancellationRequested &&
+                            _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) == true)
+                        {
+                            _engine?.ReloadSubtitle(path);
+                            livePath = path;
+                        }
+                    });
                 },
                 startMilliseconds: startAt,
                 refresh: refresh);

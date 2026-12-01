@@ -2075,6 +2075,13 @@ internal static class Program
         Require(engine.Open(v1, s1, hwnd, 0, startPaused: false), "Failed to reopen v1");
         EngineSnapshot s1Reopen = WaitLoaded(engine);
         Require(s1Reopen.StateCode != 7 && s1Reopen.LengthMilliseconds is >= 1500 and <= 2600, $"v1 reopen failed: state={s1Reopen.StateCode}, len={s1Reopen.LengthMilliseconds}");
+
+        // 4. Rapid back-to-back switch (abort v1 mid-load and switch to v2 after 20ms)
+        Require(engine.Open(v1, null, hwnd, 0, startPaused: true), "Failed to start rapid v1");
+        Thread.Sleep(20);
+        Require(engine.Open(v2, null, hwnd, 0, startPaused: true), "Failed to preempt with rapid v2");
+        EngineSnapshot rapidV2 = WaitLoaded(engine);
+        Require(rapidV2.StateCode != 7 && rapidV2.LengthMilliseconds >= 3400, $"rapid v2 failed: state={rapidV2.StateCode}, len={rapidV2.LengthMilliseconds}");
     });
 
     private static void WindowsFileAssociationCoversAll35MediaExtensions()

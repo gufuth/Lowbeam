@@ -43,6 +43,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     private volatile bool _started;
     private volatile bool _loaded;
     private volatile bool _failed;
+    private volatile string? _expectedPath;
     private Pump? _pump;
 
     /// <summary>One event-pump thread, bound to one mpv handle. It never touches a newer instance.</summary>
@@ -208,6 +209,33 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
     }
 
+    private static string? NormalizeMediaPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+        try
+        {
+            return Path.GetFullPath(path).Replace('/', '\\').Trim();
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return path.Replace('/', '\\').Trim();
+        }
+    }
+
+    private bool MatchesExpectedPath()
+    {
+        string? expected = _expectedPath;
+        if (string.IsNullOrWhiteSpace(expected))
+        {
+            return false;
+        }
+        string? actual = NormalizeMediaPath(Str("path"));
+        return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+    }
+
     private void RunPump(Pump pump)
     {
         while (!pump.Stop)
@@ -227,12 +255,15 @@ internal sealed class MpvEngine : IPlaybackEngine
             switch (id)
             {
                 case 6: // START_FILE
-                    _started = true;
-                    _failed = false;
-                    _loaded = false;
+                    if (MatchesExpectedPath())
+                    {
+                        _started = true;
+                        _failed = false;
+                        _loaded = false;
+                    }
                     break;
                 case 8: // FILE_LOADED
-                    if (_started)
+                    if (_started && MatchesExpectedPath())
                     {
                         _loaded = true;
                     }
@@ -240,10 +271,14 @@ internal sealed class MpvEngine : IPlaybackEngine
                     break;
                 case 7: // END_FILE: data -> { int reason; int error }
                     nint data = Marshal.ReadIntPtr(ev, 16);
-                    if (_started && data != nint.Zero && Marshal.ReadInt32(data, 0) == 4)
+                    if (_started && MatchesExpectedPath())
                     {
-                        _failed = true;
-                        WriteLog(["end-file error: " + ErrorText(Marshal.ReadInt32(data, 4))]);
+                        if (!_loaded && data != nint.Zero && Marshal.ReadInt32(data, 0) == 4)
+                        {
+                            _failed = true;
+                            WriteLog(["end-file error: " + ErrorText(Marshal.ReadInt32(data, 4))]);
+                        }
+                        _started = false;
                     }
 
                     break;
@@ -307,6 +342,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         lock (_gate)
         {
             _generation++;
+            _expectedPath = NormalizeMediaPath(mediaPath);
             _started = _loaded = _failed = false;
             _voiceChannelsChecked = false;
             _voiceSurround = false;
@@ -745,39 +781,45 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     public void AddSubtitle(string subtitlePath)
     {
-        if (HasMedia && File.Exists(subtitlePath))
+        lock (_gate)
         {
-            Command("sub-add", subtitlePath, "select");
-            Set("sub-visibility", "yes");
+            if (HasMedia && File.Exists(subtitlePath))
+            {
+                Command("sub-add", subtitlePath, "select");
+                Set("sub-visibility", "yes");
+            }
         }
     }
 
     public void ReloadSubtitle(string subtitlePath)
     {
-        if (!HasMedia || !File.Exists(subtitlePath))
+        lock (_gate)
         {
-            return;
-        }
-
-        int count = (int)(Num("track-list/count") ?? 0);
-        for (int i = 0; i < count; i++)
-        {
-            if (Str($"track-list/{i}/type") == "sub" &&
-                string.Equals(
-                    (Str($"track-list/{i}/external-filename") ?? string.Empty).Replace('/', '\\'),
-                    subtitlePath.Replace('/', '\\'),
-                    StringComparison.OrdinalIgnoreCase))
+            if (!HasMedia || !File.Exists(subtitlePath))
             {
-                string id = ((int)(Num($"track-list/{i}/id") ?? 0)).ToString(Inv);
-                Command("sub-reload", id);
-                Set("sub-visibility", "yes");
-                Set("sid", id);
                 return;
             }
-        }
 
-        Command("sub-add", subtitlePath, "select");
-        Set("sub-visibility", "yes");
+            int count = (int)(Num("track-list/count") ?? 0);
+            for (int i = 0; i < count; i++)
+            {
+                if (Str($"track-list/{i}/type") == "sub" &&
+                    string.Equals(
+                        (Str($"track-list/{i}/external-filename") ?? string.Empty).Replace('/', '\\'),
+                        subtitlePath.Replace('/', '\\'),
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    string id = ((int)(Num($"track-list/{i}/id") ?? 0)).ToString(Inv);
+                    Command("sub-reload", id);
+                    Set("sub-visibility", "yes");
+                    Set("sid", id);
+                    return;
+                }
+            }
+
+            Command("sub-add", subtitlePath, "select");
+            Set("sub-visibility", "yes");
+        }
     }
 
     public (string? Title, string? Artist, string? Album, string? ArtUri) ReadMeta()
@@ -932,13 +974,17 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     public void Stop()
     {
-        if (_h != nint.Zero)
+        lock (_gate)
         {
-            Command("stop");
-        }
+            _expectedPath = null;
+            if (_h != nint.Zero)
+            {
+                Command("stop");
+            }
 
-        _hasMedia = false;
-        _failed = _loaded = _started = false;
+            _hasMedia = false;
+            _failed = _loaded = _started = false;
+        }
     }
 
     public void Dispose()
