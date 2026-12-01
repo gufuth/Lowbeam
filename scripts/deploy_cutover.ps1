@@ -57,20 +57,36 @@ try {
 
     $DeployedExe = Join-Path $TargetDir "Lowbeam.App.exe"
     $StartMenuLnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Lowbeam.lnk"
+    $DesktopLnk = Join-Path ([Environment]::GetFolderPath("Desktop")) "Lowbeam.lnk"
     $ws = New-Object -ComObject WScript.Shell
-    $sc = $ws.CreateShortcut($StartMenuLnk)
-    $sc.TargetPath = $DeployedExe
-    $sc.WorkingDirectory = $TargetDir
-    $sc.IconLocation = "$DeployedExe,0"
-    $sc.Description = "Lowbeam v2 - Local Media Station"
-    $sc.Save()
-    Write-Host "Created Start Menu shortcut: $StartMenuLnk"
+    foreach ($lnkPath in @($StartMenuLnk, $DesktopLnk)) {
+        $sc = $ws.CreateShortcut($lnkPath)
+        $sc.TargetPath = $DeployedExe
+        $sc.WorkingDirectory = $TargetDir
+        $sc.IconLocation = "$DeployedExe,0"
+        $sc.Description = "Lowbeam - Local Media Station"
+        $sc.Save()
+        Write-Host "Created shortcut: $lnkPath"
+    }
 
     $RegBase = "HKCU:\Software\Classes\Applications\Lowbeam.App.exe"
     New-Item -Path "$RegBase\shell\open\command" -Force | Out-Null
     Set-ItemProperty -Path "$RegBase\shell\open\command" -Name "(default)" -Value "`"$DeployedExe`" `"%1`""
     Set-ItemProperty -Path $RegBase -Name "FriendlyAppName" -Value "Lowbeam" -ErrorAction SilentlyContinue
     Write-Host "Verified HKCU Open With registration -> $DeployedExe"
+
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class LowbeamShellRefresh {
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+"@ -ErrorAction SilentlyContinue
+        [LowbeamShellRefresh]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+        Write-Host "Refreshed Windows Explorer icon cache"
+    } catch {}
 }
 finally {
     if (Test-Path $StageDir) {
