@@ -54,6 +54,23 @@ try {
     New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
     Copy-Item -Path (Join-Path $StageDir "*") -Destination $TargetDir -Recurse -Force
     Write-Host "Deployed Lowbeam v2 cleanly to $TargetDir"
+
+    $DeployedExe = Join-Path $TargetDir "Lowbeam.App.exe"
+    $StartMenuLnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Lowbeam.lnk"
+    $ws = New-Object -ComObject WScript.Shell
+    $sc = $ws.CreateShortcut($StartMenuLnk)
+    $sc.TargetPath = $DeployedExe
+    $sc.WorkingDirectory = $TargetDir
+    $sc.IconLocation = "$DeployedExe,0"
+    $sc.Description = "Lowbeam v2 - Local Media Station"
+    $sc.Save()
+    Write-Host "Created Start Menu shortcut: $StartMenuLnk"
+
+    $RegBase = "HKCU:\Software\Classes\Applications\Lowbeam.App.exe"
+    New-Item -Path "$RegBase\shell\open\command" -Force | Out-Null
+    Set-ItemProperty -Path "$RegBase\shell\open\command" -Name "(default)" -Value "`"$DeployedExe`" `"%1`""
+    Set-ItemProperty -Path $RegBase -Name "FriendlyAppName" -Value "Lowbeam" -ErrorAction SilentlyContinue
+    Write-Host "Verified HKCU Open With registration -> $DeployedExe"
 }
 finally {
     if (Test-Path $StageDir) {

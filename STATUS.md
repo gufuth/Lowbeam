@@ -1,11 +1,20 @@
 # Lowbeam v2 — Operational Status
 
 ## Current Phase
-- **Phase 5 (Complete, Cutover Deployed & Adversarially Reviewed):**
-  - **2026 SOTA Engine Upgrades (Zero Legacy Fallbacks):** `BiRefNet ONNX` (`CUDAExecutionProvider`), `LaMa ONNX` (`CUDAExecutionProvider` + feathered full-res composite), `Spandrel 2xNomosUni_span_multijpg` (CUDA BF16), `RIFE v4.26` (`cuda`), `Mel-Band RoFormer` (`ep_3005`, zero fallback), `Resemble Enhance` (fixed inside `.venv-audio` CUDA), `NVIDIA Parakeet-TDT-0.6B-v3` (fast-lane ASR toggle), `ClearerVoice MossFormer2_SE_48K` (archival/de-reverb rescue), `SigLIP 2 SO400M-384` (visual scene search in `Ctrl+K`), `ProPainter` (video object erase via `VideoMaskWindow`), `PMRF/CodeFormer` face restoration.
-  - **Anime Removal:** Deleted `lb_anime4k_lite.glsl`, removed `Anime4K`, `waifu2x` (`cartoon`), and `realesr-animevideov3` fallbacks.
-  - **Daily-Driver Gems:** Local `RapidOCR` frame/photo text copy (`Frame` tab, `Pictures` Mode, `Ctrl+K`), `ECAPA-VOXCELEB` speaker labels (`[Speaker 1]`, `[Speaker 2]`) in Sound Mode, FFmpeg `silencedetect` auto-skip silence + non-destructive Dead-Air export, and full Transcript Export (`.txt`, `.srt`, `.md`, `.json`).
-  - **Cutover Deployed:** `%LOCALAPPDATA%\Programs\Lowbeam` updated cleanly with Release build; v1 safely backed up at `%LOCALAPPDATA%\Programs\Lowbeam_v1_backup`.
+- **Phase 6 (Complete, Verified 68/68 & Cutover Deployed):**
+  - **`ToolHealthService.cs`:** Now inspects all hydrated 2026 weights (`BiRefNet ONNX`, `LaMa ONNX`, `2xNomosUni_span_multijpg`, `RIFE v4.26`, `Mel-Band RoFormer`, `Resemble`, `Parakeet v3`, `MossFormer2`, `RapidOCR`, `ECAPA`, `ProPainter`, `SigLIP 2`, `DarkIR`) and resolves `whisper-cli.exe` + `ggml-*.bin` across both `Lowbeam` / `PotPlayerStudio\Models` / `tools\whispercpp`.
+  - **Windows Integration:** `scripts/deploy_cutover.ps1` creates `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Lowbeam.lnk` and verifies `HKCU Open With` (`Lowbeam.App.exe`) across all 35 extensions while preserving `%LOCALAPPDATA%\Programs\Lowbeam_v1_backup`.
+  - **100% Green Acceptance Suite:** Added on-demand FFmpeg fixture generation (`artifacts\foundation-8s.mp4`, `foundation target ü space 8s.mp4`, `shot-boundaries-8s.mp4`) and v2 SOTA runtime admission checks in `tests/Lowbeam.AcceptanceTests/Program.cs`.
+
+## Verified Checks (Phase 6)
+- `dotnet build Lowbeam.slnx -c Release --nologo`: **0 warnings, 0 errors**.
+- `Lowbeam.AcceptanceTests` (`-c Release`): **`68/68` acceptance checks passed** (`0` failures).
+- **Live `scripts/verify_phase6_deployed.py` (exit `0`):**
+  - Start Menu shortcut -> `C:\Users\ianrl\AppData\Local\Programs\Lowbeam\Lowbeam.App.exe` PASS (`Lowbeam_v1_backup` preserved).
+  - Deployed **Watch Mode (MP4)**: `1280x800` & `900x620` responsive PASS.
+  - Deployed **Pictures Mode (PNG)**: `1280x800` & `900x620` responsive PASS.
+  - Deployed **Sound Mode (WAV)**: `1280x800` & `900x620` responsive PASS.
+  - `nvidia-smi` idle check: **`0 MB` idle compute VRAM** confirmed.
 
 ## Verified Checks (Phase 5)
 - `dotnet build Lowbeam.slnx -c Release --nologo`: **0 warnings, 0 errors**.

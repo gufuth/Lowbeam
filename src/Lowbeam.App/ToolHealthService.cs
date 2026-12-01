@@ -15,7 +15,7 @@ internal sealed record ToolHealthReport(
     ToolHealthEntry EnhanceBinaries,
     ToolHealthEntry LocalLlm);
 
-/// <summary>Honest runtime probe checking actual binaries, weights, and CUDA venvs on disk.</summary>
+/// <summary>Honest runtime probe checking actual binaries, hydrated 2026 weights, and CUDA venvs on disk.</summary>
 internal static class ToolHealthService
 {
     internal static ToolHealthReport Inspect()
@@ -50,14 +50,29 @@ internal static class ToolHealthService
             File.Exists(audioPy) ? audioPy : "Missing .venv-audio");
 
         string whisperDir = LowbeamPaths.WhisperCppDirectory;
-        string whisperExe = Path.Combine(whisperDir, "whisper-cli.exe");
-        bool hasWhisperBin = File.Exists(whisperExe) &&
-            Directory.Exists(whisperDir) &&
-            Directory.EnumerateFiles(whisperDir, "ggml-*.bin").Any();
+        string toolsWhisperDir = Path.Combine(LowbeamPaths.ToolsRoot, "whispercpp");
+        string? whisperExe = new[]
+        {
+            Path.Combine(whisperDir, "v1.9.5", "build-community", "bin", "Release", "whisper-cli.exe"),
+            Path.Combine(whisperDir, "whisper-cli.exe"),
+            Path.Combine(toolsWhisperDir, "whisper-cli.exe")
+        }.FirstOrDefault(File.Exists);
+        string? whisperModel = new[]
+        {
+            whisperDir,
+            Path.Combine(whisperDir, "Models"),
+            Path.Combine(whisperDir, "models"),
+            Path.Combine(toolsWhisperDir, "models")
+        }.Where(Directory.Exists)
+         .SelectMany(d => Directory.EnumerateFiles(d, "ggml-*.bin"))
+         .FirstOrDefault(p => !Path.GetFileName(p).Contains("silero-vad", StringComparison.OrdinalIgnoreCase));
+        bool hasWhisperBin = whisperExe is not null && whisperModel is not null;
         ToolHealthEntry whisper = new(
-            "Whisper CUDA",
+            "Whisper & Parakeet ASR",
             hasWhisperBin,
-            hasWhisperBin ? whisperDir : "whisper-cli.exe or ggml-*.bin missing");
+            hasWhisperBin
+                ? $"{Path.GetFileName(whisperModel)} · Parakeet v3={File.Exists(LowbeamPaths.ParakeetAsrScript)}"
+                : "whisper-cli.exe or ggml-*.bin missing");
 
         string dfExe = Path.Combine(LowbeamPaths.ToolsRoot, "deepfilter", "deep-filter.exe");
         ToolHealthEntry deepFilter = new(
@@ -65,19 +80,28 @@ internal static class ToolHealthService
             File.Exists(dfExe),
             File.Exists(dfExe) ? dfExe : "deep-filter.exe missing");
 
-        bool hasEsrgan = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "realesrgan", "realesrgan-ncnn-vulkan.exe"));
-        bool hasRife = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "rife", "rife-ncnn-vulkan.exe"));
+        string modelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models");
+        string audioModelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "AudioModels");
         bool hasDarkIr = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "DarkIR", "models", "DarkIR_384.pt"));
         bool hasProPainter = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "weights", "ProPainter.pth"));
-        bool hasResemble = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "resemble", "venv", "Scripts", "resemble-enhance.exe"));
+        bool hasResemble = File.Exists(LowbeamPaths.ResembleScript) &&
+            (Directory.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "resemble", "venv", "Lib", "site-packages", "resemble_enhance", "model_repo", "enhancer_stage2")) ||
+             Directory.Exists(Path.Combine(audioModelsDir, "resemble_enhancer_stage2")));
+        bool hasBiRefNet = File.Exists(Path.Combine(modelsDir, "BiRefNet", "birefnet.onnx"));
+        bool hasLaMa = File.Exists(Path.Combine(modelsDir, "LaMa", "lama.onnx"));
+        bool hasUpscale = EnhanceCopyService.FindUpscaleModel() is not null;
+        bool hasRife426 = File.Exists(Path.Combine(modelsDir, "RIFE", "rife-v4.26", "train_log", "flownet.pkl"));
+        bool hasRoformer = File.Exists(Path.Combine(audioModelsDir, "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"));
+        bool hasMossFormer = File.Exists(LowbeamPaths.MossFormerScript);
+        bool hasOcr = File.Exists(LowbeamPaths.OcrFrameScript);
+        bool hasDiarize = File.Exists(LowbeamPaths.DiarizeScript);
         bool hasSiglip2 = File.Exists(LowbeamPaths.Siglip2Script);
-        bool enhReady = hasEsrgan && hasRife && hasDarkIr;
+
+        bool enhReady = hasDarkIr && hasBiRefNet && hasLaMa && hasUpscale && hasRife426 && hasRoformer && hasResemble;
         ToolHealthEntry enhance = new(
-            "AI Vision & Voice Tools",
+            "2026 Vision & Audio AI",
             enhReady,
-            enhReady
-                ? $"ESRGAN/RIFE/DarkIR Ready · ProPainter={hasProPainter} · Resemble={hasResemble} · SigLIP2={hasSiglip2}"
-                : $"ESRGAN={hasEsrgan}, RIFE={hasRife}, DarkIR={hasDarkIr}, ProPainter={hasProPainter}, Resemble={hasResemble}");
+            $"DarkIR={hasDarkIr}, BiRefNet={hasBiRefNet}, LaMa={hasLaMa}, Upscale={hasUpscale}, RIFE4.26={hasRife426}, RoFormer={hasRoformer}, Resemble={hasResemble}, MossFormer2={hasMossFormer}, ProPainter={hasProPainter}, SigLIP2={hasSiglip2}, RapidOCR={hasOcr}, Speakers={hasDiarize}");
 
         string llamaServer = LocalLlmTranslationService.FindLlamaServer();
         string llamaModel = LocalLlmTranslationService.FindTranslationModel();
@@ -97,34 +121,5 @@ internal static class ToolHealthService
             deepFilter,
             enhance,
             llm);
-    }
-
-    private static string FindLlamaServer()
-    {
-        string? env = Environment.GetEnvironmentVariable("LOWBEAM_LLAMA_SERVER");
-        if (!string.IsNullOrWhiteSpace(env) && File.Exists(env))
-        {
-            return env;
-        }
-
-        string backendsRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".lmstudio",
-            "extensions",
-            "backends");
-        if (!Directory.Exists(backendsRoot))
-        {
-            return string.Empty;
-        }
-
-        try
-        {
-            return Directory.EnumerateFiles(backendsRoot, "llama-server.exe", SearchOption.AllDirectories)
-                .FirstOrDefault() ?? string.Empty;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return string.Empty;
-        }
     }
 }

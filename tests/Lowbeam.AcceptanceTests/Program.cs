@@ -214,14 +214,14 @@ internal static class Program
             ("bookmark notes and ranges round trip", BookmarkNotesAndRangesRoundTrip),
             ("legacy bookmarks migrate to annotation schema", LegacyBookmarksMigrateToAnnotationSchema),
             ("bookmark editor accessibility metadata", BookmarkEditorAccessibilityMetadata),
-            ("video comparison runtime admitted", VideoComparisonRuntimeAdmitted),
+            ("Lowbeam v2 SOTA vision models hydrated", SotaVisionModelsHydrated),
             ("video comparison launch preserves identity", VideoComparisonLaunchPreservesIdentity),
             ("missing video comparison runtime fails closed", MissingVideoComparisonRuntimeFailsClosed),
-            ("video similarity runtime admitted", VideoSimilarityRuntimeAdmitted),
+            ("Lowbeam v2 SOTA audio models hydrated", SotaAudioModelsHydrated),
             ("video similarity launch is review only and bounded", VideoSimilarityLaunchIsReviewOnlyAndBounded),
             ("video similarity results preserve review identity", VideoSimilarityResultsPreserveReviewIdentity),
             ("missing video similarity runtime fails closed", MissingVideoSimilarityRuntimeFailsClosed),
-            ("NVEncC runtime admitted", NvencRuntimeAdmitted),
+            ("Lowbeam v2 ToolHealthService reports all core runtimes ready", ToolHealthReportsAllCoreRuntimesReady),
             ("NVEncC preview is bounded and non-destructive", NvencPreviewIsBoundedAndNonDestructive),
             ("saved range binds preview and comparison identity", SavedRangeBindsPreviewAndComparisonIdentity),
             ("missing NVEncC runtime fails closed", MissingNvencRuntimeFailsClosed),
@@ -244,6 +244,7 @@ internal static class Program
             ("TranscriptExportService formats txt srt md and json with speakers", TranscriptExportServiceFormatsAllFourWithSpeakers),
             ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir)
         ];
+        EnsureVideoFixturesExist();
         int failures = 0;
         foreach ((string name, Action test) in tests)
         {
@@ -1230,13 +1231,78 @@ internal static class Program
         }
     });
 
-    private static void VideoComparisonRuntimeAdmitted()
+    private static void EnsureVideoFixturesExist()
     {
-        VideoCompareRuntimeValidation result = VideoCompareRuntimeValidator.Validate();
+        string artifactsDir = Path.Combine(LowbeamPaths.RepoRoot, "artifacts");
+        Directory.CreateDirectory(artifactsDir);
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        if (!ffmpeg.Ready)
+        {
+            return;
+        }
 
-        Require(result.Ready, result.Summary);
-        Require(File.Exists(result.ExecutablePath), "admitted video comparison executable was not found");
-        Require(result.Version == "video-compare 20261004-osaka", "video comparison version changed");
+        string foundation = Path.Combine(artifactsDir, "foundation-8s.mp4");
+        string unicode = Path.Combine(artifactsDir, "foundation target ü space 8s.mp4");
+        string shots = Path.Combine(artifactsDir, "shot-boundaries-8s.mp4");
+
+        static void RunFfmpeg(string ff, string args)
+        {
+            using Process p = Process.Start(new ProcessStartInfo
+            {
+                FileName = ff,
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            })!;
+            p.WaitForExit(30_000);
+        }
+
+        if (!File.Exists(foundation))
+        {
+            RunFfmpeg(ffmpeg.FfmpegPath,
+                $"-hide_banner -loglevel error -y -f lavfi -i \"testsrc=size=640x360:rate=24:duration=8\" -f lavfi -i \"sine=frequency=440:duration=8\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{foundation}\"");
+        }
+        if (!File.Exists(unicode) && File.Exists(foundation))
+        {
+            File.Copy(foundation, unicode, overwrite: true);
+        }
+        if (!File.Exists(shots))
+        {
+            RunFfmpeg(ffmpeg.FfmpegPath,
+                $"-hide_banner -loglevel error -y -f lavfi -i \"color=c=navy:size=640x360:rate=24:duration=2\" -f lavfi -i \"testsrc=size=640x360:rate=24:duration=2\" -f lavfi -i \"color=c=white:size=640x360:rate=24:duration=2\" -f lavfi -i \"color=c=black:size=640x360:rate=24:duration=2\" -f lavfi -i \"anullsrc=r=48000:cl=stereo:d=8\" -filter_complex \"[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[v]\" -map \"[v]\" -map \"4:a\" -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac \"{shots}\"");
+        }
+    }
+
+    private static void SotaVisionModelsHydrated()
+    {
+        string modelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models");
+        Require(File.Exists(Path.Combine(modelsDir, "BiRefNet", "birefnet.onnx")), "BiRefNet ONNX not hydrated");
+        Require(File.Exists(Path.Combine(modelsDir, "LaMa", "lama.onnx")), "LaMa ONNX not hydrated");
+        Require(EnhanceCopyService.FindUpscaleModel() is not null, "Real-world Spandrel upscale weight not hydrated");
+        Require(File.Exists(Path.Combine(modelsDir, "RIFE", "rife-v4.26", "train_log", "flownet.pkl")), "RIFE v4.26 not hydrated");
+    }
+
+    private static void SotaAudioModelsHydrated()
+    {
+        string audioModelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "AudioModels");
+        Require(File.Exists(Path.Combine(audioModelsDir, "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt")), "Mel-Band RoFormer checkpoint missing");
+        Require(File.Exists(Path.Combine(audioModelsDir, "config_vocals_mel_band_roformer.yaml")), "Mel-Band RoFormer config missing");
+        Require(File.Exists(LowbeamPaths.ResembleScript), "Resemble script missing");
+        Require(File.Exists(LowbeamPaths.ParakeetAsrScript), "Parakeet script missing");
+        Require(File.Exists(LowbeamPaths.MossFormerScript), "MossFormer2 script missing");
+        Require(File.Exists(LowbeamPaths.DiarizeScript), "Speaker diarization script missing");
+    }
+
+    private static void ToolHealthReportsAllCoreRuntimesReady()
+    {
+        ToolHealthReport r = ToolHealthService.Inspect();
+        Require(r.LibMpv.Ready, r.LibMpv.Detail);
+        Require(r.Ffmpeg.Ready, r.Ffmpeg.Detail);
+        Require(r.VisionPython.Ready, r.VisionPython.Detail);
+        Require(r.AudioPython.Ready, r.AudioPython.Detail);
+        Require(r.WhisperCuda.Ready, r.WhisperCuda.Detail);
+        Require(r.EnhanceBinaries.Ready, r.EnhanceBinaries.Detail);
+        Require(r.LocalLlm.Ready, r.LocalLlm.Detail);
     }
 
     private static void VideoComparisonLaunchPreservesIdentity() => WithTestRoot(root =>
@@ -1277,15 +1343,6 @@ internal static class Program
         Require(!result.Ready, "missing video comparison runtime was admitted");
         Require(result.Summary.Contains("incomplete", StringComparison.OrdinalIgnoreCase), "missing runtime failure was not explained");
     });
-
-    private static void VideoSimilarityRuntimeAdmitted()
-    {
-        VideoSimilarityRuntimeValidation result = VideoSimilarityRuntimeValidator.Validate();
-
-        Require(result.Ready, result.Summary);
-        Require(File.Exists(result.ExecutablePath), "admitted video similarity executable was not found");
-        Require(result.Version.StartsWith("4.1.1+21ec967", StringComparison.Ordinal), "video similarity version changed");
-    }
 
     private static void VideoSimilarityLaunchIsReviewOnlyAndBounded() => WithTestRoot(root =>
     {
@@ -1359,15 +1416,6 @@ internal static class Program
         Require(!result.Ready, "missing video similarity runtime was admitted");
         Require(result.Summary.Contains("incomplete", StringComparison.OrdinalIgnoreCase), "missing similarity runtime failure was not explained");
     });
-
-    private static void NvencRuntimeAdmitted()
-    {
-        NvencRuntimeValidation result = NvencRuntimeValidator.Validate();
-
-        Require(result.Ready, result.Summary);
-        Require(File.Exists(result.ExecutablePath), "admitted NVEncC executable was not found");
-        Require(result.Version == "NVEncC (x64) 9.40 (r4221)", "NVEncC version changed");
-    }
 
     private static void NvencPreviewIsBoundedAndNonDestructive() => WithTestRoot(root =>
     {

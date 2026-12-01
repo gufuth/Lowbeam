@@ -20,4 +20,5 @@ Lowbeam v2 is a clean rebuild of Lowbeam as a 100% local, zero-cloud-API Windows
 - **Phase 2:** Singing-off audio (`Bandit+ DNR` + `Mel-Band RoFormer` + `DeepFilterNet3`) & 2-stage subtitles/translation (`whisper.cpp` / `Qwen3-ASR` + `CED` + ephemeral `llama-server.exe`).
 - **Phase 3:** Optimized DarkIR, `BiRefNet`, `Restormer` deblur, `RTX VSR` + `ArtCNN`/`Anime4K` + `Spandrel`, `LaMa` + EXIF strip, Zoom Box + Before/After slider.
 - **Phase 4:** Master Design v3 3-mode WPF shell (`Watch · Pictures · Sound`), `Ctrl+K` palette, unified Trim + transcript cut.
-- **Phase 5:** `ProPainter`, `SigLIP 2`, `Resemble Enhance`, and cutover.
+- **Phase 5:** `ProPainter`, `SigLIP 2`, `Resemble Enhance`, anime removal, 5 SOTA model hydrations, daily-driver gems (`RapidOCR`, `ECAPA` speakers, Skip Silence / Dead-Air trim, Transcript Export), and cutover.
+- **Phase 6:** `ToolHealthService` v2 model audit, Start Menu shortcut & `Open With` integration, 100% green `68/68` `Lowbeam.AcceptanceTests`, and live deployed 3-mode verification.
