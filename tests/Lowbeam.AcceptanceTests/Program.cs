@@ -1977,7 +1977,30 @@ internal static class Program
         Require(File.Exists(model), $"Expected Gemma GGUF translation model on disk, got '{model}'");
     }
 
-    private static void MpvEngineSwitchesMediaCleanlyAfterStemFilter() => WithTestRoot(root =>
+    private static void MpvEngineSwitchesMediaCleanlyAfterStemFilter()
+    {
+        Exception? failure = null;
+        Thread sta = new(() =>
+        {
+            try
+            {
+                RunMpvSwitchingCore();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+        if (failure is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
+    private static void RunMpvSwitchingCore() => WithTestRoot(root =>
     {
         FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
         Require(ffmpeg.Ready, "FFmpeg required for MpvEngine switching test");
