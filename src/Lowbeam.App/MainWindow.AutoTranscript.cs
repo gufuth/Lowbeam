@@ -305,7 +305,8 @@ public partial class MainWindow
                     RemoveMusic: _subsIgnoreMusic,
                     RelaxedSpeechFiltering: _subsCatchQuiet,
                     SoundCaptions: _soundCuesEnabled,
-                    TranslateToEnglishFlag: _translateToEnglish),
+                    TranslateToEnglishFlag: _translateToEnglish,
+                    UseFastAsr: _useFastAsr),
                 progress,
                 cancellation.Token,
                 onPartial: path =>

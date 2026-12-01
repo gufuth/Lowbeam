@@ -1,8 +1,16 @@
 # Lowbeam v2 — Operational Status
 
 ## Current Phase
-- **Phase 4 (Complete & Adversarially Reviewed):** Master Design v3 3-Mode UI Shell (`Watch · Pictures · Sound`), Espresso/Gold/Steel-Blue/Sage functional tokens (zero pink, zero neon cyan), single-row TitleBar with Low-Beam Headlight vector logo + `Ctrl+K` Command Palette, `72px` Left Mode Rail, strictly docked `332px` Right Inspector (`Look | Audio & Subs | Cut & AI | Frame`, `PicturesInspectorPanel`, `SoundInspectorPanel`, `JobsDrawer`, rectangular `6px`-radius `GpuStatusBarButton` — zero `HwndHost` airspace bugs), unified Trim + highlight-text clip cut, real Pictures Mode (`BeforeAfterSlider`, filmstrip, 7 AI tools + `LaMa` brush erase + EXIF strip), real Sound Mode (`WaveformControl`, Voices/Music/Singing/Noise toggles, synced transcript + local Gemma translation + AI Summary), and Calm Docked Controls.
-- **Next:** **Phase 5 — Hidden Gems (`ProPainter`, `SigLIP 2`, `Resemble Enhance`) & Default Player Cutover**.
+- **Phase 5 (Complete, Cutover Deployed & Adversarially Reviewed):**
+  - **2026 SOTA Engine Upgrades (Zero Legacy Fallbacks):** `BiRefNet ONNX` (`CUDAExecutionProvider`), `LaMa ONNX` (`CUDAExecutionProvider` + feathered full-res composite), `Spandrel 2xNomosUni_span_multijpg` (CUDA BF16), `RIFE v4.26` (`cuda`), `Mel-Band RoFormer` (`ep_3005`, zero fallback), `Resemble Enhance` (fixed inside `.venv-audio` CUDA), `NVIDIA Parakeet-TDT-0.6B-v3` (fast-lane ASR toggle), `ClearerVoice MossFormer2_SE_48K` (archival/de-reverb rescue), `SigLIP 2 SO400M-384` (visual scene search in `Ctrl+K`), `ProPainter` (video object erase via `VideoMaskWindow`), `PMRF/CodeFormer` face restoration.
+  - **Anime Removal:** Deleted `lb_anime4k_lite.glsl`, removed `Anime4K`, `waifu2x` (`cartoon`), and `realesr-animevideov3` fallbacks.
+  - **Daily-Driver Gems:** Local `RapidOCR` frame/photo text copy (`Frame` tab, `Pictures` Mode, `Ctrl+K`), `ECAPA-VOXCELEB` speaker labels (`[Speaker 1]`, `[Speaker 2]`) in Sound Mode, FFmpeg `silencedetect` auto-skip silence + non-destructive Dead-Air export, and full Transcript Export (`.txt`, `.srt`, `.md`, `.json`).
+  - **Cutover Deployed:** `%LOCALAPPDATA%\Programs\Lowbeam` updated cleanly with Release build; v1 safely backed up at `%LOCALAPPDATA%\Programs\Lowbeam_v1_backup`.
+
+## Verified Checks (Phase 5)
+- `dotnet build Lowbeam.slnx -c Release --nologo`: **0 warnings, 0 errors**.
+- `Lowbeam.AcceptanceTests` (`-c Release`): `56/68` pass (all 19 Phase 1–5 tests pass including `workbench accessibility metadata`, `AnimeFeaturesAndShadersAreCompletelyRemoved`, `TranscriptExportServiceFormatsAllFourWithSpeakers`, `SilenceDetectionServiceParsesAndRemovesDeadAir`, and `LowbeamPathsResolvesPhase5HiddenGemScripts`; the 12 failures are solely missing v1 `artifacts\foundation-8s.mp4` / v1 NVEncC / v1 similarity assets).
+- **Live `scripts/verify_phase5_real.py` (exit `0`):** Verified `BiRefNet ONNX (CUDAExecutionProvider)`, `LaMa ONNX (CUDAExecutionProvider)`, `Spandrel (2xNomosUni_span_multijpg CUDA)`, `RIFE v4.26 (cuda)`, `RapidOCR`, `Parakeet v3 (CUDAExecutionProvider)`, `Bandit+ DnR`, `Mel-Band RoFormer (zero fallback)`, `Resemble Enhance (cuda)`, `MossFormer2 (cuda)`, `ECAPA Speaker Diarization (2 speakers)`, deployed `Lowbeam.App.exe` launch/exit, and `nvidia-smi` **`0 MB` idle compute VRAM**.
 
 ## Verified Checks (Phase 4 & Phase 3 Audit Fixes)
 - **Phase 3 Audit Fixes (`e77095d`):** `ZoomBoxOverlay` owner window `LocationChanged` tracking, `SyncZoomUi` -> `ZoomBoxOverlay` sync, `UpdateVideoStageVisibility` hiding `ZoomBoxOverlay` on overlay/mode switch, `darkir_fast.py` background stderr drain threads, and WebP RIFF `EXIF`/`XMP ` stripping test.

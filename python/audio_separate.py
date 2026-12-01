@@ -108,6 +108,7 @@ def chunked_separate(
             print("MODE_FALLBACK=bandit_dnr", flush=True)
 
     model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)
+    print(f"ENGINE={model_type}", flush=True)
     sr = int(getattr(config.audio, "sample_rate", 44100))
 
     audio, file_sr = sf.read(wav_path, dtype="float32", always_2d=True)

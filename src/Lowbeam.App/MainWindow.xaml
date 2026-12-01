@@ -232,6 +232,39 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="SoftToggleButton" TargetType="ToggleButton">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="10,0" />
+        <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+        <Setter Property="Background" Value="#1B1512" />
+        <Setter Property="BorderBrush" Value="#30251F" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+                        <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="#241C18" />
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Surface" Property="Background" Value="#2A211B" />
+                            <Setter TargetName="Surface" Property="BorderBrush" Value="#5EA8DC" />
+                            <Setter Property="Foreground" Value="#5EA8DC" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <Style x:Key="SoftButton" TargetType="Button">
             <Setter Property="Height" Value="40" />
             <Setter Property="MinWidth" Value="40" />
@@ -1253,9 +1286,11 @@
                                         <WrapPanel Orientation="Horizontal">
                                             <Button x:Name="SoundTranscriptOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Original" Click="SoundTranscriptOriginal_Click" />
                                             <Button x:Name="SoundTranscriptTranslateBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="English Translation" Click="SoundTranscriptTranslate_Click" ToolTip="Translate the transcript to English locally via Gemma." />
+                                            <ToggleButton x:Name="SoundSpeakerLabelsToggle" Style="{StaticResource SoftToggleButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Speaker labels" Click="SoundSpeakerLabelsToggle_Click" ToolTip="Detect speakers locally ([Speaker 1], [Speaker 2]) via ECAPA-VOXCELEB." />
                                         </WrapPanel>
                                         <WrapPanel Grid.Column="2" Orientation="Horizontal">
                                             <Button x:Name="SoundTranscribeNowBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Transcribe Audio" Click="SoundTranscribeNow_Click" />
+                                            <Button x:Name="SoundExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Export…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                             <Button x:Name="SoundCutHighlightedBtn" Style="{StaticResource QuickActionRectButton}" Height="28" Padding="10,0" Margin="0,0,0,4" IsEnabled="False" Content="Cut Clip From Highlighted Text" Click="SoundCutHighlighted_Click" ToolTip="Select one or more transcript lines (Shift+click for a range) to save that exact segment as a new clip." />
                                         </WrapPanel>
                                     </Grid>
@@ -1297,7 +1332,10 @@
                                                         <ColumnDefinition Width="*" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="{Binding TimeText}" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Top" />
-                                                    <TextBlock Grid.Column="1" Text="{Binding Text}" Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap" />
+                                                    <TextBlock Grid.Column="1" Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap">
+                                                        <Run Text="{Binding SpeakerBadge}" Foreground="#5EA8DC" FontWeight="SemiBold" />
+                                                        <Run Text="{Binding Text}" />
+                                                    </TextBlock>
                                                 </Grid>
                                             </DataTemplate>
                                         </ListBox.ItemTemplate>
@@ -1349,6 +1387,7 @@
                                         <Button x:Name="DetectedShotsButton" Style="{StaticResource ShelfTab}" Click="DetectedShotsButton_Click" ToolTip="Find scene changes on this PC" AutomationProperties.Name="Show scene changes" Content="Every scene" />
                                         <Button x:Name="BookmarksScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="BookmarksScenesButton_Click" ToolTip="Show moments you saved for this video" AutomationProperties.Name="Show bookmarks" Content="Bookmarks" />
                                         <Button x:Name="OverviewScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="OverviewScenesButton_Click" ToolTip="Show twelve evenly spaced moments" AutomationProperties.Name="Show scene overview" Content="Evenly spaced" />
+                                        <Button Style="{StaticResource ShelfTab}" Margin="6,0,0,0" Click="GlobalSearchPill_Click" ToolTip="Search scenes by visual description using local SigLIP 2 AI (Ctrl+K)" AutomationProperties.Name="Visual scene search AI" Content="Visual Search (AI)" />
                                         <TextBlock x:Name="ScenesSubtitleText" Visibility="Collapsed" Margin="12,0,0,0" MaxWidth="150" Text="" Foreground="#b09a82" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock x:Name="ScenesStatusText" Grid.Column="1" Margin="20,0" Text="" Foreground="#797773" FontSize="11" HorizontalAlignment="Left" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Scenes status" />
@@ -1721,8 +1760,7 @@
                                         </StackPanel>
                                         <UniformGrid Rows="1" Margin="0,0,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Click="LiveUpscaler_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="anime4k" Content="Anime4K" Click="LiveUpscaler_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
                                         </UniformGrid>
                                         <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses NVIDIA RTX Video Super Resolution during playback.">RTX sharper picture: off</Button>
                                         <TextBlock x:Name="PicRtxStatus" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Text="Needs Super Resolution switched on in the NVIDIA app." />
@@ -1784,12 +1822,19 @@
                                             <CheckBox x:Name="WatchIgnoreMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundIgnore_Click" />
                                             <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Separates voices from loud music before listening for subtitles." />
                                         </Grid>
-                                        <Grid>
+                                        <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchCatchQuietToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundQuiet_Click" />
                                             <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Lowers speech sensitivity threshold to catch whispers and soft talking." />
                                         </Grid>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Fast subtitles (Parakeet v3)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <CheckBox x:Name="WatchFastAsrToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchFastAsrToggle_Click" />
+                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="~10x faster on clean EN/ES/FR/PT speech (NVIDIA Parakeet-TDT v3). Falls back to Whisper for noisy cinema." />
+                                        </Grid>
+                                        <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                     </StackPanel>
                                 </Border>
 
@@ -1836,6 +1881,7 @@
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="4,0,0,0" Content="Search Transcript" Click="TranscriptRailButton_Click" />
                                         </UniformGrid>
+                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (Export Copy)" Click="RemoveDeadAir_Click" ToolTip="Trims long silent pauses (>0.6s) into a new copy without touching the original." />
                                         <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" ToolTip="Re-encodes so the cut starts on the exact frame you marked." />
                                         <StackPanel Visibility="Collapsed">
                                             <Button x:Name="CutStartButton" Click="CutStart_Click" />
@@ -1871,8 +1917,9 @@
                                         <StackPanel x:Name="EnhClipPanel">
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Bigger and sharper</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="2× AI detail upscale. Saves a new copy beside the original." /></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Smoother motion</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Doubles frame rate using RIFE motion interpolation." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhCartoonButton" Tag="cartoon" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Cartoons and anime</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="2× clean upscale tuned for drawn animation." /></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="DeepFilterNet3 noise reduction without re-encoding video." /></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="DeepFilterNet3 noise reduction without re-encoding video." /></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Studio voice restore (Resemble AI)</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Rebuilds muffled, noisy, or thin speech into studio-clear audio without re-encoding video." /></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click">Erase object in video (ProPainter)</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Paint an unwanted object or watermark on a frame and erase it across the next 10s of video locally on GPU." /></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Restormer Real_Denoising on the current frame." /></Grid>
@@ -1985,10 +2032,11 @@
                                             <Button x:Name="OrientUpsideBtn" Style="{StaticResource SoftButton}" Height="26" Margin="3,0,3,0" Click="Orient_Click" Tag="upside">Flip</Button>
                                             <Button x:Name="OrientTransposeBtn" Style="{StaticResource SoftButton}" Height="26" Margin="3,0,0,0" Click="Orient_Click" Tag="transpose">Transpose</Button>
                                         </UniformGrid>
-                                        <StackPanel Orientation="Horizontal">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <Button x:Name="OrientResetBtn" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" Click="Orient_Click" Tag="reset">Reset</Button>
                                             <Button x:Name="OrientSaveBtn" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" Margin="6,0,0,0" Click="OrientSave_Click">Save &amp; Apply</Button>
                                         </StackPanel>
+                                        <Button x:Name="FrameCopyTextBtn" Style="{StaticResource QuickActionRectButton}" Height="30" Content="Copy Text from Frame (OCR)" Click="FrameCopyText_Click" ToolTip="Reads any visible text on the current video frame locally via RapidOCR and copies it to the clipboard." />
                                         <TextBlock x:Name="OrientSaveStatus" Text="" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Margin="0,4,0,0" />
                                     </StackPanel>
                                 </Border>
@@ -2023,7 +2071,8 @@
                         <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" Content="Fix Blurry Faces" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Restores faces in soft or low-res photos (CodeFormer)." /></Grid>
                         <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" Content="Clean Grain &amp; Blur" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Removes sensor noise and grain (Restormer)." /></Grid>
                         <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" Content="Fix Motion Blur" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Sharpens camera shake or subject motion blur (Restormer)." /></Grid>
-                        <Grid Margin="0,0,0,14"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" Content="Colorize Photo" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor)." /></Grid>
+                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" Content="Colorize Photo" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor)." /></Grid>
+                        <Grid Margin="0,0,0,14"><Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" Content="Copy Text (OCR)" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard." /></Grid>
 
                         <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12">
                             <StackPanel>
@@ -2055,15 +2104,24 @@
                                     <Button Grid.Column="1" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Boosts speech clarity and reduces steady background hum live." />
                                 </Grid>
                                 <Slider x:Name="SoundInspectorVoicesSlider" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="SoundInspectorVoicesSlider_Changed" Margin="0,0,0,12" />
-                                <Grid>
+                                <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <TextBlock Text="Auto-Level Volume" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                     <CheckBox x:Name="SoundAutoLevelToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundAutoLevelToggle_Click" />
                                     <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Balances quiet and loud moments dynamically while listening." />
                                 </Grid>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Skip Silence" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                    <CheckBox x:Name="SoundSkipSilenceToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundSkipSilenceToggle_Click" />
+                                    <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Automatically jumps over long silent pauses while listening in Sound Mode." />
+                                </Grid>
                             </StackPanel>
                         </Border>
                         <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Trim &amp; Save Audio Copy" Click="ClipButton_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip." /></Grid>
+                        <Grid Margin="0,0,0,8"><Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Remove Dead Air (Export Copy)" Click="RemoveDeadAir_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Exports a tighter copy with silent gaps (&gt;0.6s) removed, leaving the original untouched." /></Grid>
+                        <Grid Margin="0,0,0,8"><Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Studio Voice Restore (Resemble AI)" Click="SoundResemble_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality." /></Grid>
+                        <Grid Margin="0,0,0,8"><Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Archival / De-Reverb Rescue (MossFormer2)" Click="SoundMossFormer_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise." /></Grid>
                         <Grid Margin="0,0,0,12"><Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Summarize Recording (Local AI)" Click="SoundSummarize_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript." /></Grid>
                         <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#1B1512" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
                             <StackPanel>

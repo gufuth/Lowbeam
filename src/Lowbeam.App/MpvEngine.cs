@@ -392,7 +392,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         _upscaleMode = mode.ToLowerInvariant() switch
         {
-            "rtx" or "artcnn" or "anime4k" => mode.ToLowerInvariant(),
+            "rtx" or "artcnn" => mode.ToLowerInvariant(),
             _ => "off"
         };
         _rtxWanted = _upscaleMode == "rtx";
@@ -433,9 +433,9 @@ internal sealed class MpvEngine : IPlaybackEngine
                 .Where(System.IO.File.Exists)
                 .Select(p => p.Replace('\\', '/')));
         }
-        if (!skipHeavy && _upscaleMode is "artcnn" or "anime4k")
+        if (!skipHeavy && _upscaleMode == "artcnn")
         {
-            string upShader = System.IO.Path.Combine(ShaderDir, _upscaleMode == "artcnn" ? "lb_artcnn_lite.glsl" : "lb_anime4k_lite.glsl");
+            string upShader = System.IO.Path.Combine(ShaderDir, "lb_artcnn_lite.glsl");
             if (System.IO.File.Exists(upShader))
             {
                 paths.Add(upShader.Replace('\\', '/'));

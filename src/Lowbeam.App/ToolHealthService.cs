@@ -68,11 +68,16 @@ internal static class ToolHealthService
         bool hasEsrgan = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "realesrgan", "realesrgan-ncnn-vulkan.exe"));
         bool hasRife = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "rife", "rife-ncnn-vulkan.exe"));
         bool hasDarkIr = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "DarkIR", "models", "DarkIR_384.pt"));
+        bool hasProPainter = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "weights", "ProPainter.pth"));
+        bool hasResemble = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "resemble", "venv", "Scripts", "resemble-enhance.exe"));
+        bool hasSiglip2 = File.Exists(LowbeamPaths.Siglip2Script);
         bool enhReady = hasEsrgan && hasRife && hasDarkIr;
         ToolHealthEntry enhance = new(
-            "Real-ESRGAN / RIFE / DarkIR",
+            "AI Vision & Voice Tools",
             enhReady,
-            enhReady ? "All 3 present" : $"ESRGAN={hasEsrgan}, RIFE={hasRife}, DarkIR={hasDarkIr}");
+            enhReady
+                ? $"ESRGAN/RIFE/DarkIR Ready · ProPainter={hasProPainter} · Resemble={hasResemble} · SigLIP2={hasSiglip2}"
+                : $"ESRGAN={hasEsrgan}, RIFE={hasRife}, DarkIR={hasDarkIr}, ProPainter={hasProPainter}, Resemble={hasResemble}");
 
         string llamaServer = LocalLlmTranslationService.FindLlamaServer();
         string llamaModel = LocalLlmTranslationService.FindTranslationModel();

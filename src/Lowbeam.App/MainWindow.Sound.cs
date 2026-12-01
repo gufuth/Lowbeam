@@ -8,14 +8,19 @@ namespace Lowbeam.App;
 
 public partial class MainWindow
 {
-    private sealed record SoundCueRow(long StartMilliseconds, long EndMilliseconds, string TimeText, string Text);
+    private sealed record SoundCueRow(long StartMilliseconds, long EndMilliseconds, string TimeText, string SpeakerBadge, string Text);
 
     private readonly ObservableCollection<SoundCueRow> _soundCueRows = [];
+    private readonly Dictionary<string, IReadOnlyList<SpeakerSegment>> _speakerSegmentsByMedia = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, IReadOnlyList<SilenceSpan>> _silencesByMedia = new(StringComparer.OrdinalIgnoreCase);
     private string? _waveformLoadedForPath;
     private string? _translatedSrtCacheText;
     private string? _translatedSrtCacheMedia;
     private bool _showingEnglishTranslation;
     private bool _soundWaveformHooked;
+    private bool _speakerLabelsEnabled;
+    private bool _skipSilenceEnabled;
+    private DateTime _lastSilenceSkipUtc = DateTime.MinValue;
 
     private async Task LoadSoundStageForMediaAsync(string mediaPath)
     {
@@ -48,12 +53,35 @@ public partial class MainWindow
             _translatedSrtCacheText = null;
             _translatedSrtCacheMedia = null;
             _showingEnglishTranslation = false;
+            _speakerLabelsEnabled = _speakerSegmentsByMedia.ContainsKey(mediaPath);
+            SoundSpeakerLabelsToggle.IsChecked = _speakerLabelsEnabled;
             SoundSummaryCard.Visibility = Visibility.Collapsed;
             SoundWaveform.SetPeaks([]);
             double[] peaks = await WaveformService.ExtractPeaksAsync(mediaPath, 220);
             if (string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
             {
                 SoundWaveform.SetPeaks(peaks);
+            }
+            if (_skipSilenceEnabled && !_silencesByMedia.ContainsKey(mediaPath))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+                        if (ffmpeg.Ready)
+                        {
+                            (IReadOnlyList<SilenceSpan> spans, _) = await SilenceDetectionService.DetectSilencesAsync(mediaPath, ffmpeg.FfmpegPath);
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                _silencesByMedia[mediaPath] = spans;
+                            });
+                        }
+                    }
+                    catch
+                    {
+                    }
+                });
             }
         }
     }
@@ -91,6 +119,23 @@ public partial class MainWindow
         {
             SoundWaveform.SetSelectionRange(null, null);
         }
+
+        if (_skipSilenceEnabled &&
+            _ownedMediaPath is { } media &&
+            _engine?.Read()?.IsPlaying == true &&
+            _silencesByMedia.TryGetValue(media, out IReadOnlyList<SilenceSpan>? spans) &&
+            (DateTime.UtcNow - _lastSilenceSkipUtc).TotalMilliseconds >= 400)
+        {
+            foreach (SilenceSpan sp in spans)
+            {
+                if (posMs >= sp.StartMs + 80 && posMs < sp.EndMs - 140 && sp.EndMs - sp.StartMs >= 600)
+                {
+                    _lastSilenceSkipUtc = DateTime.UtcNow;
+                    _ = ExecuteControlAsync(new ControlRequest(ControlKind.Seek, Math.Max(0, sp.EndMs - 100)));
+                    break;
+                }
+            }
+        }
     }
 
     private void RefreshSoundTranscriptList()
@@ -107,9 +152,19 @@ public partial class MainWindow
             return;
         }
 
+        IReadOnlyList<SpeakerSegment>? speakers = null;
+        if (_speakerLabelsEnabled && _ownedMediaPath is { } media)
+        {
+            _speakerSegmentsByMedia.TryGetValue(media, out speakers);
+        }
+
         foreach (TimedTextCue cue in doc.Cues)
         {
-            _soundCueRows.Add(new SoundCueRow(cue.StartMilliseconds, cue.EndMilliseconds, FormatTime(cue.StartMilliseconds), cue.Text.Replace('\n', ' ')));
+            string? spk = _speakerLabelsEnabled
+                ? SpeakerDiarizationService.ResolveSpeakerForCue(speakers, cue.StartMilliseconds, cue.EndMilliseconds)
+                : null;
+            string badge = string.IsNullOrWhiteSpace(spk) ? string.Empty : $"[{spk}] ";
+            _soundCueRows.Add(new SoundCueRow(cue.StartMilliseconds, cue.EndMilliseconds, FormatTime(cue.StartMilliseconds), badge, cue.Text.Replace('\n', ' ')));
         }
     }
 
@@ -122,6 +177,228 @@ public partial class MainWindow
     private void SoundModeNoise_Click(object sender, RoutedEventArgs e)
     {
         Enh_Click(EnhVoicesButton, new RoutedEventArgs());
+    }
+
+    private void SoundResemble_Click(object sender, RoutedEventArgs e)
+    {
+        Enh_Click(EnhResembleButton, new RoutedEventArgs());
+    }
+
+    private async void SoundMossFormer_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open an audio or video file first.", null);
+            return;
+        }
+        EnhanceTool? tool = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "mossformer");
+        if (tool is null)
+        {
+            return;
+        }
+        if (EnhanceCopyService.WhyNot(tool) is { } reason)
+        {
+            ShowToast(reason, null);
+            return;
+        }
+
+        SoundMossFormerBtn.IsEnabled = false;
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+            string outPath = await EnhanceCopyService.CreateAsync(
+                tool, media, 0, 0, ffmpeg,
+                msg => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
+                CancellationToken.None);
+            RememberCopy(outPath, tool.Label);
+            ShowToast($"Saved archival clean copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"MossFormer2 rescue failed: {ex.Message}", null);
+        }
+        finally
+        {
+            SoundMossFormerBtn.IsEnabled = true;
+        }
+    }
+
+    private async void SoundSpeakerLabelsToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _speakerLabelsEnabled = SoundSpeakerLabelsToggle.IsChecked == true;
+        if (!_speakerLabelsEnabled)
+        {
+            RefreshSoundTranscriptList();
+            return;
+        }
+
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open an audio file first.", null);
+            SoundSpeakerLabelsToggle.IsChecked = false;
+            _speakerLabelsEnabled = false;
+            return;
+        }
+
+        if (!_speakerSegmentsByMedia.ContainsKey(media))
+        {
+            try
+            {
+                ActionStatusText.Text = "Detecting speakers locally…";
+                IReadOnlyList<SpeakerSegment> segs = await SpeakerDiarizationService.DiarizeAsync(media);
+                _speakerSegmentsByMedia[media] = segs;
+                int uniqueSpeakers = segs.Select(s => s.Speaker).Distinct(StringComparer.Ordinal).Count();
+                ActionStatusText.Text = uniqueSpeakers > 0
+                    ? $"Detected {uniqueSpeakers} speaker(s)"
+                    : "No distinct speech segments found";
+            }
+            catch (Exception ex)
+            {
+                SoundSpeakerLabelsToggle.IsChecked = false;
+                _speakerLabelsEnabled = false;
+                ShowToast($"Speaker labels failed: {ex.Message}", null);
+                return;
+            }
+        }
+        RefreshSoundTranscriptList();
+    }
+
+    private async void SoundSkipSilenceToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _skipSilenceEnabled = SoundSkipSilenceToggle.IsChecked == true;
+        if (!_skipSilenceEnabled)
+        {
+            ActionStatusText.Text = "Skip Silence off";
+            return;
+        }
+
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            SoundSkipSilenceToggle.IsChecked = false;
+            _skipSilenceEnabled = false;
+            return;
+        }
+
+        if (!_silencesByMedia.ContainsKey(media))
+        {
+            try
+            {
+                FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+                if (!ffmpeg.Ready)
+                {
+                    return;
+                }
+                ActionStatusText.Text = "Scanning silent gaps…";
+                (IReadOnlyList<SilenceSpan> spans, _) = await SilenceDetectionService.DetectSilencesAsync(media, ffmpeg.FfmpegPath);
+                _silencesByMedia[media] = spans;
+                ActionStatusText.Text = spans.Count > 0
+                    ? $"Skip Silence on ({spans.Count} gaps found)"
+                    : "Skip Silence on (no long gaps)";
+            }
+            catch
+            {
+                ActionStatusText.Text = "Skip Silence scan failed";
+            }
+        }
+    }
+
+    private async void RemoveDeadAir_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open an audio or video file first.", null);
+            return;
+        }
+        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+        if (!ffmpeg.Ready)
+        {
+            ShowToast("FFmpeg is not ready on this PC.", null);
+            return;
+        }
+
+        string dir = Path.GetDirectoryName(media) ?? string.Empty;
+        string stem = Path.GetFileNameWithoutExtension(media);
+        string ext = MediaRegistry.IsVideo(media) ? ".mp4" : ".m4a";
+        string output = Path.Combine(dir, $"{stem} (no dead air){ext}");
+        for (int n = 2; File.Exists(output); n++)
+        {
+            output = Path.Combine(dir, $"{stem} (no dead air {n}){ext}");
+        }
+
+        try
+        {
+            await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Remove Dead Air",
+                Path.GetFileName(media),
+                async (ctx, ct) =>
+                {
+                    ctx.ReportProgress(25, "Trimming silent pauses…");
+                    string saved = await SilenceDetectionService.ExportWithoutSilenceAsync(media, output, ffmpeg.FfmpegPath, ct);
+                    ctx.ReportProgress(100, "Done");
+                    return saved;
+                });
+            RememberCopy(output, "Remove Dead Air");
+            ShowToast($"Saved tighter copy: {Path.GetFileName(output)}", output);
+        }
+        catch (Exception ex)
+        {
+            ShowToast(ex.Message, null);
+        }
+    }
+
+    private void ExportTranscript_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media)
+        {
+            ShowToast("Open a video or audio file first.", null);
+            return;
+        }
+
+        TimedTextDocument? doc = _showingEnglishTranslation && _translatedSrtCacheText is not null
+            ? TimedTextService.ParseSubRipText(_translatedSrtCacheText)
+            : _transcriptDocument;
+
+        if (doc is not { Cues.Count: > 0 })
+        {
+            ShowToast("Generate subtitles or transcribe the audio first.", null);
+            return;
+        }
+
+        string dir = Path.GetDirectoryName(media) ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        string stem = Path.GetFileNameWithoutExtension(media);
+        Microsoft.Win32.SaveFileDialog dlg = new()
+        {
+            InitialDirectory = Directory.Exists(dir) ? dir : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            FileName = $"{stem} transcript",
+            Filter = "Plain Text (*.txt)|*.txt|SubRip Subtitles (*.srt)|*.srt|Markdown Summary + Transcript (*.md)|*.md|JSON (*.json)|*.json",
+            DefaultExt = ".txt"
+        };
+        if (dlg.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        IReadOnlyList<SpeakerSegment>? speakers = null;
+        if (_speakerLabelsEnabled)
+        {
+            _speakerSegmentsByMedia.TryGetValue(media, out speakers);
+        }
+        string? summary = SoundSummaryCard.Visibility == Visibility.Visible ? SoundSummaryText.Text : null;
+
+        try
+        {
+            TranscriptExportService.ExportToFile(dlg.FileName, doc, Path.GetFileName(media), speakers, summary);
+            ShowToast($"Transcript saved: {Path.GetFileName(dlg.FileName)}", dlg.FileName);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not save transcript: {ex.Message}", null);
+        }
     }
 
     private void SoundInspectorVoicesSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)

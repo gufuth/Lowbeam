@@ -22,3 +22,7 @@ tqdm
 requests
 future
 onnxruntime-gpu
+open-clip-torch
+ftfy
+wcwidth
+sentencepiece

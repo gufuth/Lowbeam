@@ -52,7 +52,8 @@ internal sealed record LocalTranscriptionOptions(
     bool SoundCaptions = true,
     bool RemoveMusic = false,
     int AudioStreamIndex = 0,
-    bool TranslateToEnglishFlag = false)
+    bool TranslateToEnglishFlag = false,
+    bool UseFastAsr = false)
 {
     internal string LanguageCode => Language switch
     {
@@ -119,6 +120,17 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         IProgress<LocalTranscriptionProgress>? progress,
         CancellationToken cancellationToken)
     {
+        if (options.UseFastAsr &&
+            options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.English or LocalTranscriptionLanguage.Spanish or LocalTranscriptionLanguage.French or LocalTranscriptionLanguage.Portuguese &&
+            File.Exists(LowbeamPaths.AudioPython) &&
+            File.Exists(LowbeamPaths.ParakeetAsrScript))
+        {
+            if (await TryRunParakeetAsync(wavePath, outputSrtPath, cancellationToken))
+            {
+                return;
+            }
+        }
+
         string outputPrefix = Path.Combine(
             Path.GetDirectoryName(outputSrtPath) ?? string.Empty,
             Path.GetFileNameWithoutExtension(outputSrtPath));
@@ -221,6 +233,60 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             throw new InvalidDataException(string.IsNullOrWhiteSpace(detail)
                 ? "The admitted local transcription worker did not produce timed text."
                 : $"Local transcription failed: {detail}");
+        }
+    }
+
+    private static async Task<bool> TryRunParakeetAsync(string wavePath, string outputSrtPath, CancellationToken cancellationToken)
+    {
+        try
+        {
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.ParakeetAsrScript) ?? LowbeamPaths.RepoRoot
+            };
+            psi.ArgumentList.Add(LowbeamPaths.ParakeetAsrScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(wavePath);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(outputSrtPath);
+
+            using Process p = new() { StartInfo = psi };
+            if (!p.Start())
+            {
+                return false;
+            }
+            LowerPriority(p);
+            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+            try
+            {
+                Task<string> outTask = p.StandardOutput.ReadToEndAsync(cancellationToken);
+                Task<string> errTask = p.StandardError.ReadToEndAsync(cancellationToken);
+                await p.WaitForExitAsync(cancellationToken);
+                _ = await outTask;
+                _ = await errTask;
+                return p.ExitCode == 0 && File.Exists(outputSrtPath) && new FileInfo(outputSrtPath).Length > 0;
+            }
+            finally
+            {
+                if (!p.HasExited)
+                {
+                    TryKill(p);
+                }
+                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -1337,6 +1403,10 @@ internal sealed class LocalTranscriptionService
         {
             // Catch quiet speech changed meaning on 21 Nov (soft speech detection, not detection off).
             parts.Add("catch-quiet-v2");
+        }
+        if (options.UseFastAsr)
+        {
+            parts.Add("parakeet-v3");
         }
 
         string identity = string.Join('|', parts);

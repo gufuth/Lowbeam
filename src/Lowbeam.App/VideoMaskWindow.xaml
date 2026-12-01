@@ -1,0 +1,55 @@
+<Window x:Class="Lowbeam.App.VideoMaskWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Paint Object to Erase (ProPainter)"
+        Width="920" Height="640" MinWidth="680" MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        Background="#120E0C" Foreground="#F2EAE1"
+        FontFamily="Segoe UI Variable Text, Segoe UI">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="Paint over the object or watermark to erase from this clip" FontSize="15" FontWeight="SemiBold" Foreground="#F2EAE1" />
+                <TextBlock Text="ProPainter removes it across the next 10 seconds on GPU while keeping the original audio untouched." FontSize="12" Foreground="#A8998B" Margin="0,2,0,0" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="Brush" Foreground="#A8998B" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <Slider x:Name="BrushSlider" Width="110" Minimum="8" Maximum="64" Value="28" VerticalAlignment="Center" />
+            </StackPanel>
+        </Grid>
+
+        <Border Grid.Row="1" Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Image x:Name="FrameImage" Stretch="Uniform" />
+                <Canvas x:Name="PaintCanvas" Background="Transparent" Cursor="Cross"
+                        Width="{Binding ActualWidth, ElementName=FrameImage}"
+                        Height="{Binding ActualHeight, ElementName=FrameImage}"
+                        MouseLeftButtonDown="PaintCanvas_MouseDown"
+                        MouseMove="PaintCanvas_MouseMove"
+                        MouseLeftButtonUp="PaintCanvas_MouseUp" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button Content="Clear Mask" Height="34" Padding="14,0" HorizontalAlignment="Left" Background="#1B1512" Foreground="#F2EAE1" BorderBrush="#30251F" BorderThickness="1" Cursor="Hand" Click="Clear_Click" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button Content="Cancel" Height="34" Padding="14,0" Background="#1B1512" Foreground="#F2EAE1" BorderBrush="#30251F" BorderThickness="1" Cursor="Hand" Click="Cancel_Click" />
+                <Button Content="Erase From Clip" Height="34" Padding="18,0" Margin="8,0,0,0" Background="#E6BC6A" Foreground="#120E0C" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Click="Apply_Click" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

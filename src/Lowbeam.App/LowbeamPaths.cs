@@ -27,7 +27,25 @@ internal static class LowbeamPaths
                 }
                 dir = Path.GetDirectoryName(dir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             }
+            string marker = Path.Combine(AppContext.BaseDirectory, "lowbeam-repo-root.txt");
+            if (File.Exists(marker))
+            {
+                string configured = File.ReadAllText(marker).Trim();
+                if (!string.IsNullOrWhiteSpace(configured) && Directory.Exists(configured))
+                {
+                    return configured;
+                }
+            }
             return AppContext.BaseDirectory;
+        }
+    }
+
+    internal static string PythonScriptsDir
+    {
+        get
+        {
+            string local = Path.Combine(AppContext.BaseDirectory, "python");
+            return Directory.Exists(local) ? local : Path.Combine(RepoRoot, "python");
         }
     }
 
@@ -57,17 +75,35 @@ internal static class LowbeamPaths
         }
     }
 
-    internal static string AudioSeparateScript => Path.Combine(RepoRoot, "python", "audio_separate.py");
+    internal static string AudioSeparateScript => Path.Combine(PythonScriptsDir, "audio_separate.py");
 
-    internal static string CedTaggerScript => Path.Combine(RepoRoot, "python", "ced_tagger.py");
+    internal static string CedTaggerScript => Path.Combine(PythonScriptsDir, "ced_tagger.py");
 
-    internal static string DarkIrFastScript => Path.Combine(RepoRoot, "python", "darkir_fast.py");
+    internal static string DarkIrFastScript => Path.Combine(PythonScriptsDir, "darkir_fast.py");
 
-    internal static string BiRefNetScript => Path.Combine(RepoRoot, "python", "birefnet_cutout.py");
+    internal static string BiRefNetScript => Path.Combine(PythonScriptsDir, "birefnet_cutout.py");
 
-    internal static string LamaInpaintScript => Path.Combine(RepoRoot, "python", "lama_inpaint.py");
+    internal static string LamaInpaintScript => Path.Combine(PythonScriptsDir, "lama_inpaint.py");
 
-    internal static string SpandrelUpscaleScript => Path.Combine(RepoRoot, "python", "spandrel_upscale.py");
+    internal static string SpandrelUpscaleScript => Path.Combine(PythonScriptsDir, "spandrel_upscale.py");
+
+    internal static string ProPainterScript => Path.Combine(PythonScriptsDir, "propainter_erase.py");
+
+    internal static string Siglip2Script => Path.Combine(PythonScriptsDir, "siglip2_scene_search.py");
+
+    internal static string ResembleScript => Path.Combine(PythonScriptsDir, "resemble_voice.py");
+
+    internal static string RifeV426Script => Path.Combine(PythonScriptsDir, "rife_v426.py");
+
+    internal static string ParakeetAsrScript => Path.Combine(PythonScriptsDir, "parakeet_asr.py");
+
+    internal static string MossFormerScript => Path.Combine(PythonScriptsDir, "mossformer_rescue.py");
+
+    internal static string PmrfFacesScript => Path.Combine(PythonScriptsDir, "pmrf_faces.py");
+
+    internal static string OcrFrameScript => Path.Combine(PythonScriptsDir, "ocr_frame.py");
+
+    internal static string DiarizeScript => Path.Combine(PythonScriptsDir, "diarize_speakers.py");
 
     internal static string WhisperCppDirectory
     {

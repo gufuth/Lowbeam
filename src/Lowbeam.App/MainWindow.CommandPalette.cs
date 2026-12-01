@@ -54,6 +54,9 @@ public partial class MainWindow
             new("Tool", "Toggle Auto Subtitles", "Generate local subtitles automatically", () => AutoSubtitlesButton_Click(AutoSubtitlesButton, new RoutedEventArgs())),
             new("Tool", "Translate Subtitles to English", "Local Gemma 4 translation (0 MB idle VRAM)", () => { WatchTranslateToggle.IsChecked = !(WatchTranslateToggle.IsChecked == true); WatchTranslateToggle_Click(WatchTranslateToggle, new RoutedEventArgs()); }),
             new("Tool", "Remove Music & Singing", "Isolate spoken dialogue and room audio via Bandit+", () => _ = ToggleStemAsync(voice: false)),
+            new("Tool", "Copy Text from Frame / Photo (Local OCR)", "Read visible text via RapidOCR and copy to clipboard", () => { if (_activeMode == AppMode.Pictures) PictureCopyText_Click(PictureCopyTextBtn, new RoutedEventArgs()); else FrameCopyText_Click(FrameCopyTextBtn, new RoutedEventArgs()); }),
+            new("Tool", "Remove Dead Air / Silence (Export Copy)", "Trim silent pauses (>0.6s) into a new copy", () => RemoveDeadAir_Click(SoundTrimSilenceBtn, new RoutedEventArgs())),
+            new("Tool", "Export / Download Full Transcript", "Save transcript as .txt, .srt, .md, or .json", () => ExportTranscript_Click(SoundExportTranscriptBtn, new RoutedEventArgs())),
             new("Tool", "Take Screenshot (S)", "Save current video frame as PNG", () => TakeScreenshot()),
             new("View", "Up Next Queue (Ctrl+3)", "Manage queued media", () => QueueRailButton_Click(QueueRailButton, new RoutedEventArgs())),
             new("View", "Library & Playlists (Ctrl+2)", "Browse folders and saved playlists", () => LibraryRailButton_Click(LibraryRailButton, new RoutedEventArgs())),
@@ -96,10 +99,51 @@ public partial class MainWindow
                 i.Category.Contains(q, StringComparison.OrdinalIgnoreCase))
               .Take(35);
 
-        CommandPaletteResultsList.ItemsSource = matches.ToList();
+        List<CommandPaletteItem> results = matches.ToList();
+        if (q.Length >= 2 && _ownedMediaPath is { } media && MediaRegistry.IsVideo(media))
+        {
+            results.Insert(0, new CommandPaletteItem(
+                "Visual AI",
+                $"Search video visually for \"{q}\" (SigLIP 2)",
+                "Local AI scans frames on GPU & jumps to matching moments",
+                () => _ = RunVisualSceneSearchFromPaletteAsync(media, q)));
+        }
+
+        CommandPaletteResultsList.ItemsSource = results;
         if (CommandPaletteResultsList.Items.Count > 0)
         {
             CommandPaletteResultsList.SelectedIndex = 0;
+        }
+    }
+
+    private async Task RunVisualSceneSearchFromPaletteAsync(string mediaPath, string query)
+    {
+        try
+        {
+            ActionStatusText.Text = $"Searching scenes for \"{query}\"…";
+            IReadOnlyList<VisualSceneHit> hits = await VisualSceneSearchService.SearchAsync(mediaPath, query);
+            if (hits.Count == 0)
+            {
+                ShowToast($"No visual matches found for \"{query}\".", null);
+                return;
+            }
+
+            List<CommandPaletteItem> hitItems = hits.Select(h => new CommandPaletteItem(
+                "Visual Match",
+                $"{FormatTime(h.TimeMilliseconds)}  ·  {query}",
+                $"Confidence score {h.Score:0.000} — press Enter to jump here",
+                async () => await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, h.TimeMilliseconds)))).ToList();
+
+            CommandPaletteOverlay.Visibility = Visibility.Visible;
+            UpdateVideoStageVisibility();
+            CommandPaletteResultsList.ItemsSource = hitItems;
+            CommandPaletteResultsList.SelectedIndex = 0;
+            CommandPaletteResultsList.Focus();
+            ActionStatusText.Text = $"Found {hits.Count} matching scenes";
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Visual search failed: {ex.Message}", null);
         }
     }
 

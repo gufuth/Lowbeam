@@ -9,7 +9,7 @@ internal sealed record EnhanceTool(string Id, string Label, string Plain, string
 
 /// <summary>
 /// Makes a NEW improved copy of a stretch of the current video with a local AI tool
-/// (Real-ESRGAN, RIFE, waifu2x). Frames go out to PNG, the tool runs on the graphics card, frames are
+/// (RealPLKSR/Spandrel, Real-ESRGAN, RIFE, DarkIR). Frames go out to PNG, the tool runs on the graphics card, frames are
 /// put back together with the original sound. The original is never touched, an existing file is never
 /// overwritten (temp file, then rename), cancelling kills the whole worker tree, and only one job runs at a time.
 /// </summary>
@@ -23,29 +23,42 @@ internal static class EnhanceCopyService
 
     internal static readonly IReadOnlyList<EnhanceTool> Tools =
     [
-        new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Fast. Skin can look a little smooth on close-ups.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
-        new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow.", "smoother", "rife", "rife-ncnn-vulkan.exe"),
-        new("cartoon", "Cartoons and anime", "Twice the size, tuned for drawings and animation.", "cartoon", "waifu2x", "waifu2x-ncnn-vulkan.exe"),
+        new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
+        new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
         new("voices", "Remove background noise", "Takes hiss, hum, fans and room noise out of the sound so talking is clearer. The picture is kept as it is.", "clean voices", "deepfilter", "deep-filter.exe"),
         // Python tools: about 10 to 15 seconds per picture, so they work on the frame you are looking at.
         new("clean", "Clean this frame", "Removes noise and grain from the picture on screen. Saves a PNG.", "clean", "", "", "restormer.py"),
         new("deblur", "Fix motion blur", "Sharpens motion blur in the picture on screen using Restormer. Saves a PNG.", "deblurred", "", "", "restormer.py"),
-        new("faces", "Fix faces in this frame", "Restores blurry or damaged faces in the picture on screen. Saves a PNG.", "faces", "", "", "codeformer.py"),
+        new("faces", "Fix faces in this frame", "Restores blurry or damaged faces in the picture on screen. Saves a PNG.", "faces", "", "", "pmrf_faces.py"),
         new("colour", "Colour this frame", "Adds colour to a black and white picture on screen. Saves a PNG.", "coloured", "", "", "ddcolor.py"),
         new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "birefnet_cutout.py"),
         // Sound: splits voices + effects from music & singing, keeping both as separate sound tracks.
-        new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py")
+        new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py"),
+        new("resemble", "Studio voice restore (Resemble AI)", "Rebuilds muffled, noisy, or thin speech into studio-clear audio without re-encoding video.", "studio voice", "", "", "resemble_voice.py"),
+        new("mossformer", "Archival / De-Reverb Rescue (MossFormer2)", "Removes heavy room echo and archival noise at 48 kHz without re-encoding video.", "archival clean", "", "", "mossformer_rescue.py")
     ];
 
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
+
+    internal static string? FindUpscaleModel()
+    {
+        string upscaleDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Upscale");
+        if (!Directory.Exists(upscaleDir))
+        {
+            return null;
+        }
+        return Directory.EnumerateFiles(upscaleDir, "*.pth")
+            .Concat(Directory.EnumerateFiles(upscaleDir, "*.safetensors"))
+            .FirstOrDefault();
+    }
     private static string VenvPythonFor(EnhanceTool tool)
     {
         if (tool.Id is "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
         }
-        if (tool.Id == "stems" && File.Exists(LowbeamPaths.AudioPython))
+        if (tool.Id is "stems" or "resemble" or "mossformer" && File.Exists(LowbeamPaths.AudioPython))
         {
             return LowbeamPaths.AudioPython;
         }
@@ -56,9 +69,12 @@ internal static class EnhanceCopyService
         EnhanceTool tool, string media, double atSeconds, FfmpegRuntimeValidation ffmpeg,
         Action<string> status, CancellationToken cancellation)
     {
-        string script = tool.Id == "cutout"
-            ? LowbeamPaths.BiRefNetScript
-            : Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!);
+        string script = tool.Id switch
+        {
+            "cutout" => LowbeamPaths.BiRefNetScript,
+            "faces" => LowbeamPaths.PmrfFacesScript,
+            _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!)
+        };
         return await GpuJobCoordinator.Shared.EnqueueAsync(
             tool.Label,
             Path.GetFileName(media),
@@ -151,6 +167,9 @@ internal static class EnhanceCopyService
             {
                 "stems" => LowbeamPaths.AudioSeparateScript,
                 "cutout" => LowbeamPaths.BiRefNetScript,
+                "resemble" => LowbeamPaths.ResembleScript,
+                "mossformer" => LowbeamPaths.MossFormerScript,
+                "faces" => LowbeamPaths.PmrfFacesScript,
                 _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)
             };
             return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;
@@ -187,6 +206,16 @@ internal static class EnhanceCopyService
         if (tool.Id == "stems")
         {
             return await CreateStemsAsync(tool, media, startSeconds, seconds, ffmpeg, status, cancellation);
+        }
+
+        if (tool.Id == "resemble")
+        {
+            return await CreateAudioPythonToolAsync(tool, LowbeamPaths.ResembleScript, "Restoring studio voice clarity (Resemble AI)…", media, startSeconds, seconds, status, cancellation);
+        }
+
+        if (tool.Id == "mossformer")
+        {
+            return await CreateAudioPythonToolAsync(tool, LowbeamPaths.MossFormerScript, "Rescuing archival speech (MossFormer2 48 kHz)…", media, startSeconds, seconds, status, cancellation);
         }
 
         if (tool.Script is not null)
@@ -248,17 +277,37 @@ internal static class EnhanceCopyService
                     switch (tool.Id)
                     {
                         case "sharper":
-                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "realesr-animevideov3", "-s", "2", "-f", "png",
-                                "-m", Path.Combine(folder, "models"));
-                            break;
+                            {
+                                string? upscaleModel = FindUpscaleModel();
+                                if (upscaleModel is not null && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+                                {
+                                    await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken,
+                                        LowbeamPaths.SpandrelUpscaleScript, "--input-dir", inDir, "--output-dir", outDir, "--model", upscaleModel);
+                                }
+                                else
+                                {
+                                    await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "realesrgan-x4plus", "-s", "2", "-f", "png",
+                                        "-m", Path.Combine(folder, "models"));
+                                }
+                                break;
+                            }
                         case "smoother":
-                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
-                            outFps = fps * 2;
-                            break;
+                            {
+                                string rifeV426Pkl = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "RIFE", "rife-v4.26", "train_log", "flownet.pkl");
+                                if (File.Exists(rifeV426Pkl) && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RifeV426Script))
+                                {
+                                    await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.RifeV426Script), jobToken,
+                                        LowbeamPaths.RifeV426Script, "--input-dir", inDir, "--output-dir", outDir);
+                                }
+                                else
+                                {
+                                    await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
+                                }
+                                outFps = fps * 2;
+                                break;
+                            }
                         default:
-                            await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "1", "-s", "2", "-f", "png",
-                                "-m", Path.Combine(folder, "models-cunet"));
-                            break;
+                            throw new InvalidOperationException($"Unsupported video enhancement tool: {tool.Id}");
                     }
 
                     int made = Directory.GetFiles(outDir, "*.png").Length;
@@ -500,8 +549,83 @@ internal static class EnhanceCopyService
         return voice is null ? (null, "The music could not be separated. The original sound is unchanged.") : (voice, null);
     }
 
-    /// <summary>Demucs: splits the stretch into voice and music, then saves one file holding the original sound,
-    /// the voice alone and the music alone as three sound tracks you can switch between.</summary>
+    private static async Task<string> CreateAudioPythonToolAsync(
+        EnhanceTool tool, string scriptPath, string statusText, string media, double startSeconds, double seconds,
+        Action<string> status, CancellationToken cancellation)
+    {
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string dir = Path.GetDirectoryName(media)!;
+                string ext = MediaRegistry.IsAudio(media) ? ".wav" : ".mp4";
+                string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}){ext}");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}){ext}");
+                }
+
+                double clipSec = seconds > 0 ? Math.Clamp(seconds, 1, MaxSeconds) : 0;
+                List<string> args =
+                [
+                    scriptPath,
+                    "--input", media,
+                    "--output", target
+                ];
+                if (clipSec > 0)
+                {
+                    args.AddRange([
+                        "--start", startSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                        "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                    ]);
+                }
+
+                status(statusText);
+                ctx.ReportProgress(15, "Extracting & restoring speech…");
+                ProcessStartInfo psi = new()
+                {
+                    FileName = VenvPythonFor(tool),
+                    WorkingDirectory = LowbeamPaths.PythonScriptsDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                foreach (string a in args)
+                {
+                    psi.ArgumentList.Add(a);
+                }
+
+                using Process proc = new() { StartInfo = psi };
+                if (!proc.Start())
+                {
+                    throw new InvalidOperationException("Could not start Resemble Enhance worker.");
+                }
+                ctx.TrackProcess(proc);
+                Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+                while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
+                {
+                    if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                        double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                    {
+                        ctx.ReportProgress(pct, "Restoring studio voice…");
+                    }
+                }
+                await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
+                string err = await errTask.ConfigureAwait(false);
+                ctx.UntrackProcess(proc);
+                if (proc.ExitCode != 0 || !File.Exists(target))
+                {
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Resemble Enhance failed." : err.Trim());
+                }
+                ctx.ReportProgress(100, "Done");
+                return target;
+            },
+            cancellation,
+            p => p).ConfigureAwait(false);
+    }
+
     private static async Task<string> CreateStemsAsync(
         EnhanceTool tool, string media, double startSeconds, double seconds,
         FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)

@@ -20,7 +20,77 @@ public partial class MainWindow
         EnhFramePanel.Visibility = clip ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhCartoonButton, EnhVoicesButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhVoicesButton, EnhResembleButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+
+    private async void FrameCopyText_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open a video first.", null);
+            return;
+        }
+
+        string tempFrame = Path.Combine(Path.GetTempPath(), $"lowbeam_ocr_{Guid.NewGuid():N}.png");
+        FrameCopyTextBtn.IsEnabled = false;
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+            double posSec = Math.Max(0, (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000.0);
+            System.Diagnostics.ProcessStartInfo psi = new()
+            {
+                FileName = ffmpeg.FfmpegPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-hide_banner");
+            psi.ArgumentList.Add("-loglevel");
+            psi.ArgumentList.Add("error");
+            psi.ArgumentList.Add("-y");
+            psi.ArgumentList.Add("-ss");
+            psi.ArgumentList.Add(posSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("-i");
+            psi.ArgumentList.Add(media);
+            psi.ArgumentList.Add("-frames:v");
+            psi.ArgumentList.Add("1");
+            psi.ArgumentList.Add(tempFrame);
+            using (System.Diagnostics.Process? p = System.Diagnostics.Process.Start(psi))
+            {
+                if (p is not null)
+                {
+                    await p.WaitForExitAsync();
+                }
+            }
+            if (!File.Exists(tempFrame))
+            {
+                ShowToast("Could not grab the current frame.", null);
+                return;
+            }
+
+            OcrResult res = await OcrService.RecognizeAsync(tempFrame);
+            if (string.IsNullOrWhiteSpace(res.Text))
+            {
+                ShowToast("No text found in this frame.", null);
+                return;
+            }
+            Clipboard.SetText(res.Text);
+            ShowToast($"Copied {res.Text.Length} chars ({res.Lines.Count} lines) from frame.", null);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Frame OCR failed: {ex.Message}", null);
+        }
+        finally
+        {
+            FrameCopyTextBtn.IsEnabled = true;
+            try { if (File.Exists(tempFrame)) File.Delete(tempFrame); } catch (IOException) { }
+        }
+    }
 
     private EnhanceTool? ToolFor(Button button) =>
         EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == (button.Tag as string));
@@ -160,6 +230,144 @@ public partial class MainWindow
         {
             _enhCancellation = null;
             EnhProgress.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private async void EnhProPainter_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
+        {
+            EnhStatus.Text = "Play a video first.";
+            return;
+        }
+
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.ProPainterScript))
+        {
+            EnhStatus.Text = "ProPainter video erasure requires .venv-vision and propainter_erase.py.";
+            return;
+        }
+
+        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+        if (!ffmpeg.Ready)
+        {
+            EnhStatus.Text = "FFmpeg is not ready on this PC.";
+            return;
+        }
+
+        double startSec = (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000d;
+        string framePath = Path.Combine(Path.GetTempPath(), $"lowbeam_pp_frame_{Guid.NewGuid():N}.png");
+        string? maskPath = null;
+        try
+        {
+            using (System.Diagnostics.Process? p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = ffmpeg.FfmpegPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = $"-hide_banner -loglevel error -y -ss {startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} -i \"{media}\" -frames:v 1 \"{framePath}\""
+            }))
+            {
+                p?.WaitForExit(15_000);
+            }
+
+            if (!File.Exists(framePath))
+            {
+                EnhStatus.Text = "Could not grab a frame from this video.";
+                return;
+            }
+
+            VideoMaskWindow dlg = new(framePath) { Owner = this };
+            if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.MaskOutputPath) || !File.Exists(dlg.MaskOutputPath))
+            {
+                return;
+            }
+            maskPath = dlg.MaskOutputPath;
+
+            string dir = Path.GetDirectoryName(media) ?? string.Empty;
+            string stem = Path.GetFileNameWithoutExtension(media);
+            string outPath = Path.Combine(dir, $"{stem} (erased).mp4");
+            for (int n = 2; File.Exists(outPath); n++)
+            {
+                outPath = Path.Combine(dir, $"{stem} (erased {n}).mp4");
+            }
+
+            EnhProPainterButton.IsEnabled = false;
+            EnhProgress.Visibility = Visibility.Visible;
+            EnhStatus.Text = "ProPainter erasing object on GPU…";
+
+            await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Erase object in video (ProPainter)",
+                Path.GetFileName(media),
+                async (ctx, ct) =>
+                {
+                    ctx.ReportProgress(10, "Starting ProPainter…");
+                    System.Diagnostics.ProcessStartInfo psi = new()
+                    {
+                        FileName = LowbeamPaths.VisionPython,
+                        WorkingDirectory = LowbeamPaths.PythonScriptsDir,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true
+                    };
+                    foreach (string a in new[]
+                    {
+                        LowbeamPaths.ProPainterScript,
+                        "--input", media,
+                        "--mask", maskPath,
+                        "--output", outPath,
+                        "--start", startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
+                        "--duration", "10"
+                    })
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+
+                    using System.Diagnostics.Process proc = new() { StartInfo = psi };
+                    if (!proc.Start())
+                    {
+                        throw new InvalidOperationException("Could not start ProPainter worker.");
+                    }
+                    ctx.TrackProcess(proc);
+                    Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+                    while (await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+                    {
+                        if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                            double.TryParse(line.AsSpan(9).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pct))
+                        {
+                            ctx.ReportProgress(pct, "ProPainter inpainting…");
+                        }
+                    }
+                    await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+                    string err = await errTask.ConfigureAwait(false);
+                    ctx.UntrackProcess(proc);
+                    if (proc.ExitCode != 0 || !File.Exists(outPath))
+                    {
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "ProPainter failed." : err.Trim());
+                    }
+                    ctx.ReportProgress(100, "Done");
+                    return outPath;
+                });
+
+            RememberCopy(outPath, "Erased object (ProPainter)");
+            RefreshRecentCopies();
+            EnhStatus.Text = $"Ready: {Path.GetFileName(outPath)}. Original untouched.";
+            ShowToast($"Erased object: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (OperationCanceledException)
+        {
+            EnhStatus.Text = "ProPainter cancelled.";
+        }
+        catch (Exception ex)
+        {
+            EnhStatus.Text = $"ProPainter failed: {ex.Message}";
+        }
+        finally
+        {
+            EnhProPainterButton.IsEnabled = true;
+            EnhProgress.Visibility = Visibility.Collapsed;
+            try { if (File.Exists(framePath)) File.Delete(framePath); } catch (IOException) { }
+            try { if (maskPath is not null && File.Exists(maskPath)) File.Delete(maskPath); } catch (IOException) { }
         }
     }
 }

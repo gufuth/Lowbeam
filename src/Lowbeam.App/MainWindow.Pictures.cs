@@ -513,6 +513,38 @@ public partial class MainWindow
         EraseToolbar.Visibility = Visibility.Collapsed;
     }
 
+    private async void PictureCopyText_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPicturePath is not { } path || !File.Exists(path))
+        {
+            ShowToast("Open a picture first.", null);
+            return;
+        }
+        PictureCopyTextBtn.IsEnabled = false;
+        try
+        {
+            ActionStatusText.Text = "Reading text from photo locally…";
+            OcrResult res = await OcrService.RecognizeAsync(path);
+            if (string.IsNullOrWhiteSpace(res.Text))
+            {
+                ShowToast("No text found in this picture.", null);
+                ActionStatusText.Text = "No text found";
+                return;
+            }
+            Clipboard.SetText(res.Text);
+            ShowToast($"Copied {res.Text.Length} chars ({res.Lines.Count} lines) to clipboard.", null);
+            ActionStatusText.Text = $"Copied {res.Lines.Count} line(s) via RapidOCR";
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"OCR failed: {ex.Message}", null);
+        }
+        finally
+        {
+            PictureCopyTextBtn.IsEnabled = true;
+        }
+    }
+
     private async void PictureApplyErase_Click(object sender, RoutedEventArgs e)
     {
         if (_currentPicturePath is not { } path || _originalPictureBitmap is null || EraseMaskCanvas.Children.Count == 0)
@@ -581,7 +613,7 @@ public partial class MainWindow
             "cutout" => ("Remove Background (BiRefNet)", "no background", LowbeamPaths.BiRefNetScript, Array.Empty<string>()),
             "upscale" => ("Make Bigger & Sharper", "upscaled", LowbeamPaths.SpandrelUpscaleScript, upscaleModel is not null ? ["--model", upscaleModel] : Array.Empty<string>()),
             "erase" => ("Erase Object (LaMa)", "erased", LowbeamPaths.LamaInpaintScript, ["--mask", maskPath ?? ""]),
-            "faces" => ("Fix Blurry Faces (CodeFormer)", "faces", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "codeformer.py"), Array.Empty<string>()),
+            "faces" => ("Fix Blurry Faces", "faces", LowbeamPaths.PmrfFacesScript, Array.Empty<string>()),
             "clean" => ("Clean Grain & Blur (Restormer)", "clean", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "restormer.py"), ["--task", "Real_Denoising"]),
             "deblur" => ("Fix Motion Blur (Restormer)", "deblurred", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "restormer.py"), ["--task", "Motion_Deblurring"]),
             "colour" => ("Colorize Photo (DDColor)", "coloured", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "ddcolor.py"), Array.Empty<string>()),
@@ -643,7 +675,7 @@ public partial class MainWindow
                             RedirectStandardError = true
                         };
                     List<string> args = useRealEsrganFallback
-                        ? ["-i", tempIn, "-o", outPath, "-s", "2"]
+                        ? ["-i", tempIn, "-o", outPath, "-n", "realesrgan-x4plus", "-s", "2"]
                         : [scriptPath, "--input", tempIn, "--output", outPath, .. extraArgs];
                     foreach (string a in args)
                     {

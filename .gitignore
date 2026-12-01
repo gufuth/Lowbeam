@@ -13,4 +13,6 @@ __pycache__/
 *.pyc
 artifacts/*
 !artifacts/.gitkeep
+checkpoints/
+pretrained_models/
 Lowbeam v2 Master Audti and Rebuild Blueprint.pdf

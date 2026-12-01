@@ -210,6 +210,19 @@ public partial class MainWindow
         }
     }
 
+    private bool _useFastAsr;
+
+    private void WatchFastAsrToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _useFastAsr = WatchFastAsrToggle.IsChecked == true;
+        if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles(_useFastAsr
+                ? "Fast subtitles (Parakeet v3) enabled: updating subtitles…"
+                : "Switched back to Whisper large-v3-turbo subtitles…");
+        }
+    }
+
     private void WatchSoundCuesToggle_Click(object sender, RoutedEventArgs e)
     {
         _soundCuesEnabled = WatchSoundCuesToggle.IsChecked == true;

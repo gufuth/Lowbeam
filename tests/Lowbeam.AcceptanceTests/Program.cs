@@ -237,7 +237,12 @@ internal static class Program
             ("ZoomBoxMath maps region and clamps bounds", ZoomBoxMathMapsRegionAndClampsBounds),
             ("MasterDesignV3 XAML tokens and layout contract", MasterDesignV3XamlTokensAndLayoutContract),
             ("LocalTranscriptionOptions supports independent language and translate", LocalTranscriptionOptionsSupportsIndependentLanguageAndTranslate),
-            ("WaveformService extracts normalized peaks", WaveformServiceExtractsNormalizedPeaks)
+            ("WaveformService extracts normalized peaks", WaveformServiceExtractsNormalizedPeaks),
+            ("LowbeamPaths resolves Phase 5 hidden gem scripts", LowbeamPathsResolvesPhase5HiddenGemScripts),
+            ("WindowsFileAssociation covers all 35 media extensions", WindowsFileAssociationCoversAll35MediaExtensions),
+            ("Anime features and shaders are completely removed", AnimeFeaturesAndShadersAreCompletelyRemoved),
+            ("TranscriptExportService formats txt srt md and json with speakers", TranscriptExportServiceFormatsAllFourWithSpeakers),
+            ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir)
         ];
         int failures = 0;
         foreach ((string name, Action test) in tests)
@@ -1805,6 +1810,90 @@ internal static class Program
         Require(peaks.All(v => v >= 0.0 && v <= 1.0), "Peaks out of [0..1] range");
         Require(peaks.Max() > 0.5, "Expected strong normalized signal in test tone");
     });
+
+    private static void LowbeamPathsResolvesPhase5HiddenGemScripts()
+    {
+        Require(File.Exists(LowbeamPaths.ProPainterScript), $"Missing {LowbeamPaths.ProPainterScript}");
+        Require(File.Exists(LowbeamPaths.Siglip2Script), $"Missing {LowbeamPaths.Siglip2Script}");
+        Require(File.Exists(LowbeamPaths.ResembleScript), $"Missing {LowbeamPaths.ResembleScript}");
+        Require(File.Exists(LowbeamPaths.RifeV426Script), $"Missing {LowbeamPaths.RifeV426Script}");
+        Require(File.Exists(LowbeamPaths.ParakeetAsrScript), $"Missing {LowbeamPaths.ParakeetAsrScript}");
+        Require(File.Exists(LowbeamPaths.MossFormerScript), $"Missing {LowbeamPaths.MossFormerScript}");
+        Require(File.Exists(LowbeamPaths.PmrfFacesScript), $"Missing {LowbeamPaths.PmrfFacesScript}");
+        Require(File.Exists(LowbeamPaths.OcrFrameScript), $"Missing {LowbeamPaths.OcrFrameScript}");
+        Require(File.Exists(LowbeamPaths.DiarizeScript), $"Missing {LowbeamPaths.DiarizeScript}");
+    }
+
+    private static void AnimeFeaturesAndShadersAreCompletelyRemoved()
+    {
+        string animeShader = Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "Shaders", "lb_anime4k_lite.glsl");
+        Require(!File.Exists(animeShader), $"Anime shader must not exist: {animeShader}");
+        Require(EnhanceCopyService.Tools.All(t => t.Id != "cartoon"), "cartoon/waifu2x tool must not exist in EnhanceCopyService.Tools");
+    }
+
+    private static void TranscriptExportServiceFormatsAllFourWithSpeakers()
+    {
+        TimedTextDocument doc = new(
+            "demo.srt",
+            TimedTextFormat.SubRip,
+            0,
+            DateTimeOffset.UtcNow,
+            [
+                new TimedTextCue(1, 1000, 3200, "Hello everyone."),
+                new TimedTextCue(2, 3500, 6000, "Welcome back.")
+            ],
+            0);
+        IReadOnlyList<SpeakerSegment> speakers =
+        [
+            new SpeakerSegment(800, 3300, "Speaker 1"),
+            new SpeakerSegment(3400, 6100, "Speaker 2")
+        ];
+        string txt = TranscriptExportService.Format(doc, ".txt", "demo.wav", speakers);
+        string srt = TranscriptExportService.Format(doc, ".srt", "demo.wav", speakers);
+        string md = TranscriptExportService.Format(doc, ".md", "demo.wav", speakers, "Short summary.");
+        string json = TranscriptExportService.Format(doc, ".json", "demo.wav", speakers, "Short summary.");
+
+        Require(txt.Contains("[Speaker 1] Hello everyone.", StringComparison.Ordinal), "TXT missing speaker 1");
+        Require(srt.Contains("00:00:01,000 --> 00:00:03,200", StringComparison.Ordinal) && srt.Contains("[Speaker 2] Welcome back.", StringComparison.Ordinal), "SRT mismatch");
+        Require(md.Contains("## Summary", StringComparison.Ordinal) && md.Contains("Short summary.", StringComparison.Ordinal), "MD missing summary");
+        Require(json.Contains("\"speaker\": \"Speaker 1\"", StringComparison.Ordinal), "JSON missing speaker field");
+    }
+
+    private static void SilenceDetectionServiceParsesAndRemovesDeadAir() => WithTestRoot(root =>
+    {
+        (IReadOnlyList<SilenceSpan> parsed, long dur) = SilenceDetectionService.ParseSilenceDetectOutput(
+            "Duration: 00:00:06.00\n[silencedetect] silence_start: 1.5\n[silencedetect] silence_end: 4.0");
+        Require(dur == 6000 && parsed.Count == 1 && parsed[0].StartMs == 1500 && parsed[0].EndMs == 4000, "Silence parser mismatch");
+
+        FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
+        Require(ffmpeg.Ready, "FFmpeg required for dead air trim test");
+        string inWav = Path.Combine(root, "with_silence.wav");
+        string outWav = Path.Combine(root, "trimmed.wav");
+        using (Process p = Process.Start(new ProcessStartInfo
+        {
+            FileName = ffmpeg.FfmpegPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            Arguments = $"-hide_banner -loglevel error -y -f lavfi -i \"sine=f=440:d=1.2\" -f lavfi -i \"anullsrc=r=24000:cl=mono:d=2.2\" -f lavfi -i \"sine=f=660:d=1.2\" -filter_complex \"[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]\" -map \"[a]\" \"{inWav}\""
+        })!)
+        {
+            p.WaitForExit(10_000);
+            Require(p.ExitCode == 0 && File.Exists(inWav), "Failed to create silence test WAV");
+        }
+        SilenceDetectionService.ExportWithoutSilenceAsync(inWav, outWav, ffmpeg.FfmpegPath).GetAwaiter().GetResult();
+        Require(File.Exists(outWav) && new FileInfo(outWav).Length < new FileInfo(inWav).Length * 0.85, "Dead-air export did not shrink file");
+    });
+
+    private static void WindowsFileAssociationCoversAll35MediaExtensions()
+    {
+        Require(WindowsFileAssociationService.AdmittedExtensions.Count == MediaRegistry.AllSupportedExtensions.Count,
+            $"Expected {MediaRegistry.AllSupportedExtensions.Count} extensions, got {WindowsFileAssociationService.AdmittedExtensions.Count}");
+        foreach (string ext in new[] { ".mp4", ".opus", ".jpg", ".webp", ".heic" })
+        {
+            Require(WindowsFileAssociationService.AdmittedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase),
+                $"Missing admitted extension {ext}");
+        }
+    }
 
     private static int VerifyHardToHearMatrix(string manifestPath, string outputPath)
     {

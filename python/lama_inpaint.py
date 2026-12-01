@@ -1,9 +1,8 @@
-"""Magic Eraser inpainting: LaMa ONNX (CUDA) with OpenCV Telea fallback."""
+"""Magic Eraser inpainting: LaMa ONNX (CUDA) with dynamic shape handling and feathered full-res compositing."""
 import argparse
 import os
 import cv2
 import numpy as np
-
 
 LAMA_ONNX = os.path.join(
     os.environ.get("LOCALAPPDATA", ""),
@@ -15,26 +14,59 @@ LAMA_ONNX = os.path.join(
 )
 
 
+def _feather_composite(orig_bgr: np.ndarray, inpainted_bgr: np.ndarray, mask_u8: np.ndarray) -> np.ndarray:
+    m_bin = (mask_u8 > 127).astype(np.float32)
+    # Dilate slightly and blur for seamless full-resolution blending outside the erased region
+    dilated = cv2.dilate(m_bin, np.ones((7, 7), np.uint8), iterations=1)
+    alpha = cv2.GaussianBlur(dilated, (11, 11), 0)[:, :, None]
+    blended = orig_bgr.astype(np.float32) * (1.0 - alpha) + inpainted_bgr.astype(np.float32) * alpha
+    return np.clip(blended, 0, 255).astype(np.uint8)
+
+
 def run_lama_onnx(img_bgr: np.ndarray, mask_u8: np.ndarray) -> np.ndarray | None:
     if not os.path.exists(LAMA_ONNX):
         return None
-    import onnxruntime as ort
+    from _ort_cuda import get_ort
+    ort = get_ort()
 
     providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     sess = ort.InferenceSession(LAMA_ONNX, providers=providers)
+    inputs = sess.get_inputs()
+    img_in_name = inputs[0].name
+    mask_in_name = inputs[1].name
+    in_shape = inputs[0].shape
+
     h, w = img_bgr.shape[:2]
-    pad_h = (8 - h % 8) % 8
-    pad_w = (8 - w % 8) % 8
-    rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-    m = (mask_u8 > 127).astype(np.float32)
-    if pad_h or pad_w:
-        rgb = np.pad(rgb, ((0, pad_h), (0, pad_w), (0, 0)), mode="reflect")
-        m = np.pad(m, ((0, pad_h), (0, pad_w)), mode="constant")
-    img_t = np.transpose(rgb, (2, 0, 1))[None, ...]
-    mask_t = m[None, None, ...]
-    out = sess.run(None, {"image": img_t, "mask": mask_t})[0][0]
-    out = np.transpose(out, (1, 2, 0))[:h, :w]
-    out_bgr = cv2.cvtColor(np.clip(out * 255.0, 0, 255).astype(np.uint8), cv2.COLOR_RGB2BGR)
+    fixed_h = in_shape[2] if len(in_shape) >= 4 and isinstance(in_shape[2], int) and in_shape[2] > 0 else None
+    fixed_w = in_shape[3] if len(in_shape) >= 4 and isinstance(in_shape[3], int) and in_shape[3] > 0 else None
+
+    if fixed_h is not None and fixed_w is not None:
+        rgb_res = cv2.cvtColor(cv2.resize(img_bgr, (fixed_w, fixed_h), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2RGB)
+        m_res = cv2.resize((mask_u8 > 127).astype(np.float32), (fixed_w, fixed_h), interpolation=cv2.INTER_NEAREST)
+        img_t = np.transpose(rgb_res.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+        mask_t = (m_res > 0.5).astype(np.float32)[None, None, ...]
+        out = sess.run(None, {img_in_name: img_t, mask_in_name: mask_t})[0][0]
+        if out.max() <= 1.5:
+            out = out * 255.0
+        out_rgb = np.clip(np.transpose(out, (1, 2, 0)), 0, 255).astype(np.uint8)
+        out_full = cv2.resize(cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR), (w, h), interpolation=cv2.INTER_CUBIC)
+        out_bgr = _feather_composite(img_bgr, out_full, mask_u8)
+    else:
+        pad_h = (8 - h % 8) % 8
+        pad_w = (8 - w % 8) % 8
+        rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        m = (mask_u8 > 127).astype(np.float32)
+        if pad_h or pad_w:
+            rgb = np.pad(rgb, ((0, pad_h), (0, pad_w), (0, 0)), mode="reflect")
+            m = np.pad(m, ((0, pad_h), (0, pad_w)), mode="constant")
+        img_t = np.transpose(rgb, (2, 0, 1))[None, ...]
+        mask_t = m[None, None, ...]
+        out = sess.run(None, {img_in_name: img_t, mask_in_name: mask_t})[0][0]
+        if out.max() <= 1.5:
+            out = out * 255.0
+        out_rgb = np.clip(np.transpose(out, (1, 2, 0))[:h, :w], 0, 255).astype(np.uint8)
+        out_bgr = _feather_composite(img_bgr, cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR), mask_u8)
+
     print(f"ENGINE=lama_onnx ({sess.get_providers()[0]})", flush=True)
     return out_bgr
 
