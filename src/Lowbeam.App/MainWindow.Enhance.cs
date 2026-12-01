@@ -259,15 +259,30 @@ public partial class MainWindow
         string? maskPath = null;
         try
         {
-            using (System.Diagnostics.Process? p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            System.Diagnostics.ProcessStartInfo grabPsi = new()
             {
                 FileName = ffmpeg.FfmpegPath,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                Arguments = $"-hide_banner -loglevel error -y -ss {startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)} -i \"{media}\" -frames:v 1 \"{framePath}\""
-            }))
+                RedirectStandardError = true
+            };
+            grabPsi.ArgumentList.Add("-hide_banner");
+            grabPsi.ArgumentList.Add("-loglevel");
+            grabPsi.ArgumentList.Add("error");
+            grabPsi.ArgumentList.Add("-y");
+            grabPsi.ArgumentList.Add("-ss");
+            grabPsi.ArgumentList.Add(startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
+            grabPsi.ArgumentList.Add("-i");
+            grabPsi.ArgumentList.Add(media);
+            grabPsi.ArgumentList.Add("-frames:v");
+            grabPsi.ArgumentList.Add("1");
+            grabPsi.ArgumentList.Add(framePath);
+            using (System.Diagnostics.Process? p = System.Diagnostics.Process.Start(grabPsi))
             {
-                p?.WaitForExit(15_000);
+                if (p is not null)
+                {
+                    await p.WaitForExitAsync();
+                }
             }
 
             if (!File.Exists(framePath))

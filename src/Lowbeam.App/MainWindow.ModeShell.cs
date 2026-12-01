@@ -142,17 +142,25 @@ public partial class MainWindow
 
     private void WatchInspectorTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (LookTabContent is null || AudioSubsTabContent is null || CutAiTabContent is null || FrameTabContent is null)
+        if (LookTabContent is null || AudioSubsTabContent is null || CutAiTabContent is null || FrameTabContent is null || TextTabContent is null || WatchInspectorScrollViewer is null)
         {
             return;
         }
+
+        bool isTextTab = InspectorTabText.IsChecked == true;
+        WatchInspectorScrollViewer.Visibility = isTextTab ? Visibility.Collapsed : Visibility.Visible;
+        TextTabContent.Visibility = isTextTab ? Visibility.Visible : Visibility.Collapsed;
 
         LookTabContent.Visibility = InspectorTabLook.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AudioSubsTabContent.Visibility = InspectorTabAudioSubs.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         CutAiTabContent.Visibility = InspectorTabCutAi.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         FrameTabContent.Visibility = InspectorTabFrame.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
 
-        if (InspectorTabFrame.IsChecked == true)
+        if (isTextTab)
+        {
+            RefreshTranscriptViews();
+        }
+        else if (InspectorTabFrame.IsChecked == true)
         {
             EnsureZoomBox();
             _ = RefreshZoomStillAsync();

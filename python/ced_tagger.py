@@ -59,7 +59,8 @@ def main() -> int:
         print("[]")
         return 0
 
-    import onnxruntime as ort
+    from _ort_cuda import get_ort
+    ort = get_ort()
 
     audio, sr = sf.read(args.input, dtype="float32")
     if audio.ndim > 1:

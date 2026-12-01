@@ -59,6 +59,7 @@ public partial class MainWindow
             new("Tool", "Export / Download Full Transcript", "Save transcript as .txt, .srt, .md, or .json", () => ExportTranscript_Click(SoundExportTranscriptBtn, new RoutedEventArgs())),
             new("Tool", "Take Screenshot (S)", "Save current video frame as PNG", () => TakeScreenshot()),
             new("View", "Up Next Queue (Ctrl+3)", "Manage queued media", () => QueueRailButton_Click(QueueRailButton, new RoutedEventArgs())),
+            new("View", "View Transcript & Translation (Text Tab)", "Read Original, English, or Both side-by-side and click any line to jump", () => { if (_activeMode == AppMode.Sound) return; SelectWatchInspectorTab(InspectorTabText); }),
             new("View", "Library & Playlists (Ctrl+2)", "Browse folders and saved playlists", () => LibraryRailButton_Click(LibraryRailButton, new RoutedEventArgs())),
             new("View", "Scenes & Bookmarks (Ctrl+4)", "Jump across detected shots and bookmarks", () => ScenesRailButton_Click(ScenesRailButton, new RoutedEventArgs())),
             new("View", "Focus Mode (Tab)", "Auto-hide controls while watching", () => ToggleFocusMode()),

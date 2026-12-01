@@ -1635,7 +1635,8 @@ public partial class MainWindow : Window
                 ? $"Loaded locally; ignored {document.IgnoredBlockCount} malformed blocks. Playback subtitles were not changed."
                 : "Loaded locally for search. Playback subtitles were not changed or re-verified.";
             RefreshTranscriptResults();
-            RefreshSoundTranscriptList();
+            LoadSiblingNativeOrTranslatedTranscript(path);
+            RefreshTranscriptViews();
             if (announce)
             {
                 ActionStatusText.Text = "Local timed text indexed; playback was not changed";
@@ -1665,6 +1666,8 @@ public partial class MainWindow : Window
         TranscriptSubtitleText.Text = "Search a local SRT or WebVTT file";
         TranscriptCountText.Text = "No text loaded";
         TranscriptStatusText.Text = status;
+        ClearCachedTranscriptViews();
+        RefreshTranscriptViews();
         UpdateTranscriptSelectionUi();
     }
 

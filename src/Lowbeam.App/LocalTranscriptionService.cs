@@ -556,6 +556,7 @@ internal sealed class LocalTranscriptionService
             cancellationToken.ThrowIfCancellationRequested();
 
             string? translationWarning = null;
+            string? savedNativeSrt = null;
             if (options.TranslateToEnglish && File.Exists(workerOutputPath))
             {
                 try
@@ -569,6 +570,7 @@ internal sealed class LocalTranscriptionService
                         cancellationToken);
                     if (!string.IsNullOrWhiteSpace(translatedSrt))
                     {
+                        savedNativeSrt = nativeSrt;
                         WriteTextAtomically(workerOutputPath, translatedSrt);
                     }
                 }
@@ -613,6 +615,10 @@ internal sealed class LocalTranscriptionService
             }
 
             Directory.CreateDirectory(cacheDirectory);
+            if (!string.IsNullOrWhiteSpace(savedNativeSrt))
+            {
+                WriteTextAtomically(Path.Combine(cacheDirectory, "native.srt"), savedNativeSrt);
+            }
             string temporaryTranscriptPath = transcriptPath + $".tmp.{jobId}";
             File.Copy(workerOutputPath, temporaryTranscriptPath, overwrite: true);
             File.Move(temporaryTranscriptPath, transcriptPath, overwrite: true);
