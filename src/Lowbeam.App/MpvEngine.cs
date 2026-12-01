@@ -137,7 +137,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"),
             ("cursor-autohide", "no"), ("force-window", "yes"), ("config", "no"),
             ("sub-font-size", "42"), ("sub-color", "#F4E9D8"), ("sub-border-size", "2"),
-            ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("audio-display", "embedded-first"),
+            ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
             ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no")
         ];
         List<string> problems = [];
@@ -746,6 +746,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         if (HasMedia && File.Exists(subtitlePath))
         {
             Command("sub-add", subtitlePath, "select");
+            Set("sub-visibility", "yes");
         }
     }
 

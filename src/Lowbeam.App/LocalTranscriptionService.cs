@@ -87,7 +87,8 @@ internal sealed record LocalTranscriptionResult(
     string EngineId,
     string EngineVersion,
     string ModelName,
-    LocalTranscriptionLanguage Language);
+    LocalTranscriptionLanguage Language,
+    string? Warning = null);
 
 internal sealed record HardToHearTranscriptionResult(
     TimedTextDocument Original,
@@ -554,18 +555,27 @@ internal sealed class LocalTranscriptionService
                 progress, cancellationToken, onPartial, livePath, startMilliseconds);
             cancellationToken.ThrowIfCancellationRequested();
 
+            string? translationWarning = null;
             if (options.TranslateToEnglish && File.Exists(workerOutputPath))
             {
-                progress?.Report(new("translating", 0.78, "Translating subtitles to English locally"));
-                string nativeSrt = File.ReadAllText(workerOutputPath);
-                string translatedSrt = await LocalLlmTranslationService.TranslateSrtAsync(
-                    nativeSrt,
-                    Path.GetFileName(fullMediaPath),
-                    (pct, status) => progress?.Report(new("translating", 0.78 + (0.10 * pct / 100.0), status)),
-                    cancellationToken);
-                if (!string.IsNullOrWhiteSpace(translatedSrt))
+                try
                 {
-                    WriteTextAtomically(workerOutputPath, translatedSrt);
+                    progress?.Report(new("translating", 0.78, "Translating subtitles to English locally"));
+                    string nativeSrt = File.ReadAllText(workerOutputPath);
+                    string translatedSrt = await LocalLlmTranslationService.TranslateSrtAsync(
+                        nativeSrt,
+                        Path.GetFileName(fullMediaPath),
+                        (pct, status) => progress?.Report(new("translating", 0.78 + (0.10 * pct / 100.0), status)),
+                        cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(translatedSrt))
+                    {
+                        WriteTextAtomically(workerOutputPath, translatedSrt);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    translationWarning = $"Kept original subtitles (translation unavailable: {ex.Message})";
+                    failedStretches++;
                 }
             }
 
@@ -642,8 +652,8 @@ internal sealed class LocalTranscriptionService
                 onPartial(livePath);
             }
 
-            progress?.Report(new("ready", 1, "Local transcript ready"));
-            return ToResult(transcriptPath, fromCache: false, options.Language);
+            progress?.Report(new("ready", 1, translationWarning ?? "Local transcript ready"));
+            return ToResult(transcriptPath, fromCache: false, options.Language) with { Warning = translationWarning };
         }
         finally
         {

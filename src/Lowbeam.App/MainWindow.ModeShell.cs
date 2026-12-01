@@ -202,6 +202,12 @@ public partial class MainWindow
     {
         _translateToEnglish = WatchTranslateToggle.IsChecked == true;
         SetFlag(TranslateToEnglishFlag, _translateToEnglish);
+        if (_translateToEnglish && !_autoSubtitles)
+        {
+            _autoSubtitles = true;
+            WatchAutoSubsToggle.IsChecked = true;
+            SetFlag(AutoSubtitlesFlag, true);
+        }
         if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
         {
             RegenerateSubtitles(_translateToEnglish

@@ -2292,7 +2292,7 @@
                                                             </Style>
                                                         </Button.Style>
                                                     </Button>
-                                                    <Button Content="×" Click="JobDismiss_Click" Style="{StaticResource ToolButton}" Width="22" Height="22" Margin="4,0,0,0" FontSize="11" />
+                                                    <Button Content="&#xE711;" Click="JobDismiss_Click" Style="{StaticResource ToolButton}" Width="22" Height="22" Margin="4,0,0,0" FontSize="10" ToolTip="Dismiss" />
                                                 </StackPanel>
                                             </Grid>
                                         </DataTemplate>

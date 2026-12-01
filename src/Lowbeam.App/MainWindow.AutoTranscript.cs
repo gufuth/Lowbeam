@@ -328,7 +328,12 @@ public partial class MainWindow
             }
 
             string generated = result.Document.SourcePath;
-            if (livePath is not null)
+            if (livePath is not null && !string.Equals(livePath, generated, StringComparison.OrdinalIgnoreCase))
+            {
+                File.Copy(generated, livePath, overwrite: true);
+                _engine?.ReloadSubtitle(livePath);
+            }
+            else if (livePath is not null)
             {
                 _engine?.ReloadSubtitle(livePath);
             }
@@ -340,7 +345,11 @@ public partial class MainWindow
             _ownedSubtitlePath = generated;
             _subsGenerated = true;
             LoadTranscriptDocument(generated, mediaPath, announce: false);
-            ActionStatusText.Text = "Subtitles ready";
+            ActionStatusText.Text = result.Warning is null ? "Subtitles ready" : "Original subtitles ready";
+            if (!string.IsNullOrWhiteSpace(result.Warning))
+            {
+                ShowToast(result.Warning, null);
+            }
         }
         catch (Exception exception) when (
             exception is OperationCanceledException or IOException or UnauthorizedAccessException or

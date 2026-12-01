@@ -21,12 +21,14 @@ internal static partial class LocalLlmTranslationService
     private const int DefaultBatchSize = 30;
     private const int ContextLines = 3;
 
-    internal static string FindLlamaServer()
+    internal static string FindLlamaServer() => FindLlamaServersOrdered().FirstOrDefault() ?? string.Empty;
+
+    internal static IReadOnlyList<string> FindLlamaServersOrdered()
     {
         string? env = Environment.GetEnvironmentVariable("LOWBEAM_LLAMA_SERVER");
         if (!string.IsNullOrWhiteSpace(env) && File.Exists(env))
         {
-            return env;
+            return [env];
         }
 
         string backendsRoot = Path.Combine(
@@ -36,19 +38,32 @@ internal static partial class LocalLlmTranslationService
             "backends");
         if (!Directory.Exists(backendsRoot))
         {
-            return string.Empty;
+            return [];
         }
 
         try
         {
             return Directory.EnumerateFiles(backendsRoot, "llama-server.exe", SearchOption.AllDirectories)
-                .OrderByDescending(p => p.Contains("cuda", StringComparison.OrdinalIgnoreCase))
-                .FirstOrDefault() ?? string.Empty;
+                .OrderByDescending(ScoreLlamaBackend)
+                .ToList();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return string.Empty;
+            return [];
         }
+    }
+
+    private static (int Tier, Version Ver) ScoreLlamaBackend(string exePath)
+    {
+        string dir = Path.GetFileName(Path.GetDirectoryName(exePath) ?? string.Empty);
+        int tier = dir.Contains("cuda12", StringComparison.OrdinalIgnoreCase) ? 400
+            : dir.Contains("cuda", StringComparison.OrdinalIgnoreCase) ? 300
+            : dir.Contains("vulkan", StringComparison.OrdinalIgnoreCase) ? 200
+            : 100;
+
+        Match m = Regex.Match(dir, @"(\d+\.\d+\.\d+)");
+        Version ver = m.Success && Version.TryParse(m.Groups[1].Value, out Version? v) ? v : new Version(0, 0, 0);
+        return (tier, ver);
     }
 
     internal static string FindTranslationModel()
@@ -189,9 +204,9 @@ internal static partial class LocalLlmTranslationService
         Func<HttpClient, GpuJobContext, CancellationToken, Task<T>> work,
         CancellationToken cancellationToken)
     {
-        string serverExe = FindLlamaServer();
+        IReadOnlyList<string> serverCandidates = FindLlamaServersOrdered();
         string modelPath = FindTranslationModel();
-        if (string.IsNullOrEmpty(serverExe) || string.IsNullOrEmpty(modelPath))
+        if (serverCandidates.Count == 0 || string.IsNullOrEmpty(modelPath))
         {
             throw new InvalidOperationException("Local LLM requires llama-server.exe and a Gemma GGUF model.");
         }
@@ -201,69 +216,93 @@ internal static partial class LocalLlmTranslationService
             mediaName,
             async (ctx, jobToken) =>
             {
-                int port = GetFreeTcpPort();
-                ProcessStartInfo psi = new()
+                Exception? lastFailure = null;
+                foreach (string serverExe in serverCandidates)
                 {
-                    FileName = serverExe,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    WorkingDirectory = Path.GetDirectoryName(serverExe) ?? string.Empty
-                };
-                foreach (string arg in new[]
-                {
-                    "-m", modelPath,
-                    "--host", "127.0.0.1",
-                    "--port", port.ToString(CultureInfo.InvariantCulture),
-                    "-ngl", "99",
-                    "-c", "8192",
-                    "-ctk", "q8_0",
-                    "-ctv", "q8_0",
-                    "-fa", "on",
-                    "--reasoning-budget", "0",
-                    "--no-webui"
-                })
-                {
-                    psi.ArgumentList.Add(arg);
-                }
-
-                using Process server = new() { StartInfo = psi };
-                if (!server.Start())
-                {
-                    throw new InvalidOperationException("Could not start ephemeral llama-server.exe.");
-                }
-                ctx.TrackProcess(server);
-                _ = server.StandardOutput.ReadToEndAsync(CancellationToken.None);
-                _ = server.StandardError.ReadToEndAsync(CancellationToken.None);
-
-                try
-                {
-                    ctx.ReportProgress(5, "Starting local Gemma model…");
-                    using HttpClient http = new()
+                    jobToken.ThrowIfCancellationRequested();
+                    int port = GetFreeTcpPort();
+                    ProcessStartInfo psi = new()
                     {
-                        BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-                        Timeout = TimeSpan.FromMinutes(3)
+                        FileName = serverExe,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WorkingDirectory = Path.GetDirectoryName(serverExe) ?? string.Empty
                     };
-                    await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
-                    return await work(http, ctx, jobToken).ConfigureAwait(false);
-                }
-                finally
-                {
-                    ctx.KillOwnedProcesses();
+                    foreach (string arg in new[]
+                    {
+                        "-m", modelPath,
+                        "--host", "127.0.0.1",
+                        "--port", port.ToString(CultureInfo.InvariantCulture),
+                        "-ngl", "99",
+                        "-c", "8192",
+                        "-ctk", "q8_0",
+                        "-ctv", "q8_0",
+                        "-fa", "on",
+                        "--reasoning-budget", "0",
+                        "--no-webui"
+                    })
+                    {
+                        psi.ArgumentList.Add(arg);
+                    }
+
+                    using Process server = new() { StartInfo = psi };
+                    if (!server.Start())
+                    {
+                        lastFailure = new InvalidOperationException($"Could not start {Path.GetFileName(Path.GetDirectoryName(serverExe))}.");
+                        continue;
+                    }
+                    ctx.TrackProcess(server);
+                    _ = server.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                    Task<string> errTask = server.StandardError.ReadToEndAsync(CancellationToken.None);
+
                     try
                     {
-                        if (!server.HasExited)
+                        ctx.ReportProgress(5, "Starting local Gemma model…");
+                        using HttpClient http = new()
                         {
-                            server.Kill(entireProcessTree: true);
-                            server.WaitForExit(5000);
-                        }
+                            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                            Timeout = TimeSpan.FromMinutes(3)
+                        };
+                        await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
+                        return await work(http, ctx, jobToken).ConfigureAwait(false);
                     }
-                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                    catch (Exception ex) when (ex is not OperationCanceledException)
                     {
+                        string errTail = string.Empty;
+                        try
+                        {
+                            if (server.HasExited)
+                            {
+                                string rawErr = await errTask.ConfigureAwait(false);
+                                string[] lines = rawErr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+                                errTail = lines.Length > 0 ? " | " + string.Join(" ", lines.TakeLast(3)) : string.Empty;
+                            }
+                        }
+                        catch
+                        {
+                        }
+                        lastFailure = new InvalidOperationException($"{ex.Message}{errTail}", ex);
                     }
-                    ctx.UntrackProcess(server);
+                    finally
+                    {
+                        ctx.KillOwnedProcesses();
+                        try
+                        {
+                            if (!server.HasExited)
+                            {
+                                server.Kill(entireProcessTree: true);
+                                server.WaitForExit(5000);
+                            }
+                        }
+                        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                        {
+                        }
+                        ctx.UntrackProcess(server);
+                    }
                 }
+                throw lastFailure ?? new InvalidOperationException("All local llama-server.exe backends failed to start.");
             },
             cancellationToken).ConfigureAwait(false);
     }

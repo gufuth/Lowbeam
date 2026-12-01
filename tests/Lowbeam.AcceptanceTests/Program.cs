@@ -16,6 +16,39 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0].Equals("--live-translate", StringComparison.Ordinal))
+        {
+            string frenchSrt = """
+                1
+                00:00:03,360 --> 00:00:06,714
+                Non je veux pas te faire mal
+
+                2
+                00:01:09,890 --> 00:01:11,190
+                Tu fais que du bien
+
+                3
+                00:01:54,193 --> 00:01:58,470
+                Je vais faire ça encore et je vais venir
+
+                4
+                00:03:00,053 --> 00:03:02,715
+                Si tu peux faire ça
+
+                5
+                00:03:03,333 --> 00:03:04,853
+                Tu peux faire ça encore
+                """;
+            string translated = LocalLlmTranslationService.TranslateSrtAsync(
+                frenchSrt,
+                "live_french_test.mp4",
+                (pct, msg) => Console.WriteLine($"[{pct:0}%] {msg}"),
+                CancellationToken.None).GetAwaiter().GetResult();
+            TimedTextDocument doc = TimedTextService.ParseSubRipText(translated);
+            Require(doc.Cues.Count == 5, $"Expected 5 translated cues, got {doc.Cues.Count}");
+            Console.WriteLine(translated);
+            return 0;
+        }
         if (args.Length == 1 && args[0].Equals("--register-installed-transcription", StringComparison.Ordinal))
         {
             LocalTranscriptionRuntimeStore store = new();
@@ -242,7 +275,8 @@ internal static class Program
             ("WindowsFileAssociation covers all 35 media extensions", WindowsFileAssociationCoversAll35MediaExtensions),
             ("Anime features and shaders are completely removed", AnimeFeaturesAndShadersAreCompletelyRemoved),
             ("TranscriptExportService formats txt srt md and json with speakers", TranscriptExportServiceFormatsAllFourWithSpeakers),
-            ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir)
+            ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir),
+            ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -1931,6 +1965,16 @@ internal static class Program
         SilenceDetectionService.ExportWithoutSilenceAsync(inWav, outWav, ffmpeg.FfmpegPath).GetAwaiter().GetResult();
         Require(File.Exists(outWav) && new FileInfo(outWav).Length < new FileInfo(inWav).Length * 0.85, "Dead-air export did not shrink file");
     });
+
+    private static void LocalLlmPrefersCuda12Backend()
+    {
+        IReadOnlyList<string> ordered = LocalLlmTranslationService.FindLlamaServersOrdered();
+        Require(ordered.Count > 0, "Expected at least one llama-server.exe backend on disk");
+        Require(ordered[0].Contains("cuda12", StringComparison.OrdinalIgnoreCase),
+            $"Expected cuda12 llama-server.exe first, got {ordered[0]}");
+        string model = LocalLlmTranslationService.FindTranslationModel();
+        Require(File.Exists(model), $"Expected Gemma GGUF translation model on disk, got '{model}'");
+    }
 
     private static void WindowsFileAssociationCoversAll35MediaExtensions()
     {
