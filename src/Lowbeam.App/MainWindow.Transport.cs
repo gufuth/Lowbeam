@@ -13,7 +13,27 @@ public partial class MainWindow
     {
         long max = (long)Math.Max(0, TimelineSlider.Maximum - 500);
         long target = Math.Clamp((long)TimelineSlider.Value + deltaMilliseconds, 0, max);
-        await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, target));
+        if (_embedded && _engine is { HasMedia: true })
+        {
+            _seekGraceUntilMs = Environment.TickCount64 + 350;
+            _lastPlayheadDisplaySec = -1;
+            _engine.Seek(target);
+            _syncingControls = true;
+            try
+            {
+                TimelineSlider.Value = target;
+            }
+            finally
+            {
+                _syncingControls = false;
+            }
+            CurrentTimeText.Text = FormatTime(target);
+            UpdateShelfPlayhead(target);
+        }
+        else
+        {
+            await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, target));
+        }
         ActionStatusText.Text = $"{(deltaMilliseconds < 0 ? "Back" : "Forward")} {Math.Abs(deltaMilliseconds) / 1000} seconds";
     }
 

@@ -413,6 +413,7 @@ public partial class MainWindow
 
                 break;
             case ControlKind.Seek:
+                _seekGraceUntilMs = Environment.TickCount64 + 350;
                 _engine.Seek(request.Value);
                 break;
             case ControlKind.Volume:

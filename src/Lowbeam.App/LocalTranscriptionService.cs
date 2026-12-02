@@ -37,6 +37,7 @@ internal sealed record LocalTranscriptionProgress(
 internal enum LocalTranscriptionLanguage
 {
     Auto,
+    BilingualEnEs,
     English,
     Spanish,
     French,
@@ -57,6 +58,7 @@ internal sealed record LocalTranscriptionOptions(
 {
     internal string LanguageCode => Language switch
     {
+        LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
         LocalTranscriptionLanguage.English => "en",
         LocalTranscriptionLanguage.Spanish => "es",
         LocalTranscriptionLanguage.French => "fr",
@@ -65,13 +67,14 @@ internal sealed record LocalTranscriptionOptions(
         _ => "auto"
     };
 
-    /// <summary>What whisper is told to listen for. Translate listens in any language.</summary>
-    internal string WhisperLanguage => ResolvedLanguage ?? (Language == LocalTranscriptionLanguage.Translate ? "auto" : LanguageCode);
+    /// <summary>What whisper is told to listen for. Translate and Bilingual listen per utterance.</summary>
+    internal string WhisperLanguage => ResolvedLanguage ?? (Language is LocalTranscriptionLanguage.Translate or LocalTranscriptionLanguage.BilingualEnEs ? "auto" : LanguageCode);
 
     internal bool TranslateToEnglish => TranslateToEnglishFlag || Language == LocalTranscriptionLanguage.Translate;
 
     internal string LanguageLabel => Language switch
     {
+        LocalTranscriptionLanguage.BilingualEnEs => "Bilingual (EN / ES)",
         LocalTranscriptionLanguage.English => "English",
         LocalTranscriptionLanguage.Spanish => "Spanish",
         LocalTranscriptionLanguage.French => "French",
@@ -169,16 +172,19 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             arguments.Add("--vad");
             arguments.Add("--vad-model");
             arguments.Add(vadModel);
-            if (options.RelaxedSpeechFiltering)
-            {
-                arguments.AddRange(
-                [
-                    "--vad-threshold", "0.35",
-                    "--vad-speech-pad-ms", "200",
-                    "--vad-min-silence-duration-ms", "400",
-                    "--vad-max-speech-duration-s", "30"
+            arguments.AddRange(options.RelaxedSpeechFiltering
+                ? [
+                    "--vad-threshold", "0.18",
+                    "--vad-speech-pad-ms", "300",
+                    "--vad-min-silence-duration-ms", "300",
+                    "--vad-max-speech-duration-s", "12"
+                ]
+                : [
+                    "--vad-threshold", "0.28",
+                    "--vad-speech-pad-ms", "250",
+                    "--vad-min-silence-duration-ms", "350",
+                    "--vad-max-speech-duration-s", "15"
                 ]);
-            }
         }
 
         arguments.Add("--max-context");
@@ -548,11 +554,18 @@ internal sealed class LocalTranscriptionService
                 manifestPath = Path.Combine(cacheDirectory, "transcript.json");
             }
 
-            bool detectPerChunk = options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.Translate;
             string livePath = Path.Combine(_cacheRoot, "Live", cacheKey + ".srt");
-            int failedStretches = await TranscribeInChunksAsync(
-                wavePath, jobDirectory, workerOutputPath, options, detectPerChunk,
-                progress, cancellationToken, onPartial, livePath, startMilliseconds);
+            int failedStretches = 0;
+            bool usedFasterWhisper = ShouldUseFasterWhisper(options) &&
+                await TryRunFasterWhisperBilingualAsync(
+                    wavePath, workerOutputPath, livePath, options, startMilliseconds,
+                    progress, cancellationToken, onPartial);
+            if (!usedFasterWhisper)
+            {
+                failedStretches = await TranscribeInChunksAsync(
+                    wavePath, jobDirectory, workerOutputPath, options, detectPerChunk: false,
+                    progress, cancellationToken, onPartial, livePath, startMilliseconds);
+            }
             cancellationToken.ThrowIfCancellationRequested();
 
             string? translationWarning = null;
@@ -664,6 +677,116 @@ internal sealed class LocalTranscriptionService
         finally
         {
             TryDeleteDirectory(jobDirectory);
+        }
+    }
+
+    private bool ShouldUseFasterWhisper(LocalTranscriptionOptions options) =>
+        _worker is WhisperCppTranscriptionWorker &&
+        !options.UseFastAsr &&
+        File.Exists(LowbeamPaths.AudioPython) &&
+        File.Exists(LowbeamPaths.WhisperBilingualScript);
+
+    private static async Task<bool> TryRunFasterWhisperBilingualAsync(
+        string wavePath,
+        string outputSrtPath,
+        string livePath,
+        LocalTranscriptionOptions options,
+        long startMilliseconds,
+        IProgress<LocalTranscriptionProgress>? progress,
+        CancellationToken cancellationToken,
+        Action<string>? onPartial)
+    {
+        try
+        {
+            string languageArg = options.Language switch
+            {
+                LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
+                LocalTranscriptionLanguage.English => "en",
+                LocalTranscriptionLanguage.Spanish => "es",
+                LocalTranscriptionLanguage.French => "fr",
+                LocalTranscriptionLanguage.Portuguese => "pt",
+                _ => "auto"
+            };
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.WhisperBilingualScript) ?? LowbeamPaths.RepoRoot
+            };
+            psi.ArgumentList.Add(LowbeamPaths.WhisperBilingualScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(wavePath);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(outputSrtPath);
+            psi.ArgumentList.Add("--live-output");
+            psi.ArgumentList.Add(livePath);
+            psi.ArgumentList.Add("--language");
+            psi.ArgumentList.Add(languageArg);
+            psi.ArgumentList.Add("--start-sec");
+            psi.ArgumentList.Add((Math.Max(0, startMilliseconds) / 1_000d).ToString("0.###", CultureInfo.InvariantCulture));
+            if (options.RelaxedSpeechFiltering)
+            {
+                psi.ArgumentList.Add("--quiet");
+            }
+
+            using Process process = new() { StartInfo = psi };
+            if (!process.Start())
+            {
+                return false;
+            }
+            WhisperCppTranscriptionWorker.LowerPriority(process);
+            GpuJobCoordinator.Shared.RegisterProcess(process.Id);
+            progress?.Report(new("transcribing", 0.18, $"Listening carefully with Whisper large-v3 ({options.LanguageLabel})"));
+            try
+            {
+                Task<string> errTask = process.StandardError.ReadToEndAsync(cancellationToken);
+                while (true)
+                {
+                    string? line = await process.StandardOutput.ReadLineAsync(cancellationToken);
+                    if (line is null)
+                    {
+                        break;
+                    }
+                    if (line.StartsWith("PROGRESS=", StringComparison.Ordinal) &&
+                        int.TryParse(line.AsSpan("PROGRESS=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
+                    {
+                        double frac = 0.18 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.58;
+                        progress?.Report(new("transcribing", frac, $"Transcribing {options.LanguageLabel} ({pct}%)"));
+                    }
+                    else if (line == "LIVE_UPDATED" && File.Exists(livePath))
+                    {
+                        onPartial?.Invoke(livePath);
+                    }
+                }
+                await process.WaitForExitAsync(cancellationToken);
+                _ = await errTask;
+                if (process.ExitCode == 0 && File.Exists(outputSrtPath))
+                {
+                    string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                    WriteTextAtomically(outputSrtPath, cleaned);
+                    return true;
+                }
+                return false;
+            }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    try { process.Kill(entireProcessTree: true); } catch { }
+                }
+                GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -1423,6 +1546,10 @@ internal sealed class LocalTranscriptionService
         if (options.UseFastAsr)
         {
             parts.Add("parakeet-v3");
+        }
+        else if (ShouldUseFasterWhisper(options))
+        {
+            parts.Add("fw-large-v3-v1");
         }
 
         string identity = string.Join('|', parts);

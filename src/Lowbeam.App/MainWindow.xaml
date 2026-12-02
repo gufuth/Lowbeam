@@ -48,21 +48,9 @@
             <GradientStop Color="#55e0a458" Offset="0" />
             <GradientStop Color="#e0a458" Offset="1" />
         </LinearGradientBrush>
-        <LinearGradientBrush x:Key="WaitingSessionBrush" StartPoint="0,0.5" EndPoint="1,0.5">
-            <GradientStop Color="#1d1713" Offset="0" />
-            <GradientStop Color="#1d1713" Offset="0.28" />
-            <GradientStop Color="#14100d" Offset="1" />
-        </LinearGradientBrush>
-        <LinearGradientBrush x:Key="PausedSessionBrush" StartPoint="0,0.65" EndPoint="1,0.15">
-            <GradientStop Color="#241c16" Offset="0" />
-            <GradientStop Color="#241c16" Offset="0.34" />
-            <GradientStop Color="#14100d" Offset="1" />
-        </LinearGradientBrush>
-        <LinearGradientBrush x:Key="ActiveSessionBrush" StartPoint="0,0.72" EndPoint="1,0.18">
-            <GradientStop Color="#2a211a" Offset="0" />
-            <GradientStop Color="#241c16" Offset="0.3" />
-            <GradientStop Color="#14100d" Offset="1" />
-        </LinearGradientBrush>
+        <SolidColorBrush x:Key="WaitingSessionBrush" Color="#120E0C" />
+        <SolidColorBrush x:Key="PausedSessionBrush" Color="#120E0C" />
+        <SolidColorBrush x:Key="ActiveSessionBrush" Color="#120E0C" />
 
         <Style TargetType="ToolTip">
             <Setter Property="Background" Value="#241c16" />
@@ -550,26 +538,43 @@
         <Style x:Key="TimelineSlider" TargetType="Slider" BasedOn="{StaticResource StudioSlider}">
             <Setter Property="Foreground" Value="{StaticResource PrimaryBrush}" />
             <Setter Property="BorderBrush" Value="#E6BC6A" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
-                        <Grid VerticalAlignment="Center" Height="26">
+                        <Grid VerticalAlignment="Center" Height="26" Background="Transparent">
                             <Border x:Name="FocusRail" Height="22" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" />
                             <Track x:Name="PART_Track" VerticalAlignment="Center" Height="22">
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="Slider.DecreaseLarge" Background="{TemplateBinding Foreground}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="{TemplateBinding Background}" Height="4" CornerRadius="2" VerticalAlignment="Center" Margin="0,0,-2,0" />
+                                                <Grid Height="22" Background="Transparent">
+                                                    <Border Background="{TemplateBinding Background}" Height="4" CornerRadius="2" VerticalAlignment="Center" Margin="0,0,-2,0" />
+                                                </Grid>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
                                 </Track.DecreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Width="6" Height="20" Background="{TemplateBinding BorderBrush}">
+                                    <Thumb Width="16" Height="22" Background="{TemplateBinding BorderBrush}">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
-                                                <Border Background="{TemplateBinding Background}" CornerRadius="3" />
+                                                <Grid Background="Transparent">
+                                                    <Border x:Name="Dot" Width="12" Height="12" CornerRadius="6" Background="{TemplateBinding Background}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                                                </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Dot" Property="Width" Value="14" />
+                                                        <Setter TargetName="Dot" Property="Height" Value="14" />
+                                                        <Setter TargetName="Dot" Property="CornerRadius" Value="7" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsDragging" Value="True">
+                                                        <Setter TargetName="Dot" Property="Width" Value="15" />
+                                                        <Setter TargetName="Dot" Property="Height" Value="15" />
+                                                        <Setter TargetName="Dot" Property="CornerRadius" Value="8" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Thumb.Template>
                                     </Thumb>
@@ -578,7 +583,9 @@
                                     <RepeatButton Command="Slider.IncreaseLarge">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
-                                                <Border Background="#4a3c2d" Height="3" VerticalAlignment="Center" />
+                                                <Grid Height="22" Background="Transparent">
+                                                    <Border Background="#4a3c2d" Height="3" CornerRadius="1.5" VerticalAlignment="Center" />
+                                                </Grid>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
                                     </RepeatButton>
@@ -1115,14 +1122,6 @@
         <Border x:Name="SessionSurface" Grid.Row="1" Grid.Column="1" Background="{StaticResource WaitingSessionBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="0" CornerRadius="0" ClipToBounds="True">
                 <Grid>
                     <Border x:Name="ContinuityRail" Visibility="Collapsed" Width="4" HorizontalAlignment="Left" Margin="0,22,0,22" Background="{StaticResource ContinuityBrush}" CornerRadius="0,2,2,0" Opacity="0.22" />
-                    <Ellipse Width="1100" Height="240" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-320,0,0,-120" Opacity="0.14" IsHitTestVisible="False">
-                        <Ellipse.Fill>
-                            <RadialGradientBrush>
-                                <GradientStop Color="#A5A39F" Offset="0" />
-                                <GradientStop Color="#00D0A078" Offset="1" />
-                            </RadialGradientBrush>
-                        </Ellipse.Fill>
-                    </Ellipse>
                     <Grid Margin="0">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -1356,14 +1355,7 @@
                                 </Grid>
                             </Border>
                         </Grid>
-                        <Grid x:Name="AudioStage" Grid.Row="1" Visibility="Collapsed">
-                            <Grid.Background>
-                                <RadialGradientBrush Center="0.5,0.46" RadiusX="0.75" RadiusY="0.8" GradientOrigin="0.5,0.46">
-                                    <GradientStop Color="#2a211a" Offset="0" />
-                                    <GradientStop Color="#100c0a" Offset="0.45" />
-                                    <GradientStop Color="#070A0A" Offset="1" />
-                                </RadialGradientBrush>
-                            </Grid.Background>
+                        <Grid x:Name="AudioStage" Grid.Row="1" Visibility="Collapsed" Background="#120E0C">
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
                                 <Border Width="260" Height="260" CornerRadius="6" Background="#1d1713" BorderBrush="#4a3c2d" BorderThickness="1" HorizontalAlignment="Center" ClipToBounds="True">
                                     <Grid>
@@ -1800,7 +1792,7 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Spoken language" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="WatchSpokenLangCombo" Grid.Column="1" Width="122" Height="28" Background="#120E0C" Foreground="#F2EAE1" BorderBrush="#30251F" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
+                                            <ComboBox x:Name="WatchSpokenLangCombo" Grid.Column="1" Width="136" Height="28" Background="#120E0C" Foreground="#F2EAE1" BorderBrush="#30251F" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
                                                 <ComboBox.Resources>
                                                     <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#1B1512" />
                                                     <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#30251F" />
@@ -1812,6 +1804,7 @@
                                                     </Style>
                                                 </ComboBox.Resources>
                                                 <ComboBoxItem Content="Auto-detect" Tag="Auto" IsSelected="True" />
+                                                <ComboBoxItem Content="Bilingual (EN / ES)" Tag="BilingualEnEs" />
                                                 <ComboBoxItem Content="English" Tag="English" />
                                                 <ComboBoxItem Content="Spanish" Tag="Spanish" />
                                                 <ComboBoxItem Content="French" Tag="French" />
@@ -3373,7 +3366,7 @@
                 <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <TextBlock x:Name="CurrentTimeText" Typography.NumeralAlignment="Tabular" Text="00:00" Foreground="{StaticResource ContinuityBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseUp="TimelineSlider_PreviewMouseUp" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
+                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
                     <Canvas x:Name="ClipMarks" Grid.Column="1" Margin="12,0" IsHitTestVisible="False" Visibility="Collapsed" ClipToBounds="False">
                         <Border x:Name="ClipBand" Canvas.Top="8" Height="8" Background="#e0a458" Opacity="0.55" CornerRadius="2" />
                         <Grid x:Name="ClipInFlag" Canvas.Top="0" Width="11" Height="24">

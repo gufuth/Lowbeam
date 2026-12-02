@@ -139,12 +139,19 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("cursor-autohide", "no"), ("force-window", "yes"), ("config", "no"),
             ("sub-font-size", "42"), ("sub-color", "#F4E9D8"), ("sub-border-size", "2"),
             ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
-            ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no")
+            ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no"),
+            ("hr-seek", "yes"), ("hr-seek-framedrop", "yes"),
+            ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "75MiB")
         ];
         List<string> problems = [];
         if (GpuPicker.IsRemoteSession)
         {
             mpv_set_option_string(_h, "video-sync", "audio");
+        }
+        else
+        {
+            mpv_set_option_string(_h, "video-sync", "display-resample");
+            mpv_set_option_string(_h, "d3d11-sync-interval", "1");
         }
 
         string? gpuName = GpuPicker.PickName();
@@ -656,8 +663,36 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         if (HasMedia)
         {
-            Command("seek", (Math.Max(0, milliseconds) / 1000.0).ToString("0.###", Inv), "absolute+exact");
+            CommandAsync("seek", (Math.Max(0, milliseconds) / 1000.0).ToString("0.###", Inv), "absolute");
         }
+    }
+
+    /// <summary>Fast keyframe seek for buttery live-drag scrubbing without stalling the UI thread.</summary>
+    public void SeekFast(long milliseconds)
+    {
+        if (HasMedia)
+        {
+            CommandAsync("seek", (Math.Max(0, milliseconds) / 1000.0).ToString("0.###", Inv), "absolute+keyframes");
+        }
+    }
+
+    public bool TryReadPlayhead(out long positionMs, out long durationMs)
+    {
+        positionMs = 0;
+        durationMs = 0;
+        if (_h == nint.Zero || !_hasMedia || !_loaded || _failed)
+        {
+            return false;
+        }
+        double? pos = Num("time-pos");
+        double? dur = Num("duration");
+        if (pos is null || dur is null)
+        {
+            return false;
+        }
+        positionMs = (long)Math.Max(0, pos.Value * 1000.0);
+        durationMs = (long)Math.Max(0, dur.Value * 1000.0);
+        return true;
     }
 
     public void StepFrame(bool forward, long currentMilliseconds, double framesPerSecond)
@@ -1010,10 +1045,15 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private int Command(params string[] args)
     {
-        lock (_gate) { return CommandLocked(args); }
+        lock (_gate) { return CommandLocked(args, async: false); }
     }
 
-    private int CommandLocked(string[] args)
+    private int CommandAsync(params string[] args)
+    {
+        lock (_gate) { return CommandLocked(args, async: true); }
+    }
+
+    private int CommandLocked(string[] args, bool async = false)
     {
         if (_h == nint.Zero)
         {
@@ -1028,7 +1068,7 @@ internal sealed class MpvEngine : IPlaybackEngine
 
         try
         {
-            return mpv_command(_h, pointers);
+            return async ? mpv_command_async(_h, 0, pointers) : mpv_command(_h, pointers);
         }
         finally
         {
@@ -1092,6 +1132,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     [DllImport(Dll)] private static extern int mpv_set_option_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
     [DllImport(Dll)] private static extern int mpv_set_property_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value);
     [DllImport(Dll)] private static extern int mpv_command(nint h, nint[] args);
+    [DllImport(Dll)] private static extern int mpv_command_async(nint h, ulong replyUserdata, nint[] args);
     [DllImport(Dll)] private static extern int mpv_get_property(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format, out double value);
     [DllImport(Dll)] private static extern nint mpv_get_property_string(nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
     [DllImport(Dll)] private static extern void mpv_free(nint p);

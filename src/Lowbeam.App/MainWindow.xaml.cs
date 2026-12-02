@@ -32,6 +32,11 @@ public partial class MainWindow : Window
     private static readonly SolidColorBrush ContinuityStateBrush = new(Color.FromRgb(198, 154, 112));
 
     private readonly DispatcherTimer _refreshTimer;
+    private readonly DispatcherTimer _playheadTimer;
+    private bool _timelineDragging;
+    private long _lastScrubSeekTickMs;
+    private long _seekGraceUntilMs;
+    private long _lastPlayheadDisplaySec = -1;
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly SessionStateStore _sessionStore = new();
     private readonly QueueStateStore _queueStore = new();
@@ -140,6 +145,8 @@ public partial class MainWindow : Window
         InitializeEmbeddedEngine();
         _refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
         _refreshTimer.Tick += RefreshTimer_Tick;
+        _playheadTimer = new DispatcherTimer(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(50) };
+        _playheadTimer.Tick += PlayheadTimer_Tick;
         Loaded += MainWindow_Loaded;
         Closed += MainWindow_Closed;
         StateChanged += MainWindow_StateChanged;
@@ -399,6 +406,7 @@ public partial class MainWindow : Window
             return;
         }
         _refreshTimer.Start();
+        _playheadTimer.Start();
         if (_startupMediaPath is not null)
         {
             await LaunchMediaAsync(_startupMediaPath, _startupSubtitlePath, resumeState: null);
@@ -419,6 +427,7 @@ public partial class MainWindow : Window
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
         _refreshTimer.Stop();
+        _playheadTimer.Stop();
         _sceneGenerationCancellation?.Cancel();
         _enhancedPreviewCancellation?.Cancel();
         _similarityScanCancellation?.Cancel();
@@ -439,7 +448,47 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void RefreshTimer_Tick(object? sender, EventArgs e) => await RefreshAsync();
+    private void RefreshTimer_Tick(object? sender, EventArgs e) => _ = RefreshAsync();
+
+    private void PlayheadTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_embedded || _engine is null || _timelineDragging || _operationInProgress || _closing)
+        {
+            return;
+        }
+        if (Environment.TickCount64 < _seekGraceUntilMs)
+        {
+            return;
+        }
+        if (!_engine.TryReadPlayhead(out long posMs, out long lenMs) || lenMs <= 0)
+        {
+            return;
+        }
+
+        _syncingControls = true;
+        try
+        {
+            if (Math.Abs(TimelineSlider.Maximum - lenMs) > 1.0)
+            {
+                TimelineSlider.Maximum = lenMs;
+            }
+            TimelineSlider.Value = Math.Clamp(posMs, 0, TimelineSlider.Maximum);
+        }
+        finally
+        {
+            _syncingControls = false;
+        }
+
+        long sec = posMs / 1000;
+        if (sec != _lastPlayheadDisplaySec)
+        {
+            _lastPlayheadDisplaySec = sec;
+            CurrentTimeText.Text = FormatTime(posMs);
+            PositionText.Text = $"{FormatTime(posMs)} / {FormatTime(lenMs)}";
+        }
+        UpdateShelfPlayhead(posMs);
+        UpdateSoundWaveformProgress(posMs, lenMs);
+    }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshAsync(force: true);
 
@@ -553,7 +602,7 @@ public partial class MainWindow : Window
             TimelineSlider.Maximum = Math.Max(1, state?.TotalTimeMilliseconds ?? 1);
             TimelineSlider.SmallChange = 5000;
             TimelineSlider.LargeChange = 30000;
-            if (!TimelineSlider.IsMouseCaptureWithin)
+            if (!_timelineDragging && !TimelineSlider.IsMouseCaptureWithin && Environment.TickCount64 >= _seekGraceUntilMs)
             {
                 TimelineSlider.Value = Math.Clamp(state?.PositionMilliseconds ?? 0, 0, TimelineSlider.Maximum);
             }
@@ -1334,7 +1383,8 @@ public partial class MainWindow : Window
         SyncLanguageMenus();
         TranscriptStatusText.Text = language switch
         {
-            LocalTranscriptionLanguage.Auto => "Auto-detect preserves the spoken language; it does not translate. Mixed-language evidence is still required.",
+            LocalTranscriptionLanguage.Auto => "Auto-detect listens per utterance so mixed speech stays accurate without translating.",
+            LocalTranscriptionLanguage.BilingualEnEs => "Bilingual mode listens per utterance for English and Spanish without locking to one language.",
             LocalTranscriptionLanguage.Translate => "New local transcription will listen in any language and write English subtitles. English is the only language it can translate into.",
             _ => $"New local transcription will recognize {TranscriptLanguageButtonText.Text} without translating it."
         };
@@ -4213,20 +4263,67 @@ public partial class MainWindow : Window
         await ExecuteControlAsync(new ControlRequest(ControlKind.Mute, muted ? 0 : 1));
     }
 
-    private async void TimelineSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    private void TimelineSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (!_syncingControls)
+        _timelineDragging = true;
+    }
+
+    private void TimelineSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_timelineDragging || _syncingControls)
         {
-            await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, checked((long)TimelineSlider.Value)));
+            return;
+        }
+
+        long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
+        long totalMs = (long)Math.Max(0, TimelineSlider.Maximum);
+        _lastPlayheadDisplaySec = -1;
+        CurrentTimeText.Text = FormatTime(targetMs);
+        PositionText.Text = $"{FormatTime(targetMs)} / {FormatTime(totalMs)}";
+        UpdateShelfPlayhead(targetMs);
+        if (totalMs > 0)
+        {
+            UpdateSoundWaveformProgress(targetMs, totalMs);
+        }
+
+        long now = Environment.TickCount64;
+        if (now - _lastScrubSeekTickMs >= 33)
+        {
+            _lastScrubSeekTickMs = now;
+            _engine?.SeekFast(targetMs);
         }
     }
 
-    private async void TimelineSlider_KeyUp(object sender, KeyEventArgs e)
+    private void CommitTimelineScrub()
+    {
+        if (!_timelineDragging)
+        {
+            return;
+        }
+
+        _timelineDragging = false;
+        _lastPlayheadDisplaySec = -1;
+        long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
+        _seekGraceUntilMs = Environment.TickCount64 + 350;
+        _engine?.Seek(targetMs);
+        CurrentTimeText.Text = FormatTime(targetMs);
+        UpdateShelfPlayhead(targetMs);
+    }
+
+    private void TimelineSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e) => CommitTimelineScrub();
+
+    private void TimelineSlider_LostMouseCapture(object sender, MouseEventArgs e) => CommitTimelineScrub();
+
+    private void TimelineSlider_KeyUp(object sender, KeyEventArgs e)
     {
         if (!_syncingControls && IsSliderCommitKey(e.Key))
         {
             e.Handled = true;
-            await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, checked((long)TimelineSlider.Value)));
+            long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
+            _seekGraceUntilMs = Environment.TickCount64 + 350;
+            _engine?.Seek(targetMs);
+            CurrentTimeText.Text = FormatTime(targetMs);
+            UpdateShelfPlayhead(targetMs);
         }
     }
 

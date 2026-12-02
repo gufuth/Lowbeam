@@ -37,7 +37,7 @@ try {
         "Lowbeam.App.exe", "libmpv-2.dll", "onnxruntime.dll",
         "python\_ort_cuda.py", "python\darkir_fast.py", "python\propainter_erase.py",
         "python\siglip2_scene_search.py", "python\resemble_voice.py", "python\rife_v426.py",
-        "python\parakeet_asr.py", "python\mossformer_rescue.py", "python\pmrf_faces.py",
+        "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\mossformer_rescue.py", "python\pmrf_faces.py",
         "python\ocr_frame.py", "python\diarize_speakers.py"
     )) {
         if (-not (Test-Path (Join-Path $StageDir $req))) {

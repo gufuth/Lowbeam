@@ -22,6 +22,13 @@ internal interface IPlaybackEngine : IDisposable
     void Play();
     void Pause();
     void Seek(long milliseconds);
+    void SeekFast(long milliseconds) => Seek(milliseconds);
+    bool TryReadPlayhead(out long positionMs, out long durationMs)
+    {
+        positionMs = 0;
+        durationMs = 0;
+        return false;
+    }
     void StepFrame(bool forward, long currentMilliseconds, double framesPerSecond);
     void SetVolume(int percent);
     void SetMuted(bool muted);
