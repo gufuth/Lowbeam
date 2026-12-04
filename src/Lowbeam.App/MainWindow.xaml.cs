@@ -3965,6 +3965,14 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
+    {
+        if (_activeMode == AppMode.Pictures && e.Key is Key.Oem5 or Key.OemPipe)
+        {
+            SetPictureHoldOriginal(false);
+        }
+    }
+
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         bool control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
@@ -3974,6 +3982,10 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             CloseCommandPalette();
+        }
+        else if (_activeMode == AppMode.Pictures && e.Key is Key.Oem5 or Key.OemPipe && !e.IsRepeat)
+        {
+            SetPictureHoldOriginal(true);
         }
         else if (control && !shift && e.Key == Key.K)
         {

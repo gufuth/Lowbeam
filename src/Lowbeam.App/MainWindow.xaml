@@ -6,8 +6,8 @@
         Title="Lowbeam" Icon="Assets/lowbeam.ico"
         Width="1280" Height="800" MinWidth="900" MinHeight="620"
         WindowStartupLocation="CenterScreen" WindowStyle="None"
-        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" PreviewKeyDown="Window_PreviewKeyDown"
-        Background="#120E0C" Foreground="#F2EAE1"
+        AllowDrop="True" DragOver="Window_DragOver" Drop="Window_Drop" PreviewKeyDown="Window_PreviewKeyDown" PreviewKeyUp="Window_PreviewKeyUp"
+        Background="#0F1012" Foreground="#F3F4F6"
         FontFamily="Segoe UI Variable Text, Segoe UI"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
     <shell:WindowChrome.WindowChrome>
@@ -16,17 +16,17 @@
     </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
-        <!-- Master Design v3 Functional Color Tokens (Espresso / Gold / Steel-Blue / Sage; zero pink, zero neon cyan) -->
-        <SolidColorBrush x:Key="CanvasBrush" Color="#120E0C" />
-        <SolidColorBrush x:Key="ChromeBrush" Color="#1B1512" />
-        <SolidColorBrush x:Key="SurfaceBrush" Color="#1B1512" />
-        <SolidColorBrush x:Key="RaisedSurfaceBrush" Color="#241C18" />
-        <SolidColorBrush x:Key="QuietSurfaceBrush" Color="#16110E" />
-        <SolidColorBrush x:Key="LineBrush" Color="#30251F" />
-        <SolidColorBrush x:Key="EdgeBrush" Color="#3E3028" />
-        <SolidColorBrush x:Key="TextBrush" Color="#F2EAE1" />
-        <SolidColorBrush x:Key="MutedTextBrush" Color="#A8998B" />
-        <SolidColorBrush x:Key="DimTextBrush" Color="#7D6E62" />
+        <!-- Obsidian & Graphite Theme Tokens (neutral charcoal surfaces + warm champagne gold accents) -->
+        <SolidColorBrush x:Key="CanvasBrush" Color="#0F1012" />
+        <SolidColorBrush x:Key="ChromeBrush" Color="#14161A" />
+        <SolidColorBrush x:Key="SurfaceBrush" Color="#181B20" />
+        <SolidColorBrush x:Key="RaisedSurfaceBrush" Color="#21252C" />
+        <SolidColorBrush x:Key="QuietSurfaceBrush" Color="#121418" />
+        <SolidColorBrush x:Key="LineBrush" Color="#262B33" />
+        <SolidColorBrush x:Key="EdgeBrush" Color="#303640" />
+        <SolidColorBrush x:Key="TextBrush" Color="#F3F4F6" />
+        <SolidColorBrush x:Key="MutedTextBrush" Color="#9CA3AF" />
+        <SolidColorBrush x:Key="DimTextBrush" Color="#6B7280" />
         <SolidColorBrush x:Key="PrimaryBrush" Color="#E6BC6A" />
         <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#F0CB80" />
         <SolidColorBrush x:Key="PrimaryPressedBrush" Color="#C99F52" />
@@ -39,21 +39,21 @@
         <SolidColorBrush x:Key="VerifiedBrush" Color="#52C48A" />
         <SolidColorBrush x:Key="MintBrush" Color="#5EA8DC" />
         <LinearGradientBrush x:Key="BeamLineBrush" StartPoint="0,0.5" EndPoint="1,0.5">
-            <GradientStop Color="#4a3c2d" Offset="0" />
-            <GradientStop Color="#33291f" Offset="0.12" />
-            <GradientStop Color="#33291f" Offset="0.4" />
-            <GradientStop Color="#33291f" Offset="1" />
+            <GradientStop Color="#363D4A" Offset="0" />
+            <GradientStop Color="#262B33" Offset="0.12" />
+            <GradientStop Color="#262B33" Offset="0.4" />
+            <GradientStop Color="#262B33" Offset="1" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="BeamTrailBrush" StartPoint="0,0.5" EndPoint="1,0.5">
             <GradientStop Color="#55e0a458" Offset="0" />
             <GradientStop Color="#e0a458" Offset="1" />
         </LinearGradientBrush>
-        <SolidColorBrush x:Key="WaitingSessionBrush" Color="#120E0C" />
-        <SolidColorBrush x:Key="PausedSessionBrush" Color="#120E0C" />
-        <SolidColorBrush x:Key="ActiveSessionBrush" Color="#120E0C" />
+        <SolidColorBrush x:Key="WaitingSessionBrush" Color="#0F1012" />
+        <SolidColorBrush x:Key="PausedSessionBrush" Color="#0F1012" />
+        <SolidColorBrush x:Key="ActiveSessionBrush" Color="#0F1012" />
 
         <Style TargetType="ToolTip">
-            <Setter Property="Background" Value="#241c16" />
+            <Setter Property="Background" Value="#21252C" />
             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource EdgeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -67,7 +67,7 @@
         <Style x:Key="LowbeamScrollBar" TargetType="ScrollBar">
             <Setter Property="Width" Value="8" />
             <Setter Property="Margin" Value="8,0,0,0" />
-            <Setter Property="Background" Value="#14100d" />
+            <Setter Property="Background" Value="#0F1012" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ScrollBar">
@@ -115,11 +115,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#241c16" />
+                                <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                                 <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#14100d" />
+                                <Setter TargetName="Surface" Property="Background" Value="#0F1012" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
@@ -153,7 +153,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#241c16" />
+                                <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                                 <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
                             </Trigger>
                             <Trigger Property="Tag" Value="Active">
@@ -181,13 +181,13 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Tab" Background="#1d1713" BorderBrush="#4a3c2d" BorderThickness="1" CornerRadius="6">
+                    <Border x:Name="Tab" Background="#181B20" BorderBrush="#323844" BorderThickness="1" CornerRadius="6">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tab" Property="BorderBrush" Value="#565657" /></Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Tab" Property="Background" Value="#241C18" />
+                            <Setter TargetName="Tab" Property="Background" Value="#21252C" />
                             <Setter TargetName="Tab" Property="BorderBrush" Value="#E6BC6A" />
                             <Setter Property="Foreground" Value="#E6BC6A" />
                         </Trigger>
@@ -212,7 +212,7 @@
                         <ContentPresenter Margin="18,0,44,0" HorizontalAlignment="Left" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" /><Setter TargetName="Surface" Property="Background" Value="#241c16" /></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" /><Setter TargetName="Surface" Property="Background" Value="#21252C" /></Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" /></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
                     </ControlTemplate.Triggers>
@@ -224,8 +224,8 @@
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="10,0" />
         <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-        <Setter Property="Background" Value="#1B1512" />
-        <Setter Property="BorderBrush" Value="#30251F" />
+        <Setter Property="Background" Value="#181B20" />
+        <Setter Property="BorderBrush" Value="#262B33" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Cursor" Value="Hand" />
@@ -237,11 +237,11 @@
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Surface" Property="Background" Value="#241C18" />
+                            <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                             <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Surface" Property="Background" Value="#2A211B" />
+                            <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                             <Setter TargetName="Surface" Property="BorderBrush" Value="#5EA8DC" />
                             <Setter Property="Foreground" Value="#5EA8DC" />
                         </Trigger>
@@ -258,7 +258,7 @@
             <Setter Property="MinWidth" Value="40" />
             <Setter Property="Padding" Value="14,0" />
             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-            <Setter Property="Background" Value="#241c16" />
+            <Setter Property="Background" Value="#21252C" />
             <Setter Property="BorderBrush" Value="{StaticResource EdgeBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontSize" Value="12" />
@@ -279,12 +279,12 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#33291f" />
+                                <Setter TargetName="Surface" Property="Background" Value="#262B33" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
                                 <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#1d1713" />
+                                <Setter TargetName="Surface" Property="Background" Value="#181B20" />
                                 
                                 <Setter TargetName="Shadow" Property="Opacity" Value="0.2" />
                                 <Setter TargetName="Highlight" Property="BorderBrush" Value="#0AFFFFFF" />
@@ -296,7 +296,7 @@
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="1" />
                                 <Setter Property="Foreground" Value="#706E6B" />
-                                <Setter TargetName="Surface" Property="Background" Value="#1a1410" />
+                                <Setter TargetName="Surface" Property="Background" Value="#14161A" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="#1B1F1F" />
                                 <Setter TargetName="Shadow" Property="Opacity" Value="0.35" />
                                 <Setter TargetName="Highlight" Property="BorderBrush" Value="#0CFFFFFF" />
@@ -306,7 +306,7 @@
                                     <Condition Property="Tag" Value="Primary" />
                                     <Condition Property="IsMouseOver" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Surface" Property="Background" Value="#33291f" />
+                                <Setter TargetName="Surface" Property="Background" Value="#262B33" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="#8d7a66" />
                             </MultiTrigger>
                             <MultiTrigger>
@@ -314,7 +314,7 @@
                                     <Condition Property="Tag" Value="Primary" />
                                     <Condition Property="IsPressed" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Surface" Property="Background" Value="#1a1410" />
+                                <Setter TargetName="Surface" Property="Background" Value="#14161A" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="#454546" />
                             </MultiTrigger>
                             <MultiTrigger>
@@ -331,7 +331,7 @@
                                     <Condition Property="Tag" Value="Continuity" />
                                     <Condition Property="IsPressed" Value="True" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Surface" Property="Background" Value="#2a211a" />
+                                <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
@@ -342,7 +342,7 @@
 
         <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource SoftButton}">
             <Setter Property="Tag" Value="Primary" />
-            <Setter Property="Background" Value="#2a211a" />
+            <Setter Property="Background" Value="#21252C" />
             <Setter Property="BorderBrush" Value="#454546" />
             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
         </Style>
@@ -361,8 +361,8 @@
             <Setter Property="Height" Value="22" />
             <Setter Property="Margin" Value="7,0,0,0" />
             <Setter Property="Foreground" Value="#979692" />
-            <Setter Property="Background" Value="#1a1410" />
-            <Setter Property="BorderBrush" Value="#4a3c2d" />
+            <Setter Property="Background" Value="#14161A" />
+            <Setter Property="BorderBrush" Value="#323844" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="FontFamily" Value="Segoe UI Variable Text, Segoe UI" />
             <Setter Property="FontSize" Value="11" />
@@ -381,7 +381,7 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Fill" Value="#2a211a" />
+                                <Setter TargetName="Surface" Property="Fill" Value="#21252C" />
                                 <Setter TargetName="Surface" Property="Stroke" Value="#908F8B" />
                                 <Setter Property="Foreground" Value="{StaticResource CoolSupportBrush}" />
                             </Trigger>
@@ -401,7 +401,7 @@
 
         <Style x:Key="ContinuityButton" TargetType="Button" BasedOn="{StaticResource SoftButton}">
             <Setter Property="Tag" Value="Continuity" />
-            <Setter Property="Background" Value="#2a211a" />
+            <Setter Property="Background" Value="#21252C" />
             <Setter Property="BorderBrush" Value="#58585A" />
             <Setter Property="Foreground" Value="#C7C5C1" />
         </Style>
@@ -419,16 +419,16 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Ellipse x:Name="Ring" Fill="{TemplateBinding Background}" Stroke="#4a3c2d" StrokeThickness="1" />
+                            <Ellipse x:Name="Ring" Fill="{TemplateBinding Background}" Stroke="#323844" StrokeThickness="1" />
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Ring" Property="Fill" Value="#241c16" />
+                                <Setter TargetName="Ring" Property="Fill" Value="#21252C" />
                                 <Setter TargetName="Ring" Property="Stroke" Value="#626263" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Ring" Property="Fill" Value="#14100d" />
+                                <Setter TargetName="Ring" Property="Fill" Value="#0F1012" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Ring" Property="Stroke" Value="{StaticResource PrimaryBrush}" />
@@ -514,7 +514,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#241c16" />
+                                <Setter TargetName="Surface" Property="Background" Value="#21252C" />
                                 <Setter Property="Foreground" Value="#f3e8d8" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
@@ -584,7 +584,7 @@
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
                                                 <Grid Height="22" Background="Transparent">
-                                                    <Border Background="#4a3c2d" Height="3" CornerRadius="1.5" VerticalAlignment="Center" />
+                                                    <Border Background="#323844" Height="3" CornerRadius="1.5" VerticalAlignment="Center" />
                                                 </Grid>
                                             </ControlTemplate>
                                         </RepeatButton.Template>
@@ -625,8 +625,8 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#1d1713" />
-                                <Setter TargetName="Surface" Property="BorderBrush" Value="#4a3c2d" />
+                                <Setter TargetName="Surface" Property="Background" Value="#181B20" />
+                                <Setter TargetName="Surface" Property="BorderBrush" Value="#323844" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
@@ -664,7 +664,7 @@
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
-                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#241c16" /><Setter Property="Foreground" Value="#f3e8d8" /></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#21252C" /><Setter Property="Foreground" Value="#f3e8d8" /></Trigger>
                 <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="#f3e8d8" /></Trigger>
             </Style.Triggers>
         </Style>
@@ -722,8 +722,8 @@
                     <ControlTemplate TargetType="CheckBox">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock x:Name="StateLabel" Text="OFF" FontSize="10" FontWeight="Bold" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="0,0,7,0" />
-                            <Border x:Name="Track" Width="38" Height="20" CornerRadius="10" Background="#30251F" BorderBrush="#3E3028" BorderThickness="1">
-                                <Border x:Name="Knob" Width="14" Height="14" CornerRadius="7" Background="#F2EAE1" HorizontalAlignment="Left" Margin="2,0,0,0" />
+                            <Border x:Name="Track" Width="38" Height="20" CornerRadius="10" Background="#262B33" BorderBrush="#323844" BorderThickness="1">
+                                <Border x:Name="Knob" Width="14" Height="14" CornerRadius="7" Background="#F3F4F6" HorizontalAlignment="Left" Margin="2,0,0,0" />
                             </Border>
                         </StackPanel>
                         <ControlTemplate.Triggers>
@@ -773,9 +773,9 @@
 
         <!-- Rectangular Quick Action Button (CornerRadius=6, matching GPU status card) -->
         <Style x:Key="QuickActionRectButton" TargetType="Button">
-            <Setter Property="Background" Value="#1B1512" />
-            <Setter Property="Foreground" Value="#F2EAE1" />
-            <Setter Property="BorderBrush" Value="#30251F" />
+            <Setter Property="Background" Value="#181B20" />
+            <Setter Property="Foreground" Value="#F3F4F6" />
+            <Setter Property="BorderBrush" Value="#262B33" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Height" Value="36" />
             <Setter Property="Cursor" Value="Hand" />
@@ -789,11 +789,11 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="RectSurf" Property="Background" Value="#241C18" />
+                                <Setter TargetName="RectSurf" Property="Background" Value="#21252C" />
                                 <Setter TargetName="RectSurf" Property="BorderBrush" Value="#E6BC6A" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="RectSurf" Property="Background" Value="#16110E" />
+                                <Setter TargetName="RectSurf" Property="Background" Value="#14161A" />
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.45" />
@@ -805,13 +805,13 @@
         </Style>
         <SolidColorBrush x:Key="KeyIconBrush" Color="#d9c9b2" />
         <LinearGradientBrush x:Key="KeyFaceBrush" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#2a211a" Offset="0" />
-            <GradientStop Color="#1a1410" Offset="0.62" />
+            <GradientStop Color="#21252C" Offset="0" />
+            <GradientStop Color="#14161A" Offset="0.62" />
             <GradientStop Color="#100c0a" Offset="1" />
         </LinearGradientBrush>
         <LinearGradientBrush x:Key="KeyFaceHotBrush" StartPoint="0,0" EndPoint="0,1">
             <GradientStop Color="#171B1B" Offset="0" />
-            <GradientStop Color="#1a1410" Offset="0.62" />
+            <GradientStop Color="#14161A" Offset="0.62" />
             <GradientStop Color="#100c0a" Offset="1" />
         </LinearGradientBrush>
 
@@ -834,10 +834,10 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="BorderBrush" Value="#e0a458" /><Setter TargetName="Face" Property="Background" Value="#241c16" />
+                                <Setter TargetName="Face" Property="BorderBrush" Value="#e0a458" /><Setter TargetName="Face" Property="Background" Value="#21252C" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#14100d" />
+                                <Setter TargetName="Face" Property="Background" Value="#0F1012" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Face" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" />
@@ -855,7 +855,7 @@
             <Setter Property="Height" Value="44" />
             <Setter Property="Margin" Value="4,0" />
             <Setter Property="FontSize" Value="18" />
-            <Setter Property="Foreground" Value="#120E0C" />
+            <Setter Property="Foreground" Value="#0F1012" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -906,7 +906,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#1d1713" />
+                                <Setter TargetName="Face" Property="Background" Value="#181B20" />
                                 <Setter Property="Foreground" Value="#f3e8d8" />
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
@@ -937,7 +937,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Face" Property="Background" Value="#1d1713" />
+                                <Setter TargetName="Face" Property="Background" Value="#181B20" />
                                 <Setter Property="Foreground" Value="#f3e8d8" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
@@ -983,12 +983,12 @@
                                 </LinearGradientBrush>
                             </Polygon.Fill>
                         </Polygon>
-                        <Path Data="M 1,6 C 1,3 8,3 9,6 L 9,14 C 8,17 1,17 1,14 Z" Fill="#30251F" Stroke="#E6BC6A" StrokeThickness="1.2" />
-                        <Line X1="9" Y1="6" X2="9" Y2="14" Stroke="#F2EAE1" StrokeThickness="1.8" />
+                        <Path Data="M 1,6 C 1,3 8,3 9,6 L 9,14 C 8,17 1,17 1,14 Z" Fill="#262B33" Stroke="#E6BC6A" StrokeThickness="1.2" />
+                        <Line X1="9" Y1="6" X2="9" Y2="14" Stroke="#F3F4F6" StrokeThickness="1.8" />
                     </Canvas>
                     <TextBlock FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Text="Lowbeam" />
                     <Border Width="1" Height="16" Background="{StaticResource LineBrush}" Margin="12,0" VerticalAlignment="Center" />
-                    <TextBlock x:Name="TopBarFilenameText" Text="No file open" Foreground="{StaticResource MutedTextBrush}" FontSize="12" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="TopBarFilenameText" Text="No file open" Foreground="{StaticResource MutedTextBrush}" FontSize="12" VerticalAlignment="Center" MaxWidth="260" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
 
                 <!-- Centered Ctrl+K Command Palette Search Pill -->
@@ -998,7 +998,7 @@
                         AutomationProperties.Name="Search scenes, words, or tools">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
-                            <Border x:Name="Pill" Background="#120E0C" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12,0,8,0">
+                            <Border x:Name="Pill" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12,0,8,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
@@ -1007,7 +1007,7 @@
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,8,0" />
                                     <TextBlock Grid.Column="1" Text="Search scenes, words, or tools..." Foreground="{StaticResource MutedTextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
-                                    <Border Grid.Column="2" Background="#241C18" BorderBrush="#30251F" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                    <Border Grid.Column="2" Background="#21252C" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
                                         <TextBlock Text="Ctrl+K" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="SemiBold" />
                                     </Border>
                                 </Grid>
@@ -1015,7 +1015,7 @@
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="Pill" Property="BorderBrush" Value="#E6BC6A" />
-                                    <Setter TargetName="Pill" Property="Background" Value="#16110E" />
+                                    <Setter TargetName="Pill" Property="Background" Value="#14161A" />
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -1023,7 +1023,30 @@
                 </Button>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="ToggleInspectorButton" Style="{StaticResource ChromeButton}" Content="&#xE8A0;" Click="ToggleInspector_Click" ToolTip="Show or hide right inspector panel" AutomationProperties.Name="Toggle right inspector panel" />
+                    <Button x:Name="ToggleInspectorButton" WindowChrome.IsHitTestVisibleInChrome="True" Height="28" Padding="10,0" Margin="0,0,6,0" Click="ToggleInspector_Click" Cursor="Hand" ToolTip="Show or hide right tools panel" AutomationProperties.Name="Toggle right inspector panel">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="PillBg" Background="#1C1F26" BorderBrush="#2A303A" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="PillIcon" Text="&#xE8A0;" FontFamily="Segoe Fluent Icons" FontSize="12" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                        <TextBlock x:Name="PillText" Text="Tools" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="Tag" Value="Active">
+                                        <Setter TargetName="PillBg" Property="Background" Value="#252932" />
+                                        <Setter TargetName="PillBg" Property="BorderBrush" Value="#E6BC6A" />
+                                        <Setter TargetName="PillIcon" Property="Foreground" Value="#E6BC6A" />
+                                        <Setter TargetName="PillText" Property="Foreground" Value="#E6BC6A" />
+                                    </Trigger>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="PillBg" Property="Background" Value="#252932" />
+                                        <Setter TargetName="PillBg" Property="BorderBrush" Value="#464E5D" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
                     <Button Style="{StaticResource ChromeButton}" Content="&#xE921;" Click="Minimize_Click" ToolTip="Minimize" AutomationProperties.Name="Minimize Lowbeam" />
                     <Button x:Name="MaximizeButton" Style="{StaticResource ChromeButton}" Content="&#xE922;" Click="Maximize_Click" ToolTip="Maximize" AutomationProperties.Name="Maximize Lowbeam" />
                     <Button Style="{StaticResource ChromeButton}" Content="&#xE8BB;" Click="Close_Click" ToolTip="Close" AutomationProperties.Name="Close Lowbeam" />
@@ -1078,7 +1101,7 @@
                     <Button x:Name="TurnRailButton" Click="TurnRailButton_Click" />
                     <Button x:Name="AutoSubtitlesButton" Click="AutoSubtitlesButton_Click">
                         <Button.ContextMenu>
-                            <ContextMenu x:Name="SubsLanguageMenu" Placement="Left" Background="#1B1512" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                            <ContextMenu x:Name="SubsLanguageMenu" Placement="Left" Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                 <MenuItem Header="Auto-detect" Tag="Auto" IsCheckable="True" IsChecked="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="English" Tag="English" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="Spanish" Tag="Spanish" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
@@ -1094,7 +1117,7 @@
                     <Button x:Name="ScreenshotButton" Click="Screenshot_Click" />
                     <Button x:Name="MoreRailButton" Click="MoreRailButton_Click">
                         <Button.ContextMenu>
-                            <ContextMenu x:Name="MoreMenu" Placement="Left" Background="#1B1512" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                            <ContextMenu x:Name="MoreMenu" Placement="Left" Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                 <MenuItem Header="Library" Click="MoreLibrary_Click" />
                                 <MenuItem Header="Up next" Click="MoreUpNext_Click" />
                                 <MenuItem Header="Scenes" Click="MoreScenes_Click" />
@@ -1144,7 +1167,7 @@
                                     </Button.ToolTip>
                                 </Button>
                             </StackPanel>
-                            <Border Grid.Column="1" Padding="10,5" Background="#1d1713" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
+                            <Border Grid.Column="1" Padding="10,5" Background="#181B20" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource CoolSupportBrush}" FontSize="11" />
                                     <TextBlock x:Name="RuntimeModeText" Text="CHECKING" Margin="7,0,0,0" Foreground="{StaticResource MutedTextBrush}" FontSize="9" FontWeight="Bold" />
@@ -1153,14 +1176,15 @@
                         </Grid>
                         <Border x:Name="VideoStage" Grid.Row="1" Margin="0" Background="Black" BorderThickness="0" Visibility="Collapsed" />
 
-                        <!-- Pictures Mode Center Stage (Photo viewer, Before/After slider, Erase-Object brush canvas, folder filmstrip, EXIF & Save Copy) -->
+                        <!-- Pictures Mode Center Stage (Photo viewer, Before/After slider, Strength blend bar, Erase-Object brush canvas, folder filmstrip, EXIF & Save Copy) -->
                         <Grid x:Name="PicturesStage" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource CanvasBrush}" Margin="16,12">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <Border Grid.Row="0" Background="#16110E" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <Border Grid.Row="0" Background="#14161A" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                                 <Grid>
                                     <ScrollViewer x:Name="PictureScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                                         <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -1172,10 +1196,10 @@
                                         </Grid>
                                     </ScrollViewer>
                                     <local:BeforeAfterSlider x:Name="PictureBeforeAfter" Visibility="Collapsed" />
-                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="10,4" CornerRadius="6" Background="#CC120E0C" BorderBrush="#30251F" BorderThickness="1">
+                                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="10,4" CornerRadius="6" Background="#CC0F1012" BorderBrush="#262B33" BorderThickness="1">
                                         <TextBlock x:Name="PicturesMetaText" Text="No photo open" Foreground="{StaticResource MutedTextBrush}" FontSize="11" FontWeight="SemiBold" />
                                     </Border>
-                                    <Border x:Name="EraseToolbar" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14" Padding="10,6" CornerRadius="6" Background="#E61B1512" BorderBrush="#E6BC6A" BorderThickness="1">
+                                    <Border x:Name="EraseToolbar" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14" Padding="10,6" CornerRadius="6" Background="#E6181B20" BorderBrush="#E6BC6A" BorderThickness="1">
                                         <StackPanel Orientation="Horizontal">
                                             <TextBlock Text="Paint over the object to erase, then click Apply." Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
                                             <Button Style="{StaticResource PrimaryButton}" Height="28" Padding="12,0" Content="Apply Erase" Click="PictureApplyErase_Click" />
@@ -1184,7 +1208,26 @@
                                     </Border>
                                 </Grid>
                             </Border>
-                            <ListBox x:Name="PicturesFilmstrip" Grid.Row="1" Height="74" Margin="0,10,0,0" Background="Transparent" BorderThickness="0"
+
+                            <!-- Restored vs Original live blend & peek bar (shown after an AI pass runs) -->
+                            <Border x:Name="PictureRestoreBar" Grid.Row="1" Visibility="Collapsed" Margin="0,10,0,0" Padding="12,8" CornerRadius="8" Background="#181B20" BorderBrush="#262B33" BorderThickness="1">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Restored Strength" Foreground="{StaticResource TextBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <Slider x:Name="PictureStrengthSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="100" IsMoveToPointEnabled="True" Style="{StaticResource StudioSlider}" VerticalAlignment="Center" ValueChanged="PictureStrengthSlider_ValueChanged" ToolTip="Blend between the original photo (0%) and full AI restoration (100%) in real time." />
+                                    <TextBlock x:Name="PictureStrengthValueText" Grid.Column="2" Text="100%" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Width="42" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Margin="10,0,12,0" />
+                                    <Button x:Name="PictureHoldOriginalBtn" Grid.Column="3" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,0" Content="Hold Original (\)" PreviewMouseLeftButtonDown="PictureHoldOriginal_Down" PreviewMouseLeftButtonUp="PictureHoldOriginal_Up" LostMouseCapture="PictureHoldOriginal_LostCapture" ToolTip="Hold (or hold \ key) to peek at the untouched original." />
+                                    <Button x:Name="PictureResetRestoreBtn" Grid.Column="4" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="Revert" Click="PictureResetRestore_Click" ToolTip="Discard AI pass and return to original photo." />
+                                </Grid>
+                            </Border>
+
+                            <ListBox x:Name="PicturesFilmstrip" Grid.Row="2" Height="74" Margin="0,10,0,0" Background="Transparent" BorderThickness="0"
                                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                      SelectionChanged="PicturesFilmstrip_SelectionChanged">
                                 <ListBox.ItemsPanel>
@@ -1197,7 +1240,7 @@
                                         <Setter Property="Template">
                                             <Setter.Value>
                                                 <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="ThumbBorder" Width="96" Height="64" CornerRadius="6" BorderThickness="2" BorderBrush="#30251F" Background="#1B1512" ClipToBounds="True" Cursor="Hand">
+                                                    <Border x:Name="ThumbBorder" Width="96" Height="64" CornerRadius="6" BorderThickness="2" BorderBrush="#262B33" Background="#181B20" ClipToBounds="True" Cursor="Hand">
                                                         <ContentPresenter />
                                                     </Border>
                                                     <ControlTemplate.Triggers>
@@ -1205,7 +1248,7 @@
                                                             <Setter TargetName="ThumbBorder" Property="BorderBrush" Value="#E6BC6A" />
                                                         </Trigger>
                                                         <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter TargetName="ThumbBorder" Property="BorderBrush" Value="#A8998B" />
+                                                            <Setter TargetName="ThumbBorder" Property="BorderBrush" Value="#9CA3AF" />
                                                         </Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
@@ -1219,7 +1262,7 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <Grid Grid.Row="2" Margin="0,10,0,0">
+                            <Grid Grid.Row="3" Margin="0,10,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
@@ -1232,7 +1275,7 @@
                                 </WrapPanel>
                                 <WrapPanel Grid.Column="1" Orientation="Horizontal">
                                     <Button x:Name="PictureStripExifBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Strip Privacy Info (EXIF)" Click="PictureStripExif_Click" ToolTip="Saves a lossless copy with GPS location and camera metadata removed." />
-                                    <Button x:Name="PictureSaveCopyBtn" Height="30" Padding="14,0" Margin="0,0,0,4" Background="{StaticResource PrimaryBrush}" Foreground="#120E0C" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Content="Save Copy" Click="PictureSaveCopy_Click" ToolTip="Saves an adjusted copy next to your original photo. Your original is never changed.">
+                                    <Button x:Name="PictureSaveCopyBtn" Height="30" Padding="14,0" Margin="0,0,0,4" Background="{StaticResource PrimaryBrush}" Foreground="#0F1012" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Content="Save Copy" Click="PictureSaveCopy_Click" ToolTip="Saves an adjusted copy at your chosen Strength next to your original photo.">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
                                                 <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
@@ -1259,7 +1302,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SoundHeaderTitleText" Text="No audio open" Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <Border Grid.Column="1" Background="#1B1512" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
+                                <Border Grid.Column="1" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
                                     <TextBlock x:Name="SoundLangBadgeText" Text="Auto-detect" Foreground="#5EA8DC" FontSize="12" FontWeight="SemiBold" />
                                 </Border>
                             </Grid>
@@ -1270,7 +1313,7 @@
                                 <Button x:Name="SoundModeSingingBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Singing: ON" Click="SoundModeSinging_Click" ToolTip="Separate singing vocals from spoken dialogue and room audio." />
                                 <Button x:Name="SoundModeNoiseBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Background Noise: ON" Click="SoundModeNoise_Click" ToolTip="Remove hiss, hum, fan, and room noise cleanly." />
                             </WrapPanel>
-                            <Border Grid.Row="3" Background="#1B1512" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                            <Border Grid.Row="3" Background="#181B20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                                 <Grid>
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto" />
@@ -1313,10 +1356,10 @@
                                                             </Border>
                                                             <ControlTemplate.Triggers>
                                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="RowBg" Property="Background" Value="#241C18" />
+                                                                    <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
                                                                 </Trigger>
                                                                 <Trigger Property="IsSelected" Value="True">
-                                                                    <Setter TargetName="RowBg" Property="Background" Value="#2A211B" />
+                                                                    <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
                                                                     <Setter TargetName="RowBg" Property="BorderBrush" Value="#E6BC6A" />
                                                                 </Trigger>
                                                             </ControlTemplate.Triggers>
@@ -1355,9 +1398,9 @@
                                 </Grid>
                             </Border>
                         </Grid>
-                        <Grid x:Name="AudioStage" Grid.Row="1" Visibility="Collapsed" Background="#120E0C">
+                        <Grid x:Name="AudioStage" Grid.Row="1" Visibility="Collapsed" Background="#0F1012">
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
-                                <Border Width="260" Height="260" CornerRadius="6" Background="#1d1713" BorderBrush="#4a3c2d" BorderThickness="1" HorizontalAlignment="Center" ClipToBounds="True">
+                                <Border Width="260" Height="260" CornerRadius="6" Background="#181B20" BorderBrush="#323844" BorderThickness="1" HorizontalAlignment="Center" ClipToBounds="True">
                                     <Grid>
                                         <TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="72" Foreground="#e0a458" Opacity="0.55" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         <Image x:Name="AudioArtImage" Stretch="UniformToFill" />
@@ -1373,8 +1416,8 @@
                             <TextBlock x:Name="MediaTitleText" Text="Ready for a video" Margin="0,12,0,0" FontSize="38" FontWeight="SemiBold" TextWrapping="Wrap" LineHeight="44" />
                             <TextBlock x:Name="SessionSubtitleText" Text="Open a video and it plays right here." Margin="0,14,0,0" MaxWidth="640" Foreground="{StaticResource MutedTextBrush}" FontSize="14" TextWrapping="Wrap" LineHeight="22" />
                         </StackPanel>
-                        <Border x:Name="ScenesOverlay" Grid.Row="2" Height="150" Visibility="Collapsed" Background="#14100d"
-                                BorderBrush="#2a211a" BorderThickness="0,1,0,0" ClipToBounds="True"
+                        <Border x:Name="ScenesOverlay" Grid.Row="2" Height="150" Visibility="Collapsed" Background="#0F1012"
+                                BorderBrush="#21252C" BorderThickness="0,1,0,0" ClipToBounds="True"
                                 AutomationProperties.Name="Scenes shelf">
                             <Grid>
                                 <Grid.RowDefinitions>
@@ -1410,7 +1453,7 @@
                                             <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
-                                            <DataTemplate><Border Width="128" Height="72" Margin="0,0,8,0" Background="#1a1410" /></DataTemplate>
+                                            <DataTemplate><Border Width="128" Height="72" Margin="0,0,8,0" Background="#14161A" /></DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
                                     <StackPanel x:Name="ScenesEmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="560">
@@ -1469,7 +1512,7 @@
                                             <DataTemplate>
                                                 <Grid Width="128" Height="104" ToolTip="{Binding OrdinalLabel}">
                                                     <Grid.RowDefinitions><RowDefinition Height="72" /><RowDefinition Height="2" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                                                    <Grid x:Name="ThumbArea" Background="#1a1410">
+                                                    <Grid x:Name="ThumbArea" Background="#14161A">
                                                         <Grid ClipToBounds="True"><Image Source="{Binding ImagePath}" Stretch="UniformToFill" /></Grid>
                                                         <Border Height="2" VerticalAlignment="Bottom" Background="#e0a458">
                                                             <Border.Style>
@@ -1540,7 +1583,7 @@
                                         </Button>
                                         <Button x:Name="BookmarkActionsButton" Style="{StaticResource ShelfButton}" Click="BookmarkActionsButton_Click" IsEnabled="False" Visibility="Collapsed" ToolTip="Edit details or remove the selected bookmark" AutomationProperties.Name="Saved moment actions">
                                             <Button.ContextMenu>
-                                                <ContextMenu x:Name="BookmarkMenu" Placement="Top" Background="#1d1713" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                                                <ContextMenu x:Name="BookmarkMenu" Placement="Top" Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                                     <MenuItem Header="Rename / edit" Click="EditBookmarkMenuItem_Click" AutomationProperties.Name="Edit selected saved moment" />
                                                     <MenuItem x:Name="SaveClipMenuItem" Header="Save as a clip" Click="SaveClipMenuItem_Click" IsEnabled="False" AutomationProperties.Name="Save selected range as a clip" />
                                                     <MenuItem x:Name="CreateEnhancedPreviewMenuItem" Header="Create enhanced preview" Click="CreateEnhancedPreviewMenuItem_Click" IsEnabled="False" AutomationProperties.Name="Create enhanced preview from selected range" />
@@ -1566,10 +1609,10 @@
                             </Grid>
                         </Border>
                         <StackPanel Grid.Row="2" Orientation="Horizontal" Visibility="Collapsed">
-                            <Border Padding="12,8" Background="#14100d" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
+                            <Border Padding="12,8" Background="#0F1012" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
                                 <TextBlock x:Name="FormatChipText" Text="NOTHING PLAYING" Foreground="{StaticResource TextBrush}" FontSize="10" FontWeight="SemiBold" />
                             </Border>
-                            <Border Margin="8,0,0,0" Padding="12,8" Background="#14100d" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
+                            <Border Margin="8,0,0,0" Padding="12,8" Background="#0F1012" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
                                 <TextBlock x:Name="ProcessChipText" Text="NOT RUNNING" Foreground="{StaticResource TextBrush}" FontSize="10" FontWeight="SemiBold" />
                             </Border>
                         </StackPanel>
@@ -1581,13 +1624,13 @@
         <Border x:Name="CommandPaletteOverlay" Grid.Row="1" Grid.Column="1" Panel.ZIndex="70" Visibility="Collapsed"
                 Background="#CC0B0807" MouseLeftButtonDown="CommandPaletteBackdrop_Click">
             <Border Width="560" MaxHeight="440" VerticalAlignment="Top" Margin="0,56,0,0"
-                    Background="#1B1512" BorderBrush="#E6BC6A" BorderThickness="1" CornerRadius="10" Padding="14">
+                    Background="#181B20" BorderBrush="#E6BC6A" BorderThickness="1" CornerRadius="10" Padding="14">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                     </Grid.RowDefinitions>
-                    <Border Background="#120E0C" BorderBrush="#30251F" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,10">
+                    <Border Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,10">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -1615,8 +1658,8 @@
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PalRow" Property="Background" Value="#241C18" /></Trigger>
-                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="PalRow" Property="Background" Value="#2A211B" /><Setter TargetName="PalRow" Property="BorderBrush" Value="#E6BC6A" /></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PalRow" Property="Background" Value="#21252C" /></Trigger>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="PalRow" Property="Background" Value="#21252C" /><Setter TargetName="PalRow" Property="BorderBrush" Value="#E6BC6A" /></Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Setter.Value>
@@ -1644,7 +1687,7 @@
         </Border>
 
         <!-- Docked 332px Right Inspector (Grid.Column=3, strictly outside VideoStage cell — zero HwndHost airspace bugs) -->
-        <Border x:Name="SideDrawer" Grid.Row="1" Grid.RowSpan="2" Grid.Column="3" Visibility="Visible" Background="#16110E" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
+        <Border x:Name="SideDrawer" Grid.Row="1" Grid.RowSpan="2" Grid.Column="3" Visibility="Visible" Background="#14161A" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
@@ -1700,69 +1743,69 @@
                                     <Button x:Name="PicCompareButton" Style="{StaticResource SoftButton}" Height="30" PreviewMouseLeftButtonDown="PicCompare_Down" PreviewMouseLeftButtonUp="PicCompare_Up" ToolTip="Hold to see the original picture, let go to see yours again.">Hold to see original</Button>
                                     <Button x:Name="PicResetButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="30" Padding="12,0" Margin="6,0,0,0" Click="PicReset_Click" ToolTip="Puts every slider back to untouched.">Reset</Button>
                                 </Grid>
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="LIGHT &amp; COLOR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="See into shadows" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Brightens dark parts so you can see detail in them without washing out bright areas." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="See into shadows" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicShadowsValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicShadows" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Brightness" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Makes the whole picture lighter." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Brightness" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicBrightnessValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicBrightness" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Contrast" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Makes darks darker and lights lighter so the picture looks punchier." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Contrast" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicContrastValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicContrast" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel>
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Colour" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="More colour or less. Zero leaves it as it is." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Colour" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicColourValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicColour" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="DETAIL &amp; SHARPNESS" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Fix stripes" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Smooths stair-step banding in dark skies, fog, and shadows." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Fix stripes" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicBandingValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicBanding" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Reduce speckle" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Smooths fuzzy grain in dark or older videos." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Reduce speckle" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicGrainValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicGrain" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Sharper" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Makes edges crisper on soft or blurry video." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Sharper" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicSharpValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicSharp" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel>
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Extra definition" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /><Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Adds local midtone punch without crushing blacks or clipping highlights." /></StackPanel>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Extra definition" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicClarityValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicClarity" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <TextBlock Text="LIVE UPSCALER" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Real-time GPU shader or NVIDIA RTX Super Resolution while watching." />
+                                            
                                         </StackPanel>
                                         <UniformGrid Rows="1" Margin="0,0,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Click="LiveUpscaler_Click" />
@@ -1776,12 +1819,12 @@
 
                             <!-- TAB 2: AUDIO & SUBS (Default active tab matching Watch Mode v3 mockup) -->
                             <StackPanel x:Name="AudioSubsTabContent" Visibility="Visible">
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="SUBTITLES" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Local speech-to-text subtitles generated on this PC. Nothing is ever sent to the cloud." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -1792,14 +1835,14 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Spoken language" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="WatchSpokenLangCombo" Grid.Column="1" Width="136" Height="28" Background="#120E0C" Foreground="#F2EAE1" BorderBrush="#30251F" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
+                                            <ComboBox x:Name="WatchSpokenLangCombo" Grid.Column="1" Width="136" Height="28" Background="#0F1012" Foreground="#F3F4F6" BorderBrush="#262B33" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
                                                 <ComboBox.Resources>
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#1B1512" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#30251F" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#120E0C" />
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#181B20" />
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#262B33" />
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#0F1012" />
                                                     <Style TargetType="ComboBoxItem">
-                                                        <Setter Property="Background" Value="#1B1512" />
-                                                        <Setter Property="Foreground" Value="#F2EAE1" />
+                                                        <Setter Property="Background" Value="#181B20" />
+                                                        <Setter Property="Foreground" Value="#F3F4F6" />
                                                         <Setter Property="Padding" Value="8,5" />
                                                     </Style>
                                                 </ComboBox.Resources>
@@ -1815,59 +1858,59 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchTranslateToggle_Click" ToolTip="Translate spoken foreign-language subtitles into natural English locally using Gemma." />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Transcribes native language first, then translates in context locally (0 MB idle VRAM)." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             <CheckBox x:Name="WatchSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchSoundCuesToggle_Click" ToolTip="Include [Music], [Footsteps], [Laughter] sound event tags in generated subtitles." />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Uses local CED audio event tagging to label non-speech sounds." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchIgnoreMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundIgnore_Click" />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Separates voices from loud music before listening for subtitles." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchCatchQuietToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundQuiet_Click" />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Lowers speech sensitivity threshold to catch whispers and soft talking." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Fast subtitles (Parakeet v3)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchFastAsrToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchFastAsrToggle_Click" />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="~10x faster on clean EN/ES/FR/PT speech (NVIDIA Parakeet-TDT v3). Falls back to Whisper for noisy cinema." />
+                                            
                                         </Grid>
                                         <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
                                     <StackPanel>
                                         <TextBlock Text="VOICE &amp; NOISE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Remove music &amp; singing" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Separates spoken dialogue + room sound from music &amp; singing so you can toggle music off." />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Uses Bandit+ cinematic separation to keep spoken voices and natural room sound while muting music and singing." />
+                                            
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Remove background noise" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                             <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Creates a lossless-video copy with hiss, hum, and room noise stripped via DeepFilterNet3." />
-                                            <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Cleans microphone hiss, air conditioner hum, and background chatter without re-encoding video." />
+                                            
                                         </Grid>
                                         <StackPanel Margin="0,2,0,10">
                                             <Grid>
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <TextBlock Text="Make voices clearer" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Grid.Column="1" Background="#120E0C" BorderBrush="#30251F" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                                                <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
                                                     <TextBlock x:Name="PicVoicesValue" Text="0" Foreground="{StaticResource TextBrush}" FontSize="11" Typography.NumeralAlignment="Tabular" />
                                                 </Border>
-                                                <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="0" FontSize="9" Click="InfoButton_Click" ToolTip="Live dialogue clarity boost: lifts speech frequencies and levels quiet talking." />
+                                                
                                             </Grid>
                                             <Slider x:Name="PicVoices" Margin="0,4,0,0" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="PicVoices_Changed" />
                                         </StackPanel>
@@ -1878,11 +1921,11 @@
 
                             <!-- TAB 3: CUT & AI -->
                             <StackPanel x:Name="CutAiTabContent" Visibility="Collapsed">
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <TextBlock Text="UNIFIED TRIM &amp; CUT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                            <Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="One unified trim workflow: use the timeline Trim Bar or highlight transcript lines." />
+                                            
                                         </StackPanel>
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
@@ -1899,7 +1942,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="AI COPY LENGTH &amp; DARKIR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
@@ -1909,12 +1952,12 @@
                                             <Button x:Name="PicLen60" Style="{StaticResource SoftButton}" Height="26" Margin="3,0,0,0" Click="PicLen_Click" Tag="60">60s</Button>
                                         </UniformGrid>
                                         <Button x:Name="PicDarkIrButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Height="32" Click="PicDarkIr_Click">Brighten next 10 seconds with AI</Button>
-                                        <ProgressBar x:Name="PicDarkIrProgress" Height="3" Margin="0,8,0,0" IsIndeterminate="True" BorderThickness="0" Background="#241C18" Foreground="#5EA8DC" Visibility="Collapsed" />
+                                        <ProgressBar x:Name="PicDarkIrProgress" Height="3" Margin="0,8,0,0" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
                                         <TextBlock x:Name="PicDarkIrStatus" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="Everything stays on this PC." />
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="AI ENHANCE COPIES" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
@@ -1922,25 +1965,25 @@
                                             <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
                                         </UniformGrid>
                                         <StackPanel x:Name="EnhClipPanel">
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Bigger and sharper</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="2× AI detail upscale. Saves a new copy beside the original." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Smoother motion</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Doubles frame rate using RIFE motion interpolation." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="DeepFilterNet3 noise reduction without re-encoding video." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Studio voice restore (Resemble AI)</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Rebuilds muffled, noisy, or thin speech into studio-clear audio without re-encoding video." /></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click">Erase object in video (ProPainter)</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Paint an unwanted object or watermark on a frame and erase it across the next 10s of video locally on GPU." /></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Bigger and sharper</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Smoother motion</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Studio voice restore (Resemble AI)</Button></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click">Erase object in video (ProPainter)</Button></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Restormer Real_Denoising on the current frame." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhDeblurButton" Tag="deblur" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Fix motion blur</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Restormer Motion_Deblurring on the current frame." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhFacesButton" Tag="faces" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Fix blurry faces</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="CodeFormer face restoration on the current frame." /></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhColourButton" Tag="colour" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Colorize this frame</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="DDColor black-and-white photo colorization." /></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhCutoutButton" Tag="cutout" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background</Button><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="BiRefNet transparent background cutout PNG." /></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhDeblurButton" Tag="deblur" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Fix motion blur</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhFacesButton" Tag="faces" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Fix blurry faces</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhColourButton" Tag="colour" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Colorize this frame</Button></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhCutoutButton" Tag="cutout" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background</Button></Grid>
                                         </StackPanel>
-                                        <ProgressBar x:Name="EnhProgress" Height="3" Margin="0,6,0,0" IsIndeterminate="True" BorderThickness="0" Background="#241C18" Foreground="#5EA8DC" Visibility="Collapsed" />
+                                        <ProgressBar x:Name="EnhProgress" Height="3" Margin="0,6,0,0" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
                                         <TextBlock x:Name="EnhStatus" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="One GPU job at a time." />
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                                     <StackPanel>
                                         <TextBlock Text="RECENT COPIES" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
                                         <TextBlock x:Name="RecentEmptyText" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="No copies yet." />
@@ -1955,7 +1998,7 @@
                                                         <Setter.Value>
                                                             <ControlTemplate TargetType="ListBoxItem">
                                                                 <Grid>
-                                                                    <Border x:Name="ItemSurface" Padding="8,5" Background="#16110E" BorderBrush="#30251F" BorderThickness="1" CornerRadius="4">
+                                                                    <Border x:Name="ItemSurface" Padding="8,5" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4">
                                                                         <ContentPresenter />
                                                                     </Border>
                                                                     <Rectangle x:Name="DropAboveItemSurface" Height="3" Fill="{StaticResource PrimaryBrush}" VerticalAlignment="Top" Visibility="Collapsed" />
@@ -1964,7 +2007,7 @@
                                                                 <ControlTemplate.Triggers>
                                                                     <Trigger Property="Tag" Value="DropAbove"><Setter TargetName="DropAboveItemSurface" Property="Visibility" Value="Visible" /></Trigger>
                                                                     <Trigger Property="Tag" Value="DropBelow"><Setter TargetName="DropBelowItemSurface" Property="Visibility" Value="Visible" /></Trigger>
-                                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#241C18" /></Trigger>
+                                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#21252C" /></Trigger>
                                                                     <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="BorderBrush" Value="#E6BC6A" /></Trigger>
                                                                 </ControlTemplate.Triggers>
                                                             </ControlTemplate>
@@ -1984,13 +2027,13 @@
 
                             <!-- TAB 4: FRAME (Interactive Zoom Box + Turn & Flip + Timing) -->
                             <StackPanel x:Name="FrameTabContent" Visibility="Collapsed">
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="INTERACTIVE ZOOM BOX" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                                <Button Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Shows a moveable, resizable square box directly over the video to aim and size your zoom region." />
+                                                
                                             </StackPanel>
                                             <Button x:Name="ZoomResetBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" Click="ZoomPreset_Click" Tag="fit">Reset / Fit</Button>
                                         </Grid>
@@ -2009,7 +2052,7 @@
                                         </UniformGrid>
                                         <Slider x:Name="ZoomSlider" Margin="0,2,0,8" Minimum="0" Maximum="3" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="ZoomSlider_Changed" />
                                         <TextBlock x:Name="ZoomStillNote" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Text="Drag the square box directly over the video or on the still below." />
-                                        <Border x:Name="ZoomStillBorder" Width="280" Height="158" HorizontalAlignment="Left" Background="#120E0C" BorderBrush="#30251F" BorderThickness="1" ClipToBounds="True">
+                                        <Border x:Name="ZoomStillBorder" Width="280" Height="158" HorizontalAlignment="Left" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" ClipToBounds="True">
                                             <Grid>
                                                 <Image x:Name="ZoomStillImage" Stretch="Fill" />
                                                 <Canvas x:Name="ZoomCanvas" Width="280" Height="158" Background="Transparent" Focusable="True" Cursor="Cross" MouseLeftButtonDown="ZoomCanvas_MouseDown" MouseMove="ZoomCanvas_MouseMove" MouseLeftButtonUp="ZoomCanvas_MouseUp" KeyDown="ZoomCanvas_KeyDown" />
@@ -2025,7 +2068,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="TURN &amp; FLIP" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
                                         <TextBlock x:Name="OrientText" Text="Original framing" Foreground="{StaticResource DimTextBrush}" FontSize="11" Margin="0,0,0,6" />
@@ -2048,7 +2091,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                                     <StackPanel>
                                         <TextBlock Text="SUBTITLE &amp; AUDIO TIMING" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
                                         <UniformGrid Rows="1" Margin="0,0,0,6">
@@ -2082,7 +2125,7 @@
                             <Button x:Name="WatchTextModeBothBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show Original and English side-by-side." />
                         </UniformGrid>
 
-                        <Border Grid.Row="1" Background="#120E0C" BorderBrush="#30251F" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,8">
+                        <Border Grid.Row="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,8">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -2104,17 +2147,17 @@
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                         <Setter Property="Padding" Value="8,6" />
                                         <Setter Property="Margin" Value="0,0,0,4" />
-                                        <Setter Property="Background" Value="#1B1512" />
+                                        <Setter Property="Background" Value="#181B20" />
                                         <Setter Property="Cursor" Value="Hand" />
                                         <Setter Property="Template">
                                             <Setter.Value>
                                                 <ControlTemplate TargetType="ListBoxItem">
-                                                    <Border x:Name="RowBg" Background="{TemplateBinding Background}" BorderBrush="#2A211B" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                    <Border x:Name="RowBg" Background="{TemplateBinding Background}" BorderBrush="#21252C" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
                                                         <ContentPresenter />
                                                     </Border>
                                                     <ControlTemplate.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowBg" Property="Background" Value="#241C18" /><Setter TargetName="RowBg" Property="BorderBrush" Value="#3E3028" /></Trigger>
-                                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBg" Property="Background" Value="#2A211B" /><Setter TargetName="RowBg" Property="BorderBrush" Value="#E6BC6A" /></Trigger>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RowBg" Property="Background" Value="#21252C" /><Setter TargetName="RowBg" Property="BorderBrush" Value="#323844" /></Trigger>
+                                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="RowBg" Property="Background" Value="#21252C" /><Setter TargetName="RowBg" Property="BorderBrush" Value="#E6BC6A" /></Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
                                             </Setter.Value>
@@ -2143,7 +2186,7 @@
                                 </ListBox.ItemTemplate>
                             </ListBox>
 
-                            <Border x:Name="WatchTextEmptyPanel" Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="14" VerticalAlignment="Top">
+                            <Border x:Name="WatchTextEmptyPanel" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="14" VerticalAlignment="Top">
                                 <StackPanel>
                                     <TextBlock Text="No transcript loaded yet" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,4" />
                                     <TextBlock Text="Generate subtitles or open a video with captions to read and translate line by line here." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
@@ -2162,28 +2205,55 @@
                 <!-- PICTURES MODE INSPECTOR -->
                 <ScrollViewer x:Name="PicturesInspectorPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Image Tools" Foreground="{StaticResource TextBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12" />
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" Content="Remove Background" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Cuts out the subject with a transparent background (BiRefNet)." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" Content="Make Bigger &amp; Sharper" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="2× local AI super-resolution (Spandrel / RealPLKSR)." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" Content="Erase an Object" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Paint over any unwanted object on the photo and remove it cleanly with LaMa." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" Content="Fix Blurry Faces" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Restores faces in soft or low-res photos (CodeFormer)." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" Content="Clean Grain &amp; Blur" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Removes sensor noise and grain (Restormer)." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" Content="Fix Motion Blur" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Sharpens camera shake or subject motion blur (Restormer)." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" Content="Colorize Photo" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor)." /></Grid>
-                        <Grid Margin="0,0,0,14"><Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" Content="Copy Text (OCR)" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard." /></Grid>
+                        <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="2x local AI super-resolution (2xNomosUni) without waxy artifacts.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Make Bigger &amp; Sharper (2×)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens camera shake or subject motion blur via Restormer.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Motion Blur" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
 
-                        <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <TextBlock Text="EDIT &amp; CLEAN" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" ToolTip="Cuts out the subject with a transparent background (BiRefNet).">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B9;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Background" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" ToolTip="Paint over any unwanted object on the photo and remove it cleanly with LaMa.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE75C;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Erase an Object" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor).">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Colorize Photo" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Copy Text (OCR)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+
+                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                             <StackPanel>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Quick Light &amp; Color" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                    <TextBlock Text="LIGHT &amp; COLOR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
                                     <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="10,0" Content="Reset" Click="PictureAdjustReset_Click" />
                                 </Grid>
-                                <TextBlock Text="Shadows" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Shadows" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    <TextBlock x:Name="PictureShadowsValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
                                 <Slider x:Name="PictureShadowsSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,10" />
-                                <TextBlock Text="Warmth" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Warmth" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    <TextBlock x:Name="PictureWarmthValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
                                 <Slider x:Name="PictureWarmthSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,10" />
-                                <TextBlock Text="Sharpness" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Sharpness" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                    <TextBlock x:Name="PictureSharpnessValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
                                 <Slider x:Name="PictureSharpnessSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,4" />
                             </StackPanel>
                         </Border>
@@ -2193,35 +2263,40 @@
                 <!-- SOUND MODE INSPECTOR -->
                 <ScrollViewer x:Name="SoundInspectorPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="Audio Tools" Foreground="{StaticResource TextBrush}" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12" />
-                        <Border Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                        <TextBlock Text="LIVE CLARITY" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
                             <StackPanel>
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Make Voices Clearer" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Boosts speech clarity and reduces steady background hum live." />
-                                </Grid>
+                                <TextBlock Text="Make Voices Clearer" Foreground="{StaticResource TextBrush}" FontSize="12" Margin="0,0,0,6" ToolTip="Boosts speech clarity and reduces steady background hum live." />
                                 <Slider x:Name="SoundInspectorVoicesSlider" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="SoundInspectorVoicesSlider_Changed" Margin="0,0,0,12" />
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid Margin="0,0,0,10" ToolTip="Balances quiet and loud moments dynamically while listening.">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <TextBlock Text="Auto-Level Volume" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                     <CheckBox x:Name="SoundAutoLevelToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundAutoLevelToggle_Click" />
-                                    <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Balances quiet and loud moments dynamically while listening." />
                                 </Grid>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <Grid ToolTip="Automatically jumps over long silent pauses while listening in Sound Mode.">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <TextBlock Text="Skip Silence" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
                                     <CheckBox x:Name="SoundSkipSilenceToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundSkipSilenceToggle_Click" />
-                                    <Button Grid.Column="2" Style="{StaticResource InfoButton}" Width="16" Height="16" Margin="6,0,0,0" FontSize="9" Click="InfoButton_Click" ToolTip="Automatically jumps over long silent pauses while listening in Sound Mode." />
                                 </Grid>
                             </StackPanel>
                         </Border>
-                        <Grid Margin="0,0,0,8"><Button Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Trim &amp; Save Audio Copy" Click="ClipButton_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Remove Dead Air (Export Copy)" Click="RemoveDeadAir_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Exports a tighter copy with silent gaps (&gt;0.6s) removed, leaving the original untouched." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Studio Voice Restore (Resemble AI)" Click="SoundResemble_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality." /></Grid>
-                        <Grid Margin="0,0,0,8"><Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Archival / De-Reverb Rescue (MossFormer2)" Click="SoundMossFormer_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise." /></Grid>
-                        <Grid Margin="0,0,0,12"><Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="40" HorizontalAlignment="Stretch" Content="Summarize Recording (Local AI)" Click="SoundSummarize_Click" /><Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Style="{StaticResource InfoButton}" Width="16" Height="16" FontSize="9" Click="InfoButton_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript." /></Grid>
-                        <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#1B1512" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
+                        <TextBlock Text="CLEANUP &amp; EXPORT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Exports a tighter copy with silent gaps (&gt;0.6s) removed, leaving the original untouched.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Studio Voice Restore (Resemble)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Archival De-Reverb (MossFormer2)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Summarize Recording (Local AI)" VerticalAlignment="Center" /></StackPanel>
+                        </Button>
+                        <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
                             <StackPanel>
                                 <TextBlock Text="AI SUMMARY (LOCAL)" Foreground="{StaticResource AiAccentBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
                                 <TextBox x:Name="SoundSummaryText" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" FontSize="12" MaxHeight="220" VerticalScrollBarVisibility="Auto" />
@@ -2231,7 +2306,7 @@
                 </ScrollViewer>
 
                 <!-- UP NEXT QUEUE CARD (shown when Up Next rail button is active) -->
-                <Border x:Name="QueueCard" Grid.Row="0" Visibility="Collapsed" Background="#16110E" Padding="14,12">
+                <Border x:Name="QueueCard" Grid.Row="0" Visibility="Collapsed" Background="#14161A" Padding="14,12">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -2265,7 +2340,7 @@
                                 <Button x:Name="ClearQueueButton" Style="{StaticResource ToolButton}" Width="30" Height="28" Margin="4,0,0,0" Content="&#xE74D;" Click="ClearQueueButton_Click" IsEnabled="False" ToolTip="Clear Up Next" AutomationProperties.Name="Clear Up Next" />
                                 <Button Style="{StaticResource ToolButton}" Width="30" Height="28" Margin="4,0,0,0" Content="&#xE8BB;" Click="CloseQueueDrawer_Click" ToolTip="Return to Inspector" AutomationProperties.Name="Close Up Next" />
                             </StackPanel>
-                            <Border Grid.Column="3" Visibility="Collapsed" Padding="8,4" Background="#241c16" BorderBrush="#3D3D3E" BorderThickness="1" CornerRadius="4" VerticalAlignment="Center">
+                            <Border Grid.Column="3" Visibility="Collapsed" Padding="8,4" Background="#21252C" BorderBrush="#3D3D3E" BorderThickness="1" CornerRadius="4" VerticalAlignment="Center">
                                 <TextBlock x:Name="QueueCountText" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="10" FontWeight="Bold" />
                             </Border>
                         </Grid>
@@ -2281,12 +2356,12 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Grid><Border x:Name="ItemSurface" Padding="11,9" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1,1,1,2" CornerRadius="4">
+                                                <Grid><Border x:Name="ItemSurface" Padding="11,9" Background="#14161A" BorderBrush="#262B33" BorderThickness="1,1,1,2" CornerRadius="4">
                                                     <ContentPresenter />
                                                 </Border><Rectangle x:Name="DropAboveQ" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource MintBrush}" VerticalAlignment="Top" Margin="0,-5,0,0" Visibility="Collapsed" IsHitTestVisible="False" /><Rectangle x:Name="DropBelowQ" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource MintBrush}" VerticalAlignment="Bottom" Margin="0,0,0,-5" Visibility="Collapsed" IsHitTestVisible="False" /></Grid>
                                                 <ControlTemplate.Triggers><Trigger Property="Tag" Value="DropAbove"><Setter TargetName="DropAboveQ" Property="Visibility" Value="Visible" /></Trigger><Trigger Property="Tag" Value="DropBelow"><Setter TargetName="DropBelowQ" Property="Visibility" Value="Visible" /></Trigger>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#241c16" /><Setter TargetName="ItemSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#2a211a" /><Setter TargetName="ItemSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#21252C" /><Setter TargetName="ItemSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="ItemSurface" Property="Background" Value="#21252C" /><Setter TargetName="ItemSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
                                         </Setter.Value>
@@ -2324,7 +2399,7 @@
                             </ListBox.ItemTemplate>
                         </ListBox>
                         <StackPanel Grid.Row="3">
-                            <Border x:Name="QueueSavePanel" Visibility="Collapsed" Margin="0,0,0,10" Padding="10" Background="#1a1410" BorderBrush="{StaticResource MintBrush}" BorderThickness="1" CornerRadius="6">
+                            <Border x:Name="QueueSavePanel" Visibility="Collapsed" Margin="0,0,0,10" Padding="10" Background="#14161A" BorderBrush="{StaticResource MintBrush}" BorderThickness="1" CornerRadius="6">
                                 <StackPanel>
                                     <TextBlock Text="Name your playlist" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
                                     <TextBox x:Name="QueueSaveNameBox" Margin="0,6,0,8" Height="34" Padding="10,6" Background="#100c0a" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CaretBrush="{StaticResource MintBrush}" KeyDown="QueueSaveNameBox_KeyDown" AutomationProperties.Name="Playlist name" />
@@ -2352,14 +2427,14 @@
 
                 <!-- Row 1: Docked Toast + Expandable Jobs Drawer (strictly outside VideoStage — zero airspace overlap) -->
                 <StackPanel Grid.Row="1">
-                    <Border x:Name="ToastCard" Visibility="Collapsed" Margin="12,8,12,0" Padding="12,8" Background="#1B1512" BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="1" CornerRadius="6">
+                    <Border x:Name="ToastCard" Visibility="Collapsed" Margin="12,8,12,0" Padding="12,8" Background="#181B20" BorderBrush="{StaticResource PrimaryBrush}" BorderThickness="1" CornerRadius="6">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                             <TextBlock x:Name="ToastText" Foreground="{StaticResource TextBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Assertive" />
                             <Button x:Name="ToastActionButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Margin="8,0,0,0" Padding="8,0" Content="Show file" Click="ToastAction_Click" ToolTip="Opens the folder with the file selected" />
                         </Grid>
                     </Border>
-                    <Border x:Name="JobsDrawer" Visibility="Collapsed" Margin="12,8,12,0" Padding="10" Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="6" MaxHeight="200">
+                    <Border x:Name="JobsDrawer" Visibility="Collapsed" Margin="12,8,12,0" Padding="10" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" MaxHeight="200">
                         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                             <StackPanel>
                                 <TextBlock x:Name="JobsHeader" Text="Jobs" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource PrimaryBrush}" Margin="0,0,0,4" />
@@ -2402,7 +2477,7 @@
                 </StackPanel>
 
                 <!-- Row 2: QUICK ACTIONS & GPU Card (Locked Tweak #1: Matching 6px corner-radius rectangular GPU status card, NOT a pill) -->
-                <Border x:Name="QuickActionsCard" Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10,14,12" Background="#16110E">
+                <Border x:Name="QuickActionsCard" Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="14,10,14,12" Background="#14161A">
                     <StackPanel>
                         <StackPanel x:Name="WatchQuickActionsPanel" Visibility="Visible" Margin="0,0,0,8">
                             <TextBlock Text="QUICK ACTIONS &amp; GPU" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,8" />
@@ -2429,12 +2504,12 @@
                         <Button x:Name="GpuStatusBarButton" Click="GpuStatusBar_Click" Cursor="Hand" Height="34" HorizontalContentAlignment="Stretch" ToolTip="Click to expand or collapse local GPU &amp; background jobs.">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border x:Name="GpuRect" Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="6" Padding="10,0">
+                                    <Border x:Name="GpuRect" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,0">
                                         <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
-                                            <Setter TargetName="GpuRect" Property="Background" Value="#241C18" />
+                                            <Setter TargetName="GpuRect" Property="Background" Value="#21252C" />
                                             <Setter TargetName="GpuRect" Property="BorderBrush" Value="#52C48A" />
                                         </Trigger>
                                     </ControlTemplate.Triggers>
@@ -2513,12 +2588,12 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="FolderSurface" Padding="10,9" Background="#1a1410" BorderBrush="#1C2020" BorderThickness="1" CornerRadius="4">
+                                                <Border x:Name="FolderSurface" Padding="10,9" Background="#14161A" BorderBrush="#1C2020" BorderThickness="1" CornerRadius="4">
                                                     <ContentPresenter />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FolderSurface" Property="Background" Value="#241c16" /><Setter TargetName="FolderSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="FolderSurface" Property="Background" Value="#2a211a" /><Setter TargetName="FolderSurface" Property="BorderBrush" Value="#737374" /></Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="FolderSurface" Property="Background" Value="#21252C" /><Setter TargetName="FolderSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="FolderSurface" Property="Background" Value="#21252C" /><Setter TargetName="FolderSurface" Property="BorderBrush" Value="#737374" /></Trigger>
                                                     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="FolderSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -2555,12 +2630,12 @@
                                     <Setter Property="Template">
                                         <Setter.Value>
                                             <ControlTemplate TargetType="ListBoxItem">
-                                                <Border x:Name="PlaylistSurface" Padding="13,11" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1,1,1,2" CornerRadius="5">
+                                                <Border x:Name="PlaylistSurface" Padding="13,11" Background="#14161A" BorderBrush="#262B33" BorderThickness="1,1,1,2" CornerRadius="5">
                                                     <ContentPresenter />
                                                 </Border>
                                                 <ControlTemplate.Triggers>
-                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlaylistSurface" Property="Background" Value="#241c16" /><Setter TargetName="PlaylistSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="PlaylistSurface" Property="Background" Value="#2a211a" /><Setter TargetName="PlaylistSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlaylistSurface" Property="Background" Value="#21252C" /><Setter TargetName="PlaylistSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                    <Trigger Property="IsSelected" Value="True"><Setter TargetName="PlaylistSurface" Property="Background" Value="#21252C" /><Setter TargetName="PlaylistSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
                                                     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="PlaylistSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                 </ControlTemplate.Triggers>
                                             </ControlTemplate>
@@ -2618,12 +2693,12 @@
                                         <Setter Property="Template">
                                             <Setter.Value>
                                                 <ControlTemplate TargetType="ListBoxItem">
-                                                    <Grid><Border x:Name="PlaylistItemSurface" Padding="12,10" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1" CornerRadius="4">
+                                                    <Grid><Border x:Name="PlaylistItemSurface" Padding="12,10" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4">
                                                         <ContentPresenter />
                                                     </Border><Rectangle x:Name="DropAbovePlaylistItemSurface" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource MintBrush}" VerticalAlignment="Top" Margin="0,-5,0,0" Visibility="Collapsed" IsHitTestVisible="False" /><Rectangle x:Name="DropBelowPlaylistItemSurface" Height="3" RadiusX="1.5" RadiusY="1.5" Fill="{StaticResource MintBrush}" VerticalAlignment="Bottom" Margin="0,0,0,-5" Visibility="Collapsed" IsHitTestVisible="False" /></Grid>
                                                     <ControlTemplate.Triggers><Trigger Property="Tag" Value="DropAbove"><Setter TargetName="DropAbovePlaylistItemSurface" Property="Visibility" Value="Visible" /></Trigger><Trigger Property="Tag" Value="DropBelow"><Setter TargetName="DropBelowPlaylistItemSurface" Property="Visibility" Value="Visible" /></Trigger>
-                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlaylistItemSurface" Property="Background" Value="#241c16" /><Setter TargetName="PlaylistItemSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="PlaylistItemSurface" Property="Background" Value="#2a211a" /><Setter TargetName="PlaylistItemSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
+                                                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="PlaylistItemSurface" Property="Background" Value="#21252C" /><Setter TargetName="PlaylistItemSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="PlaylistItemSurface" Property="Background" Value="#21252C" /><Setter TargetName="PlaylistItemSurface" Property="BorderBrush" Value="#5F5F60" /></Trigger>
                                                         <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="PlaylistItemSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                     </ControlTemplate.Triggers>
                                                 </ControlTemplate>
@@ -2635,7 +2710,7 @@
                                     <DataTemplate>
                                         <Grid>
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="28" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <Border Width="22" Height="22" Background="#241c16" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Center">
+                                            <Border Width="22" Height="22" Background="#21252C" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Center">
                                                 <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource PrimaryBrush}" FontSize="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <StackPanel Grid.Column="1">
@@ -2670,7 +2745,7 @@
                                 <Button x:Name="FindSimilarVideosButton" Grid.Column="8" Style="{StaticResource ToolButton}" Content="&#xE71E;" Click="FindSimilarVideosButton_Click" IsEnabled="False" ToolTip="Review visually similar videos in this file's folder; nothing is deleted or moved" AutomationProperties.Name="Find videos similar to the selected playlist item" />
                                 <Button x:Name="PlaylistItemActionButton" Grid.Column="10" Style="{StaticResource PrimaryButton}" Click="PlaylistItemActionButton_Click" IsEnabled="False" ToolTip="Choose what to do with the selected file" AutomationProperties.Name="Choose playback action for selected playlist item">
                                     <Button.ContextMenu>
-                                        <ContextMenu Background="#1d1713" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                                        <ContextMenu Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                             <ContextMenu.Resources>
                                                 <Style TargetType="MenuItem">
                                                     <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -2683,7 +2758,7 @@
                                                                     <ContentPresenter ContentSource="Header" />
                                                                 </Border>
                                                                 <ControlTemplate.Triggers>
-                                                                    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="MenuSurface" Property="Background" Value="#2a211a" /></Trigger>
+                                                                    <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="MenuSurface" Property="Background" Value="#21252C" /></Trigger>
                                                                     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
                                                                 </ControlTemplate.Triggers>
                                                             </ControlTemplate>
@@ -2786,10 +2861,10 @@
                                                 <Setter Property="Template">
                                                     <Setter.Value>
                                                         <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border x:Name="GroupSurface" Padding="10,8" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1" CornerRadius="4"><ContentPresenter /></Border>
+                                                            <Border x:Name="GroupSurface" Padding="10,8" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4"><ContentPresenter /></Border>
                                                             <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="GroupSurface" Property="Background" Value="#241c16" /></Trigger>
-                                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="GroupSurface" Property="Background" Value="#2a211a" /><Setter TargetName="GroupSurface" Property="BorderBrush" Value="#737374" /></Trigger>
+                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="GroupSurface" Property="Background" Value="#21252C" /></Trigger>
+                                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="GroupSurface" Property="Background" Value="#21252C" /><Setter TargetName="GroupSurface" Property="BorderBrush" Value="#737374" /></Trigger>
                                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="GroupSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                             </ControlTemplate.Triggers>
                                                         </ControlTemplate>
@@ -2824,10 +2899,10 @@
                                                 <Setter Property="Template">
                                                     <Setter.Value>
                                                         <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border x:Name="MatchSurface" Padding="11,9" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1" CornerRadius="4"><ContentPresenter /></Border>
+                                                            <Border x:Name="MatchSurface" Padding="11,9" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4"><ContentPresenter /></Border>
                                                             <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="MatchSurface" Property="Background" Value="#241c16" /></Trigger>
-                                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="MatchSurface" Property="Background" Value="#2a211a" /><Setter TargetName="MatchSurface" Property="BorderBrush" Value="#737374" /></Trigger>
+                                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="MatchSurface" Property="Background" Value="#21252C" /></Trigger>
+                                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="MatchSurface" Property="Background" Value="#21252C" /><Setter TargetName="MatchSurface" Property="BorderBrush" Value="#737374" /></Trigger>
                                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="MatchSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                             </ControlTemplate.Triggers>
                                                         </ControlTemplate>
@@ -2839,7 +2914,7 @@
                                             <DataTemplate>
                                                 <Grid>
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                                    <Border Width="20" Height="20" Background="#241c16" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
+                                                    <Border Width="20" Height="20" Background="#21252C" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
                                                         <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource PrimaryBrush}" FontSize="9" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                     <StackPanel Grid.Column="1">
@@ -2858,7 +2933,7 @@
                         <Border Grid.Row="3" Padding="16,9" Background="{StaticResource RaisedSurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <ProgressBar x:Name="SimilarityProgressBar" Width="68" Height="4" Margin="0,0,12,0" Visibility="Collapsed" IsIndeterminate="True" Foreground="{StaticResource ContinuityBrush}" Background="#2a211a" VerticalAlignment="Center" />
+                                <ProgressBar x:Name="SimilarityProgressBar" Width="68" Height="4" Margin="0,0,12,0" Visibility="Collapsed" IsIndeterminate="True" Foreground="{StaticResource ContinuityBrush}" Background="#21252C" VerticalAlignment="Center" />
                                 <TextBlock x:Name="SimilarityStatusText" Grid.Column="1" Text="Ready to scan. Nothing will be deleted or moved." Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
                                 <Button x:Name="PlaySimilarityItemButton" Grid.Column="2" Margin="12,0,0,0" Style="{StaticResource PrimaryButton}" Click="PlaySimilarityItemButton_Click" IsEnabled="False" ToolTip="Play the selected result" AutomationProperties.Name="Play selected similar video">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons" /><TextBlock Text="Play selected" Margin="6,0,0,0" /></StackPanel>
@@ -2918,12 +2993,12 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="RecentSurface" Padding="14,11" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1,1,1,2" CornerRadius="5">
+                                            <Border x:Name="RecentSurface" Padding="14,11" Background="#14161A" BorderBrush="#262B33" BorderThickness="1,1,1,2" CornerRadius="5">
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RecentSurface" Property="Background" Value="#241c16" /><Setter TargetName="RecentSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="RecentSurface" Property="Background" Value="#2a211a" /><Setter TargetName="RecentSurface" Property="BorderBrush" Value="#8d7a66" /></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="RecentSurface" Property="Background" Value="#21252C" /><Setter TargetName="RecentSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="RecentSurface" Property="Background" Value="#21252C" /><Setter TargetName="RecentSurface" Property="BorderBrush" Value="#8d7a66" /></Trigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="RecentSurface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" /></Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -2935,7 +3010,7 @@
                             <DataTemplate>
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="38" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <Border Width="28" Height="28" Background="#2a211a" BorderBrush="#454546" BorderThickness="1" CornerRadius="5" VerticalAlignment="Center">
+                                    <Border Width="28" Height="28" Background="#21252C" BorderBrush="#454546" BorderThickness="1" CornerRadius="5" VerticalAlignment="Center">
                                         <TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource ContinuityBrush}" FontSize="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
@@ -3033,7 +3108,7 @@
                         <TextBlock Text="SPEECH" Foreground="{StaticResource DimTextBrush}" FontSize="9" FontWeight="Bold" VerticalAlignment="Center" />
                         <Button x:Name="TranscriptLanguageButton" Grid.Column="2" Height="32" Style="{StaticResource SoftButton}" Padding="10,0" Click="TranscriptLanguageButton_Click" ToolTip="Choose the spoken language. Auto-detect keeps speech in its original language and does not translate." AutomationProperties.Name="Choose transcription language">
                             <Button.ContextMenu>
-                                <ContextMenu Background="#1d1713" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                                <ContextMenu Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                     <ContextMenu.Resources>
                                         <Style TargetType="MenuItem">
                                             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -3044,7 +3119,7 @@
                                                     <ControlTemplate TargetType="MenuItem">
                                                         <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}"><ContentPresenter ContentSource="Header" /></Border>
                                                         <ControlTemplate.Triggers>
-                                                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="#2a211a" /></Trigger>
+                                                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="#21252C" /></Trigger>
                                                             <Trigger Property="IsChecked" Value="True"><Setter Property="Foreground" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                                         </ControlTemplate.Triggers>
                                                     </ControlTemplate>
@@ -3068,7 +3143,7 @@
                         </Button>
                         <Button x:Name="HardToHearButton" Visibility="Collapsed" Grid.Column="4" Height="32" Style="{StaticResource SoftButton}" Padding="10,0" Click="HardToHearButton_Click" IsEnabled="False" ToolTip="Check a saved clip with the original audio first, then a second try, clearly labeled, that is better at catching quiet speech." AutomationProperties.Name="Transcribe a saved hard-to-hear range">
                             <Button.ContextMenu>
-                                <ContextMenu x:Name="HardToHearRangeMenu" Background="#1d1713" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
+                                <ContextMenu x:Name="HardToHearRangeMenu" Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                     <ContextMenu.Resources>
                                         <Style TargetType="MenuItem">
                                             <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -3078,7 +3153,7 @@
                                                 <Setter.Value>
                                                     <ControlTemplate TargetType="MenuItem">
                                                         <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="3" Padding="{TemplateBinding Padding}"><ContentPresenter ContentSource="Header" /></Border>
-                                                        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="#2a211a" /></Trigger></ControlTemplate.Triggers>
+                                                        <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Surface" Property="Background" Value="#21252C" /></Trigger></ControlTemplate.Triggers>
                                                     </ControlTemplate>
                                                 </Setter.Value>
                                             </Setter>
@@ -3104,7 +3179,7 @@
                     </Grid>
 
                     <StackPanel x:Name="TranscriptEmptyPanel" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440">
-                        <Border Width="48" Height="48" Background="#241c16" BorderBrush="#484849" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Center">
+                        <Border Width="48" Height="48" Background="#21252C" BorderBrush="#484849" BorderThickness="1" CornerRadius="8" HorizontalAlignment="Center">
                             <TextBlock Text="&#xE8A5;" FontFamily="Segoe Fluent Icons" Foreground="{StaticResource ContinuityBrush}" FontSize="20" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <TextBlock x:Name="TranscriptEmptyTitleText" Margin="0,14,0,0" Text="Open a video to search its subtitles" Foreground="{StaticResource TextBrush}" FontSize="17" FontWeight="SemiBold" TextAlignment="Center" />
@@ -3122,12 +3197,12 @@
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="ListBoxItem">
-                                            <Border x:Name="TranscriptResultSurface" Padding="14,11" Background="#1a1410" BorderBrush="#33291f" BorderThickness="1,1,1,2" CornerRadius="5">
+                                            <Border x:Name="TranscriptResultSurface" Padding="14,11" Background="#14161A" BorderBrush="#262B33" BorderThickness="1,1,1,2" CornerRadius="5">
                                                 <ContentPresenter />
                                             </Border>
                                             <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TranscriptResultSurface" Property="Background" Value="#241c16" /><Setter TargetName="TranscriptResultSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
-                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="TranscriptResultSurface" Property="Background" Value="#2a211a" /><Setter TargetName="TranscriptResultSurface" Property="BorderBrush" Value="#8d7a66" /></Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TranscriptResultSurface" Property="Background" Value="#21252C" /><Setter TargetName="TranscriptResultSurface" Property="BorderBrush" Value="#4B4B4C" /></Trigger>
+                                                <Trigger Property="IsSelected" Value="True"><Setter TargetName="TranscriptResultSurface" Property="Background" Value="#21252C" /><Setter TargetName="TranscriptResultSurface" Property="BorderBrush" Value="#8d7a66" /></Trigger>
                                                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="TranscriptResultSurface" Property="BorderBrush" Value="{StaticResource ContinuityBrush}" /></Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
@@ -3139,7 +3214,7 @@
                             <DataTemplate>
                                 <Grid>
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="72" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                    <Border Width="62" Height="30" Background="#2a211a" BorderBrush="#454546" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
+                                    <Border Width="62" Height="30" Background="#21252C" BorderBrush="#454546" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
                                         <TextBlock Text="{Binding TimeLabel}" Foreground="{StaticResource ContinuityBrush}" FontSize="10" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <StackPanel Grid.Column="1">
@@ -3151,7 +3226,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <Border x:Name="HardToHearReviewPanel" Grid.Row="2" Margin="0,14,0,0" Padding="16" Panel.ZIndex="4" Visibility="Collapsed" Background="#14100d" BorderBrush="#484849" BorderThickness="1,1,1,2" CornerRadius="6">
+                    <Border x:Name="HardToHearReviewPanel" Grid.Row="2" Margin="0,14,0,0" Padding="16" Panel.ZIndex="4" Visibility="Collapsed" Background="#0F1012" BorderBrush="#484849" BorderThickness="1,1,1,2" CornerRadius="6">
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                             <Grid>
@@ -3164,7 +3239,7 @@
                             </Grid>
                             <Grid Grid.Row="1" Margin="0,14,0,0">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                                <Border Padding="12" Background="#1a1410" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="5">
+                                <Border Padding="12" Background="#14161A" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="5">
                                     <Grid>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <TextBlock Text="FIRST TRY · ORIGINAL AUDIO" Foreground="{StaticResource VerifiedBrush}" FontSize="9" FontWeight="Bold" />
@@ -3175,7 +3250,7 @@
                                         </StackPanel>
                                     </Grid>
                                 </Border>
-                                <Border Grid.Column="2" Padding="12" Background="#1d1713" BorderBrush="#484849" BorderThickness="1" CornerRadius="5">
+                                <Border Grid.Column="2" Padding="12" Background="#181B20" BorderBrush="#484849" BorderThickness="1" CornerRadius="5">
                                     <Grid>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                         <TextBlock Text="SECOND TRY · NOT CONFIRMED" Foreground="{StaticResource ContinuityBrush}" FontSize="9" FontWeight="Bold" />
@@ -3254,7 +3329,7 @@
                             <ColumnDefinition Width="*" MinWidth="280" />
                         </Grid.ColumnDefinitions>
 
-                        <Border Padding="20" Background="#1d1713" BorderBrush="#4a3c2d" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                                 <Grid>
@@ -3263,12 +3338,12 @@
                                         <TextBlock Text="WINDOWS" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
                                         <TextBlock Text="Open videos with Lowbeam" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Visibility="Collapsed" Padding="9,5" Background="#14100d" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
+                                    <Border Grid.Column="1" Visibility="Collapsed" Padding="9,5" Background="#0F1012" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
                                         <TextBlock Text="MP4 · JUST YOU" Foreground="{StaticResource MutedTextBrush}" FontSize="9" FontWeight="Bold" />
                                     </Border>
                                 </Grid>
                                 <TextBlock x:Name="FileAssociationSummaryText" Grid.Row="1" Margin="0,18,0,0" Text="Checking if Lowbeam is set up in Windows…" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" LineHeight="18" />
-                                <Border Grid.Row="2" Margin="0,16,0,0" Padding="12,10" Background="#14100d" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
+                                <Border Grid.Row="2" Margin="0,16,0,0" Padding="12,10" Background="#0F1012" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4">
                                     <StackPanel Orientation="Horizontal">
                                         <Ellipse x:Name="FileAssociationStatusDot" Width="8" Height="8" Fill="{StaticResource DimTextBrush}" VerticalAlignment="Center" />
                                         <TextBlock x:Name="FileAssociationStateText" Text="NOT CHECKED" Margin="9,0,0,0" Foreground="{StaticResource TextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
@@ -3283,7 +3358,7 @@
                             </Grid>
                         </Border>
 
-                        <Border Grid.Column="2" Padding="20" Background="#1d1713" BorderBrush="#4a3c2d" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <Border Grid.Column="2" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
 <StackPanel>
 <TextBlock Text="TOOLS" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
 <TextBlock Text="What is installed" Margin="0,7,0,16" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
@@ -3303,7 +3378,7 @@
                                         <TextBlock Text="NVIDIA" Foreground="{StaticResource VerifiedBrush}" FontSize="10" FontWeight="Bold" />
                                         <TextBlock Text="Sharper picture (RTX)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Visibility="Collapsed" Padding="9,5" Background="#14100d" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
+                                    <Border Grid.Column="1" Visibility="Collapsed" Padding="9,5" Background="#0F1012" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" CornerRadius="4" VerticalAlignment="Top">
                                         <TextBlock Text="VIEW ONLY" Foreground="{StaticResource MutedTextBrush}" FontSize="9" FontWeight="Bold" />
                                     </Border>
                                 </Grid>
@@ -3323,7 +3398,7 @@
                                     <TextBlock Text="Working right now" Foreground="{StaticResource TextBrush}" FontSize="11" />
                                     <TextBlock x:Name="RtxActivityText" Grid.Column="1" Text="NOT CONFIRMED" Foreground="{StaticResource MutedTextBrush}" FontSize="9" FontWeight="Bold" />
                                 </Grid>
-                                <Border Grid.Row="5" Margin="0,18,0,0" Padding="12" Background="#14100d" BorderBrush="#4a3c2d" BorderThickness="1" CornerRadius="4" VerticalAlignment="Bottom">
+                                <Border Grid.Row="5" Margin="0,18,0,0" Padding="12" Background="#0F1012" BorderBrush="#323844" BorderThickness="1" CornerRadius="4" VerticalAlignment="Bottom">
                                     <TextBlock x:Name="RtxSummaryText" Text="Lowbeam won't show the picture-boost switch until it can confirm the setting is on and working." Foreground="{StaticResource DimTextBrush}" FontSize="10" TextWrapping="Wrap" LineHeight="16" />
                                 </Border>
                             </Grid>

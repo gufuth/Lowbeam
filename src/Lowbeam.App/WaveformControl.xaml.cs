@@ -9,7 +9,7 @@ namespace Lowbeam.App;
 public partial class WaveformControl : UserControl
 {
     private static readonly Brush PlayedBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
-    private static readonly Brush UnplayedBrush = new SolidColorBrush(Color.FromRgb(0x54, 0x44, 0x39));
+    private static readonly Brush UnplayedBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x40, 0x4C));
     private static readonly Brush PlayheadBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
     private static readonly Brush RangeHighlightBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0x5E, 0xA8, 0xDC));
 

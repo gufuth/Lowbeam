@@ -19,6 +19,10 @@ public partial class BeforeAfterSlider : UserControl
         nameof(SplitPosition), typeof(double), typeof(BeforeAfterSlider),
         new PropertyMetadata(0.5, (d, _) => ((BeforeAfterSlider)d).UpdateSplit()));
 
+    public static readonly DependencyProperty EnhancedLabelProperty = DependencyProperty.Register(
+        nameof(EnhancedLabel), typeof(string), typeof(BeforeAfterSlider),
+        new PropertyMetadata("Restored", (d, e) => ((BeforeAfterSlider)d).EnhancedLabelText.Text = (string?)e.NewValue ?? "Restored"));
+
     private bool _dragging;
 
     public BeforeAfterSlider()
@@ -42,6 +46,12 @@ public partial class BeforeAfterSlider : UserControl
     {
         get => (double)GetValue(SplitPositionProperty);
         set => SetValue(SplitPositionProperty, Math.Clamp(value, 0.0, 1.0));
+    }
+
+    public string EnhancedLabel
+    {
+        get => (string)GetValue(EnhancedLabelProperty);
+        set => SetValue(EnhancedLabelProperty, value);
     }
 
     private void RootGrid_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateSplit();

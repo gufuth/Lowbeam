@@ -9,7 +9,8 @@ public partial class MainWindow
     private enum AppMode { Watch, Pictures, Sound }
 
     private AppMode _activeMode = AppMode.Watch;
-    private bool _inspectorOpen = true;
+    private bool _inspectorOpen = false;
+    private bool _watchInspectorPreference = false;
     private bool _translateToEnglish = File.Exists(TranslateToEnglishFlag);
     private bool _soundCuesEnabled = !File.Exists(SoundCuesOffFlag);
 
@@ -32,6 +33,17 @@ public partial class MainWindow
         WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
         WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
         SyncSpokenLangCombo();
+        SetDrawerOpen(_inspectorOpen);
+        SyncToggleInspectorPill();
+    }
+
+    private void SyncToggleInspectorPill()
+    {
+        if (ToggleInspectorButton is not null)
+        {
+            ToggleInspectorButton.Tag = _inspectorOpen ? "Active" : null;
+            ToggleInspectorButton.ToolTip = _inspectorOpen ? "Hide right tools panel" : "Show right tools panel";
+        }
     }
 
     private void SyncSpokenLangCombo()
@@ -83,7 +95,17 @@ public partial class MainWindow
 
         UpdateVideoStageVisibility();
         UpdateTopBarFilename();
-        EnsureModeDrawerVisible();
+        if (mode is AppMode.Pictures or AppMode.Sound)
+        {
+            _inspectorOpen = true;
+            SetDrawerOpen(true);
+        }
+        else
+        {
+            _inspectorOpen = _watchInspectorPreference;
+            SetDrawerOpen(_inspectorOpen);
+        }
+        SyncToggleInspectorPill();
     }
 
     private void EnsureModeDrawerVisible()
@@ -128,8 +150,12 @@ public partial class MainWindow
     private void ToggleInspector_Click(object sender, RoutedEventArgs e)
     {
         _inspectorOpen = !_inspectorOpen;
+        if (_activeMode == AppMode.Watch)
+        {
+            _watchInspectorPreference = _inspectorOpen;
+        }
         SetDrawerOpen(_inspectorOpen);
-        ToggleInspectorButton.ToolTip = _inspectorOpen ? "Hide right inspector panel" : "Show right inspector panel";
+        SyncToggleInspectorPill();
     }
 
     private void CloseQueueDrawer_Click(object sender, RoutedEventArgs e)
@@ -174,9 +200,12 @@ public partial class MainWindow
 
     private void SelectWatchInspectorTab(RadioButton tab)
     {
+        _watchInspectorPreference = true;
+        _inspectorOpen = true;
         SwitchMode(AppMode.Watch);
         tab.IsChecked = true;
         SetDrawerOpen(true);
+        SyncToggleInspectorPill();
     }
 
     private void WatchAutoSubsToggle_Click(object sender, RoutedEventArgs e)

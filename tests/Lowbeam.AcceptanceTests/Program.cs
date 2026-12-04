@@ -277,7 +277,8 @@ internal static class Program
             ("TranscriptExportService formats txt srt md and json with speakers", TranscriptExportServiceFormatsAllFourWithSpeakers),
             ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir),
             ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend),
-            ("MpvEngine switches media cleanly after stem filter and rapid reopen", MpvEngineSwitchesMediaCleanlyAfterStemFilter)
+            ("MpvEngine switches media cleanly after stem filter and rapid reopen", MpvEngineSwitchesMediaCleanlyAfterStemFilter),
+            ("PictureBlendService blends original and restored at 0 50 and 100 percent", PictureBlendServiceBlendsCorrectly)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -1841,9 +1842,13 @@ internal static class Program
     {
         string xamlPath = Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml");
         string xaml = File.ReadAllText(xamlPath);
-        foreach (string token in new[] { "#120E0C", "#1B1512", "#30251F", "#E6BC6A", "#5EA8DC", "#52C48A", "#E06B58" })
+        foreach (string token in new[] { "#0F1012", "#14161A", "#181B20", "#262B33", "#E6BC6A", "#5EA8DC", "#52C48A", "#E06B58" })
         {
-            Require(xaml.Contains(token, StringComparison.OrdinalIgnoreCase), $"Missing v3 token {token}");
+            Require(xaml.Contains(token, StringComparison.OrdinalIgnoreCase), $"Missing Obsidian/Graphite token {token}");
+        }
+        foreach (string legacyBrown in new[] { "#120E0C", "#30251F", "#2a211a", "#4a3c2d" })
+        {
+            Require(!xaml.Contains(legacyBrown, StringComparison.OrdinalIgnoreCase), $"Legacy brown token {legacyBrown} must not exist in MainWindow.xaml");
         }
         Require(!xaml.Contains("#5fd0d6", StringComparison.OrdinalIgnoreCase), "Neon cyan #5fd0d6 must not exist in MainWindow.xaml");
         Require(xaml.Contains("<ColumnDefinition x:Name=\"RailColumn\" Width=\"72\"", StringComparison.Ordinal), "Left RailColumn must be 72px");
@@ -2083,6 +2088,38 @@ internal static class Program
         EngineSnapshot rapidV2 = WaitLoaded(engine);
         Require(rapidV2.StateCode != 7 && rapidV2.LengthMilliseconds >= 3400, $"rapid v2 failed: state={rapidV2.StateCode}, len={rapidV2.LengthMilliseconds}");
     });
+
+    private static void PictureBlendServiceBlendsCorrectly()
+    {
+        static System.Windows.Media.Imaging.BitmapSource MakeSolid(int w, int h, byte v)
+        {
+            byte[] buf = new byte[w * h * 4];
+            for (int i = 0; i < buf.Length; i += 4)
+            {
+                buf[i] = v; buf[i + 1] = v; buf[i + 2] = v; buf[i + 3] = 255;
+            }
+            var wb = new System.Windows.Media.Imaging.WriteableBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null);
+            wb.WritePixels(new System.Windows.Int32Rect(0, 0, w, h), buf, w * 4, 0);
+            wb.Freeze();
+            return wb;
+        }
+
+        var orig = MakeSolid(2, 2, 0);
+        var rest2x = MakeSolid(4, 4, 255);
+
+        var b0 = PictureBlendService.Blend(orig, rest2x, 0.0);
+        Require(b0.PixelWidth == 4 && b0.PixelHeight == 4, "0% blend must match restored 2x size");
+        byte[] p0 = PictureBlendService.CopyBgra32(b0, out _);
+        Require(p0[0] == 0 && p0[1] == 0 && p0[2] == 0, $"0% blend expected 0, got {p0[0]}");
+
+        var b50 = PictureBlendService.Blend(orig, rest2x, 0.5);
+        byte[] p50 = PictureBlendService.CopyBgra32(b50, out _);
+        Require(p50[0] is >= 127 and <= 128, $"50% blend expected ~128, got {p50[0]}");
+
+        var b100 = PictureBlendService.Blend(orig, rest2x, 1.0);
+        byte[] p100 = PictureBlendService.CopyBgra32(b100, out _);
+        Require(p100[0] == 255, $"100% blend expected 255, got {p100[0]}");
+    }
 
     private static void WindowsFileAssociationCoversAll35MediaExtensions()
     {

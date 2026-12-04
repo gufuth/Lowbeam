@@ -22,6 +22,9 @@ public partial class MainWindow
     private string? _currentEnhancedPicturePath;
     private BitmapSource? _originalPictureBitmap;
     private BitmapSource? _enhancedPictureBitmap;
+    private PictureBlendCache? _pictureBlendCache;
+    private bool _pictureHoldingOriginal;
+    private bool _syncingPictureStrength;
     private int _pictureRotationDeg;
     private bool _pictureZoom100;
     private bool _pictureCompareMode;
@@ -41,9 +44,12 @@ public partial class MainWindow
         _currentPicturePath = imagePath;
         _currentEnhancedPicturePath = null;
         _enhancedPictureBitmap = null;
+        _pictureBlendCache = null;
+        _pictureHoldingOriginal = false;
         _pictureRotationDeg = 0;
         _pictureZoom100 = false;
         _pictureCompareMode = false;
+        PictureRestoreBar.Visibility = Visibility.Collapsed;
         PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
         PictureBeforeAfter.Visibility = Visibility.Collapsed;
         PictureScrollViewer.Visibility = Visibility.Visible;
@@ -246,12 +252,124 @@ public partial class MainWindow
         PictureCompareToggleBtn.Content = _pictureCompareMode ? "Single View" : "Compare Before / After";
     }
 
+    private BitmapSource? GetActivePictureBaseBitmap()
+    {
+        if (_originalPictureBitmap is null)
+        {
+            return null;
+        }
+        if (_enhancedPictureBitmap is null)
+        {
+            return _originalPictureBitmap;
+        }
+        if (_pictureHoldingOriginal)
+        {
+            return _originalPictureBitmap;
+        }
+        double strength = Math.Clamp((PictureStrengthSlider?.Value ?? 100.0) / 100.0, 0.0, 1.0);
+        if (strength >= 0.999)
+        {
+            return _enhancedPictureBitmap;
+        }
+        if (strength <= 0.001)
+        {
+            return PictureBlendService.AlignToSize(_originalPictureBitmap, _enhancedPictureBitmap.PixelWidth, _enhancedPictureBitmap.PixelHeight);
+        }
+        return _pictureBlendCache is not null
+            ? _pictureBlendCache.RenderPreview(strength)
+            : PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, strength);
+    }
+
+    private void RefreshPictureStrengthDisplay()
+    {
+        if (_enhancedPictureBitmap is null || _originalPictureBitmap is null)
+        {
+            return;
+        }
+        int pct = (int)Math.Round(PictureStrengthSlider.Value);
+        PictureStrengthValueText.Text = $"{pct}%";
+        PictureBeforeAfter.EnhancedLabel = _pictureHoldingOriginal
+            ? "Original (peek)"
+            : pct >= 100 ? "Restored" : $"Restored {pct}%";
+
+        BitmapSource blended = GetActivePictureBaseBitmap() ?? _enhancedPictureBitmap;
+        PictureBeforeAfter.EnhancedSource = blended;
+
+        double shadows = PictureShadowsSlider.Value;
+        double warmth = PictureWarmthSlider.Value;
+        double sharp = PictureSharpnessSlider.Value;
+        PictureMainImage.Source = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(sharp) < 0.5)
+            ? blended
+            : ApplyQuickLightAndColor(blended, shadows, warmth, sharp, previewMaxDim: 1200);
+    }
+
+    private void PictureStrengthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!IsLoaded || _syncingPictureStrength || _enhancedPictureBitmap is null)
+        {
+            return;
+        }
+        RefreshPictureStrengthDisplay();
+    }
+
+    private void SetPictureHoldOriginal(bool hold)
+    {
+        if (_enhancedPictureBitmap is null || _pictureHoldingOriginal == hold)
+        {
+            return;
+        }
+        _pictureHoldingOriginal = hold;
+        RefreshPictureStrengthDisplay();
+    }
+
+    private void PictureHoldOriginal_Down(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is UIElement el)
+        {
+            el.CaptureMouse();
+        }
+        SetPictureHoldOriginal(true);
+    }
+
+    private void PictureHoldOriginal_Up(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is UIElement el && el.IsMouseCaptured)
+        {
+            el.ReleaseMouseCapture();
+        }
+        SetPictureHoldOriginal(false);
+    }
+
+    private void PictureHoldOriginal_LostCapture(object sender, MouseEventArgs e) => SetPictureHoldOriginal(false);
+
+    private void PictureResetRestore_Click(object sender, RoutedEventArgs e)
+    {
+        if (_originalPictureBitmap is null)
+        {
+            return;
+        }
+        _currentEnhancedPicturePath = null;
+        _enhancedPictureBitmap = null;
+        _pictureBlendCache = null;
+        _pictureHoldingOriginal = false;
+        _pictureCompareMode = false;
+        PictureRestoreBar.Visibility = Visibility.Collapsed;
+        PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
+        PictureBeforeAfter.Visibility = Visibility.Collapsed;
+        PictureScrollViewer.Visibility = Visibility.Visible;
+        OnPictureAdjustTimerTick(null, EventArgs.Empty);
+        ActionStatusText.Text = "Reverted to original photo";
+    }
+
     private void PictureAdjustReset_Click(object sender, RoutedEventArgs e)
     {
         PictureShadowsSlider.Value = 0;
         PictureWarmthSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
-        BitmapSource? baseSrc = _enhancedPictureBitmap ?? _originalPictureBitmap;
+        if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = "0";
+        if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = "0";
+        if (PictureSharpnessValueText is not null) PictureSharpnessValueText.Text = "0";
+        BitmapSource? baseSrc = GetActivePictureBaseBitmap();
         if (baseSrc is not null)
         {
             PictureMainImage.Source = baseSrc;
@@ -260,6 +378,9 @@ public partial class MainWindow
 
     private void PictureAdjustSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = $"{Math.Round(PictureShadowsSlider.Value):0}";
+        if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = $"{Math.Round(PictureWarmthSlider.Value):+0;-0;0}";
+        if (PictureSharpnessValueText is not null) PictureSharpnessValueText.Text = $"{Math.Round(PictureSharpnessSlider.Value):0}";
         if (!IsLoaded || (_originalPictureBitmap is null && _enhancedPictureBitmap is null))
         {
             return;
@@ -274,7 +395,7 @@ public partial class MainWindow
     private void OnPictureAdjustTimerTick(object? sender, EventArgs e)
     {
         _pictureAdjustTimer?.Stop();
-        BitmapSource? src = _enhancedPictureBitmap ?? _originalPictureBitmap;
+        BitmapSource? src = GetActivePictureBaseBitmap();
         if (src is null)
         {
             return;
@@ -393,7 +514,9 @@ public partial class MainWindow
         }
         try
         {
-            BitmapSource baseSrc = _enhancedPictureBitmap ?? _originalPictureBitmap;
+            BitmapSource baseSrc = _enhancedPictureBitmap is not null
+                ? PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, PictureStrengthSlider.Value / 100.0)
+                : _originalPictureBitmap;
             BitmapSource finalImg = Math.Abs(PictureShadowsSlider.Value) > 0.5 ||
                                     Math.Abs(PictureWarmthSlider.Value) > 0.5 ||
                                     Math.Abs(PictureSharpnessSlider.Value) > 0.5
@@ -706,8 +829,23 @@ public partial class MainWindow
             _enhancedPictureBitmap = LoadBitmapWithFfmpegFallback(outPath, maxWidth: 0);
             if (_enhancedPictureBitmap is not null && _originalPictureBitmap is not null)
             {
-                PictureBeforeAfter.OriginalSource = _originalPictureBitmap;
+                _pictureHoldingOriginal = false;
+                _pictureBlendCache = PictureBlendCache.Create(_originalPictureBitmap, _enhancedPictureBitmap);
+                _syncingPictureStrength = true;
+                try
+                {
+                    PictureStrengthSlider.Value = 100;
+                    PictureStrengthValueText.Text = "100%";
+                }
+                finally
+                {
+                    _syncingPictureStrength = false;
+                }
+                PictureBeforeAfter.OriginalSource = PictureBlendService.AlignToSize(
+                    _originalPictureBitmap, _enhancedPictureBitmap.PixelWidth, _enhancedPictureBitmap.PixelHeight);
                 PictureBeforeAfter.EnhancedSource = _enhancedPictureBitmap;
+                PictureBeforeAfter.EnhancedLabel = "Restored";
+                PictureRestoreBar.Visibility = Visibility.Visible;
                 PictureCompareToggleBtn.Visibility = Visibility.Visible;
                 _pictureCompareMode = true;
                 PictureBeforeAfter.Visibility = Visibility.Visible;

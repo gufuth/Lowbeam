@@ -4,7 +4,7 @@
         Title="Paint Object to Erase (ProPainter)"
         Width="920" Height="640" MinWidth="680" MinHeight="480"
         WindowStartupLocation="CenterOwner"
-        Background="#120E0C" Foreground="#F2EAE1"
+        Background="#0F1012" Foreground="#F3F4F6"
         FontFamily="Segoe UI Variable Text, Segoe UI">
     <Grid Margin="16">
         <Grid.RowDefinitions>
@@ -19,16 +19,16 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock Text="Paint over the object or watermark to erase from this clip" FontSize="15" FontWeight="SemiBold" Foreground="#F2EAE1" />
-                <TextBlock Text="ProPainter removes it across the next 10 seconds on GPU while keeping the original audio untouched." FontSize="12" Foreground="#A8998B" Margin="0,2,0,0" />
+                <TextBlock Text="Paint over the object or watermark to erase from this clip" FontSize="15" FontWeight="SemiBold" Foreground="#F3F4F6" />
+                <TextBlock Text="ProPainter removes it across the next 10 seconds on GPU while keeping the original audio untouched." FontSize="12" Foreground="#9CA3AF" Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="Brush" Foreground="#A8998B" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBlock Text="Brush" Foreground="#9CA3AF" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <Slider x:Name="BrushSlider" Width="110" Minimum="8" Maximum="64" Value="28" VerticalAlignment="Center" />
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="1" Background="#1B1512" BorderBrush="#30251F" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+        <Border Grid.Row="1" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
             <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Image x:Name="FrameImage" Stretch="Uniform" />
                 <Canvas x:Name="PaintCanvas" Background="Transparent" Cursor="Cross"
