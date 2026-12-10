@@ -45,6 +45,13 @@ internal enum LocalTranscriptionLanguage
     Translate
 }
 
+internal enum LocalTranscriptionEngine
+{
+    FasterWhisperLargeV3,
+    WhisperCppTurbo,
+    ParakeetV3
+}
+
 internal sealed record LocalTranscriptionOptions(
     LocalTranscriptionLanguage Language = LocalTranscriptionLanguage.Auto,
     bool RelaxedSpeechFiltering = false,
@@ -54,8 +61,10 @@ internal sealed record LocalTranscriptionOptions(
     bool RemoveMusic = false,
     int AudioStreamIndex = 0,
     bool TranslateToEnglishFlag = false,
-    bool UseFastAsr = false)
+    bool UseFastAsr = false,
+    LocalTranscriptionEngine Engine = LocalTranscriptionEngine.FasterWhisperLargeV3)
 {
+    internal LocalTranscriptionEngine EffectiveEngine => UseFastAsr ? LocalTranscriptionEngine.ParakeetV3 : Engine;
     internal string LanguageCode => Language switch
     {
         LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
@@ -124,7 +133,7 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         IProgress<LocalTranscriptionProgress>? progress,
         CancellationToken cancellationToken)
     {
-        if (options.UseFastAsr &&
+        if (options.EffectiveEngine == LocalTranscriptionEngine.ParakeetV3 &&
             options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.English or LocalTranscriptionLanguage.Spanish or LocalTranscriptionLanguage.French or LocalTranscriptionLanguage.Portuguese &&
             File.Exists(LowbeamPaths.AudioPython) &&
             File.Exists(LowbeamPaths.ParakeetAsrScript))
@@ -243,7 +252,7 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         }
     }
 
-    private static async Task<bool> TryRunParakeetAsync(string wavePath, string outputSrtPath, CancellationToken cancellationToken)
+    internal static async Task<bool> TryRunParakeetAsync(string wavePath, string outputSrtPath, CancellationToken cancellationToken)
     {
         try
         {
@@ -543,6 +552,18 @@ internal sealed class LocalTranscriptionService
                 }
             }
 
+            if (options.CleanAudio)
+            {
+                progress?.Report(new("audio", 0.16, "Cleaning voices with MossFormer2"));
+                string? cleanedRaw = await TryRunMossFormerCleanAsync(wavePath, jobDirectory, cancellationToken);
+                if (cleanedRaw is not null)
+                {
+                    string cleanWave = Path.Combine(jobDirectory, "voice_clean16k.wav");
+                    await ExtractAudioAsync(cleanedRaw, cleanWave, cancellationToken, plainMix: true);
+                    File.Move(cleanWave, wavePath, overwrite: true);
+                }
+            }
+
             LocalTranscriptionOptions cacheOptions = options.RemoveMusic && !usedSeparatedVoice
                 ? options with { RemoveMusic = false }
                 : options;
@@ -556,11 +577,23 @@ internal sealed class LocalTranscriptionService
 
             string livePath = Path.Combine(_cacheRoot, "Live", cacheKey + ".srt");
             int failedStretches = 0;
-            bool usedFasterWhisper = ShouldUseFasterWhisper(options) &&
-                await TryRunFasterWhisperBilingualAsync(
+            bool transcribed = false;
+            if (ShouldUseFasterWhisper(options))
+            {
+                transcribed = await TryRunFasterWhisperBilingualAsync(
                     wavePath, workerOutputPath, livePath, options, startMilliseconds,
                     progress, cancellationToken, onPartial);
-            if (!usedFasterWhisper)
+            }
+            else if (options.EffectiveEngine == LocalTranscriptionEngine.ParakeetV3 &&
+                File.Exists(LowbeamPaths.AudioPython) &&
+                File.Exists(LowbeamPaths.ParakeetAsrScript))
+            {
+                progress?.Report(new("transcribing", 0.25, "Transcribing with Parakeet v3"));
+                transcribed = await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
+                    wavePath, workerOutputPath, cancellationToken);
+            }
+
+            if (!transcribed)
             {
                 failedStretches = await TranscribeInChunksAsync(
                     wavePath, jobDirectory, workerOutputPath, options, detectPerChunk: false,
@@ -680,9 +713,74 @@ internal sealed class LocalTranscriptionService
         }
     }
 
+    private static async Task<string?> TryRunMossFormerCleanAsync(
+        string wavePath,
+        string jobDirectory,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(LowbeamPaths.AudioPython) || !File.Exists(LowbeamPaths.MossFormerScript))
+        {
+            return null;
+        }
+
+        string cleanedPath = Path.Combine(jobDirectory, "mossformer_clean.wav");
+        try
+        {
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.MossFormerScript) ?? LowbeamPaths.RepoRoot
+            };
+            psi.ArgumentList.Add(LowbeamPaths.MossFormerScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(wavePath);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(cleanedPath);
+
+            using Process p = new() { StartInfo = psi };
+            if (!p.Start())
+            {
+                return null;
+            }
+            WhisperCppTranscriptionWorker.LowerPriority(p);
+            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+            try
+            {
+                Task<string> outTask = p.StandardOutput.ReadToEndAsync(cancellationToken);
+                Task<string> errTask = p.StandardError.ReadToEndAsync(cancellationToken);
+                await p.WaitForExitAsync(cancellationToken);
+                _ = await outTask;
+                _ = await errTask;
+                return p.ExitCode == 0 && File.Exists(cleanedPath) && new FileInfo(cleanedPath).Length > 44
+                    ? cleanedPath
+                    : null;
+            }
+            finally
+            {
+                if (!p.HasExited)
+                {
+                    TryKill(p);
+                }
+                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private bool ShouldUseFasterWhisper(LocalTranscriptionOptions options) =>
         _worker is WhisperCppTranscriptionWorker &&
-        !options.UseFastAsr &&
+        options.EffectiveEngine == LocalTranscriptionEngine.FasterWhisperLargeV3 &&
         File.Exists(LowbeamPaths.AudioPython) &&
         File.Exists(LowbeamPaths.WhisperBilingualScript);
 
@@ -1531,7 +1629,7 @@ internal sealed class LocalTranscriptionService
         ];
         if (options.RemoveMusic)
         {
-            parts.Add("voices-only-bandit-v2");
+            parts.Add("voices-only-stem-v3");
         }
         if (options.TranslateToEnglish)
         {
@@ -1543,14 +1641,12 @@ internal sealed class LocalTranscriptionService
             // Catch quiet speech changed meaning on 21 Nov (soft speech detection, not detection off).
             parts.Add("catch-quiet-v2");
         }
-        if (options.UseFastAsr)
+        parts.Add(options.EffectiveEngine switch
         {
-            parts.Add("parakeet-v3");
-        }
-        else if (ShouldUseFasterWhisper(options))
-        {
-            parts.Add("fw-large-v3-v1");
-        }
+            LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3",
+            LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => "fw-large-v3-v1",
+            _ => "whisper-cpp-turbo-v1",
+        });
 
         string identity = string.Join('|', parts);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))).ToLowerInvariant();

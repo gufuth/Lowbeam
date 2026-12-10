@@ -1311,8 +1311,7 @@
                             <WrapPanel Grid.Row="2" Margin="0,12,0,12">
                                 <Button x:Name="SoundModeVoicesBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Voices: ON" Click="SoundVoice_Click" ToolTip="Turn spoken dialogue on or off." />
                                 <Button x:Name="SoundModeMusicBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Music: ON" Click="SoundMusic_Click" ToolTip="Turn background music on or off." />
-                                <Button x:Name="SoundModeSingingBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Singing: ON" Click="SoundModeSinging_Click" ToolTip="Separate singing vocals from spoken dialogue and room audio." />
-                                <Button x:Name="SoundModeNoiseBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Background Noise: ON" Click="SoundModeNoise_Click" ToolTip="Remove hiss, hum, fan, and room noise cleanly." />
+                                <Button x:Name="SoundModeNoiseBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Background Noise: Original" Click="SoundModeNoise_Click" ToolTip="Remove hiss, hum, fan, and room noise live." />
                             </WrapPanel>
                             <Border Grid.Row="3" Background="#181B20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                                 <Grid>
@@ -1880,10 +1879,13 @@
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Fast subtitles (Parakeet v3)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                            <CheckBox x:Name="WatchFastAsrToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchFastAsrToggle_Click" />
-                                            
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <ComboBox x:Name="WatchSubEngineCombo" Grid.Column="1" Width="180" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Whisper Large-v3: best for Spanish, bilingual &amp; quiet speech. Whisper Turbo: fast balanced. Parakeet v3: fastest for clean English/European." Background="#14161A" Foreground="{StaticResource TextBrush}" BorderBrush="#262B33">
+                                                <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
+                                                <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
+                                                <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
+                                            </ComboBox>
                                         </Grid>
                                         <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                     </StackPanel>

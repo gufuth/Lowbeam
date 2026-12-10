@@ -75,6 +75,11 @@ try {
     Set-ItemProperty -Path "$RegBase\shell\open\command" -Name "(default)" -Value "`"$DeployedExe`" `"%1`""
     Set-ItemProperty -Path $RegBase -Name "FriendlyAppName" -Value "Lowbeam" -ErrorAction SilentlyContinue
     Write-Host "Verified HKCU Open With registration -> $DeployedExe"
+    $regProc = Start-Process -FilePath $DeployedExe -ArgumentList "--register-shell" -Wait -PassThru
+    if ($regProc.ExitCode -ne 0) {
+        throw "Lowbeam.App.exe --register-shell failed with exit code $($regProc.ExitCode)"
+    }
+    Write-Host "Registered Windows Explorer multi-select context menu (Open with Lowbeam)"
 
     try {
         Add-Type -TypeDefinition @"

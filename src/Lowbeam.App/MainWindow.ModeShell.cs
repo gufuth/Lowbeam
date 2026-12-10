@@ -253,16 +253,36 @@ public partial class MainWindow
         }
     }
 
-    private bool _useFastAsr;
+    private LocalTranscriptionEngine _subEngine = LocalTranscriptionEngine.FasterWhisperLargeV3;
 
-    private void WatchFastAsrToggle_Click(object sender, RoutedEventArgs e)
+    private void WatchSubEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _useFastAsr = WatchFastAsrToggle.IsChecked == true;
+        if (WatchSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
+        {
+            return;
+        }
+
+        LocalTranscriptionEngine picked = tag switch
+        {
+            "whisper_turbo" => LocalTranscriptionEngine.WhisperCppTurbo,
+            "parakeet_v3" => LocalTranscriptionEngine.ParakeetV3,
+            _ => LocalTranscriptionEngine.FasterWhisperLargeV3
+        };
+        if (_subEngine == picked)
+        {
+            return;
+        }
+
+        _subEngine = picked;
         if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
         {
-            RegenerateSubtitles(_useFastAsr
-                ? "Fast subtitles (Parakeet v3) enabled: updating subtitles…"
-                : "Switched back to Whisper large-v3-turbo subtitles…");
+            string label = picked switch
+            {
+                LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
+                LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
+                _ => "Whisper Large-v3"
+            };
+            RegenerateSubtitles($"Subtitle engine switched to {label}: updating subtitles…");
         }
     }
 
@@ -284,10 +304,23 @@ public partial class MainWindow
         WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
     }
 
+    private bool _liveNoiseReduction;
+
     private void WatchRemoveNoiseToggle_Click(object sender, RoutedEventArgs e)
     {
-        Enh_Click(EnhVoicesButton, new RoutedEventArgs());
-        WatchRemoveNoiseToggle.IsChecked = false;
+        _liveNoiseReduction = WatchRemoveNoiseToggle.IsChecked == true;
+        if (_engine is not null)
+        {
+            _engine.NoiseReduction = _liveNoiseReduction;
+        }
+        RefreshSoundModeButtons();
+        ActionStatusText.Text = _liveNoiseReduction
+            ? "Live background noise reduction ON."
+            : "Live background noise reduction OFF.";
+        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
+        }
     }
 
     private void LiveUpscaler_Click(object sender, RoutedEventArgs e)

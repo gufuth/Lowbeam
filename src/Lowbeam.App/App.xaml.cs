@@ -71,12 +71,51 @@ public partial class App : Application
         };
     }
 
+    private SingleInstanceBridge? _singleInstanceBridge;
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _singleInstanceBridge?.Dispose();
+        base.OnExit(e);
+    }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         InstallCrashHandlers();
 
+        if (e.Args.Any(a => a.Equals("--register-shell", StringComparison.OrdinalIgnoreCase)))
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exe))
+            {
+                new WindowsFileAssociationService().Register(exe);
+            }
+            Shutdown(0);
+            return;
+        }
+
         StartupOptions options = ReadOptions(e.Args);
+        if (options.PreviewPath is null)
+        {
+            List<string> launchPaths = [];
+            if (!string.IsNullOrWhiteSpace(options.MediaPath))
+            {
+                launchPaths.Add(options.MediaPath);
+            }
+            launchPaths.AddRange(options.QueuedMediaPaths);
+
+            _singleInstanceBridge = new SingleInstanceBridge();
+            if (!_singleInstanceBridge.TryAcquirePrimary())
+            {
+                SingleInstanceBridge.SendPaths(launchPaths);
+                _singleInstanceBridge.Dispose();
+                _singleInstanceBridge = null;
+                Shutdown(0);
+                return;
+            }
+        }
+
         MainWindow window = new(
             options.MediaPath,
             options.SubtitlePath,
@@ -100,6 +139,8 @@ public partial class App : Application
         window.Show();
         if (options.PreviewPath is null)
         {
+            _singleInstanceBridge?.StartListening(paths =>
+                _ = window.Dispatcher.InvokeAsync(() => _ = window.HandleExternalMediaBatchAsync(paths)));
             return;
         }
 

@@ -158,6 +158,11 @@ internal sealed class WindowsFileAssociationService
             _store.Write($@"{applicationRoot}\SupportedTypes", extension, string.Empty);
             _store.Write($@"{RegisteredCapabilitiesPath}\FileAssociations", extension, ProgId);
             _store.Write($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId, string.Empty);
+            string assocShellRoot = $@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen";
+            _store.Write(assocShellRoot, string.Empty, "Open with Lowbeam");
+            _store.Write(assocShellRoot, "Icon", $"{executable},0");
+            _store.Write(assocShellRoot, "MultiSelectModel", "Player");
+            _store.Write($@"{assocShellRoot}\command", string.Empty, command);
         }
         _notifyAssociationChanged();
 
@@ -179,6 +184,7 @@ internal sealed class WindowsFileAssociationService
         foreach (string extension in AdmittedExtensions)
         {
             _store.DeleteValue($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId);
+            _store.DeleteTree($@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen");
         }
         _notifyAssociationChanged();
         return Inspect(executable);

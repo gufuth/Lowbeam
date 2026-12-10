@@ -75,6 +75,7 @@ public partial class MainWindow : Window
     private readonly bool _persistStartupQueue;
     private readonly bool _openLibraryOnStartup;
     private readonly bool _openHistoryOnStartup;
+    private readonly DateTime _startupUtc = DateTime.UtcNow;
     private ProbeReport? _lastReport;
     private WorkspaceSessionState? _savedSession;
     private string? _ownedMediaPath;
@@ -422,7 +423,22 @@ public partial class MainWindow : Window
         }
         if (_startupMediaPath is not null)
         {
-            await LaunchMediaAsync(_startupMediaPath, _startupSubtitlePath, resumeState: null);
+            if (MediaRegistry.IsImage(_startupMediaPath) &&
+                _startupQueuePaths.Count > 0 &&
+                _startupQueuePaths.All(MediaRegistry.IsImage))
+            {
+                OpenPictureInPicturesMode(
+                    _startupMediaPath,
+                    new[] { _startupMediaPath }.Concat(_startupQueuePaths).ToList());
+            }
+            else
+            {
+                if (MediaRegistry.IsVideo(_startupMediaPath) || MediaRegistry.IsAudio(_startupMediaPath))
+                {
+                    AddPathsToQueue([_startupMediaPath], _persistStartupQueue, announce: false);
+                }
+                await LaunchMediaAsync(_startupMediaPath, _startupSubtitlePath, resumeState: null);
+            }
         }
         else if (_resumeLastOnStartup && _savedSession is not null && File.Exists(_savedSession.MediaPath))
         {
@@ -3959,7 +3975,7 @@ public partial class MainWindow : Window
             List<string> expanded = MediaRegistry.ExpandDroppedPaths(paths).ToList();
             if (expanded.Count > 0 && expanded.All(MediaRegistry.IsImage))
             {
-                OpenPictureInPicturesMode(expanded[0]);
+                OpenPictureInPicturesMode(expanded[0], expanded.Count > 1 ? expanded : null);
                 e.Handled = true;
                 return;
             }
@@ -3971,6 +3987,87 @@ public partial class MainWindow : Window
             }
             e.Handled = true;
         }
+    }
+
+    internal async Task HandleExternalMediaBatchAsync(IReadOnlyList<string> rawPaths)
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Topmost = true;
+        Topmost = false;
+        Focus();
+
+        List<string> expanded = MediaRegistry.ExpandDroppedPaths(rawPaths)
+            .Where(File.Exists)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (expanded.Count == 0)
+        {
+            return;
+        }
+
+        bool withinStartupBurst = (DateTime.UtcNow - _startupUtc).TotalSeconds < 2.5 &&
+            _startupMediaPath is not null &&
+            File.Exists(_startupMediaPath);
+
+        if (expanded.All(MediaRegistry.IsImage))
+        {
+            if (withinStartupBurst &&
+                MediaRegistry.IsImage(_startupMediaPath!) &&
+                !expanded.Contains(_startupMediaPath!, StringComparer.OrdinalIgnoreCase))
+            {
+                expanded.Insert(0, _startupMediaPath!);
+            }
+
+            OpenPictureInPicturesMode(expanded[0], expanded.Count > 1 ? expanded : null);
+            ActionStatusText.Text = expanded.Count > 1
+                ? $"Opened {expanded.Count} selected pictures."
+                : $"Opened {Path.GetFileName(expanded[0])}.";
+            return;
+        }
+
+        List<string> playable = expanded
+            .Where(p => MediaRegistry.IsVideo(p) || MediaRegistry.IsAudio(p))
+            .ToList();
+        if (playable.Count == 0)
+        {
+            return;
+        }
+
+        if (withinStartupBurst &&
+            (MediaRegistry.IsVideo(_startupMediaPath!) || MediaRegistry.IsAudio(_startupMediaPath!)) &&
+            !playable.Contains(_startupMediaPath!, StringComparer.OrdinalIgnoreCase))
+        {
+            playable.Insert(0, _startupMediaPath!);
+        }
+
+        AddPathsToQueue(playable, persist: true, announce: false);
+        if (withinStartupBurst &&
+            string.Equals(_ownedMediaPath, _startupMediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ActionStatusText.Text = playable.Count > 1
+                ? $"Playing 1 of {playable.Count} selected files (rest in Up Next)."
+                : $"Playing {Path.GetFileName(playable[0])}.";
+            return;
+        }
+
+        StudioQueueEntry? firstEntry = _queue.FirstOrDefault(entry =>
+            string.Equals(entry.MediaPath, playable[0], StringComparison.OrdinalIgnoreCase));
+        if (firstEntry is not null)
+        {
+            await PlayQueueEntryAsync(firstEntry);
+        }
+        else
+        {
+            await LaunchEmbeddedAsync(playable[0], FindSidecarSubtitle(playable[0]), null);
+        }
+
+        ActionStatusText.Text = playable.Count > 1
+            ? $"Playing 1 of {playable.Count} selected files (rest in Up Next)."
+            : $"Playing {Path.GetFileName(playable[0])}.";
     }
 
     private void Window_DragOver(object sender, DragEventArgs e)

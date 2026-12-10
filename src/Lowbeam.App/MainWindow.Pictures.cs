@@ -33,7 +33,7 @@ public partial class MainWindow
     private DispatcherTimer? _pictureAdjustTimer;
     private bool _pictureFilmstripSyncing;
 
-    private void OpenPictureInPicturesMode(string imagePath)
+    private void OpenPictureInPicturesMode(string imagePath, IReadOnlyList<string>? explicitSelection = null)
     {
         if (!File.Exists(imagePath))
         {
@@ -73,7 +73,7 @@ public partial class MainWindow
         PictureWarmthSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
 
-        LoadPictureFilmstrip(imagePath);
+        LoadPictureFilmstrip(imagePath, explicitSelection);
         UpdatePictureMeta();
     }
 
@@ -98,12 +98,29 @@ public partial class MainWindow
         TopBarFilenameText.Text = Path.GetFileName(_currentPicturePath);
     }
 
-    private void LoadPictureFilmstrip(string currentPath)
+    private void LoadPictureFilmstrip(string currentPath, IReadOnlyList<string>? explicitSelection = null)
     {
-        string? dir = Path.GetDirectoryName(currentPath);
-        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+        string[] files;
+        if (explicitSelection is { Count: > 0 })
         {
-            return;
+            files = explicitSelection
+                .Where(f => File.Exists(f) && MediaRegistry.IsImage(f))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(80)
+                .ToArray();
+        }
+        else
+        {
+            string? dir = Path.GetDirectoryName(currentPath);
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            {
+                return;
+            }
+            files = Directory.EnumerateFiles(dir)
+                .Where(MediaRegistry.IsImage)
+                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                .Take(80)
+                .ToArray();
         }
 
         _pictureFilmstripSyncing = true;
@@ -111,11 +128,6 @@ public partial class MainWindow
         {
             _pictureFilmstrip.Clear();
             PicturesFilmstrip.ItemsSource = _pictureFilmstrip;
-            string[] files = Directory.EnumerateFiles(dir)
-                .Where(MediaRegistry.IsImage)
-                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                .Take(80)
-                .ToArray();
 
             int selectIndex = -1;
             for (int i = 0; i < files.Length; i++)

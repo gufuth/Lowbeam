@@ -110,7 +110,7 @@ public partial class MainWindow
     {
         SoundModeVoicesBtn.Content = _stemVoiceOn ? "Voices: ON" : "Voices: OFF";
         SoundModeMusicBtn.Content = _stemMusicOn ? "Music: ON" : "Music: OFF";
-        SoundModeSingingBtn.Content = _stemMusicOn ? "Singing: ON" : "Singing: OFF";
+        SoundModeNoiseBtn.Content = _liveNoiseReduction ? "Background Noise: Cleaned" : "Background Noise: Original";
         SoundAutoLevelToggle.IsChecked = _engine?.AutoLevelVolume == true;
     }
 
@@ -293,15 +293,18 @@ public partial class MainWindow
             : "Translate subtitles into English locally via Gemma.";
     }
 
-    private async void SoundModeSinging_Click(object sender, RoutedEventArgs e)
-    {
-        await ToggleStemAsync(voice: false);
-        RefreshSoundModeButtons();
-    }
-
     private void SoundModeNoise_Click(object sender, RoutedEventArgs e)
     {
-        Enh_Click(EnhVoicesButton, new RoutedEventArgs());
+        _liveNoiseReduction = !_liveNoiseReduction;
+        if (_engine is not null)
+        {
+            _engine.NoiseReduction = _liveNoiseReduction;
+        }
+        WatchRemoveNoiseToggle.IsChecked = _liveNoiseReduction;
+        RefreshSoundModeButtons();
+        ActionStatusText.Text = _liveNoiseReduction
+            ? "Live background noise reduction ON."
+            : "Live background noise reduction OFF.";
     }
 
     private void WatchStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

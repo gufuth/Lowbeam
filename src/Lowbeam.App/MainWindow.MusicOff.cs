@@ -117,6 +117,14 @@ public partial class MainWindow
 
         _engine.AddAudioTrack(voicePath, VoiceStemTitle);
         _engine.AddAudioTrack(EnhanceCopyService.MusicOffMusicPath(media), MusicStemTitle);
+        for (int attempt = 0; attempt < 12; attempt++)
+        {
+            if (StemTracks() is { Voice: not null, Music: not null })
+            {
+                return true;
+            }
+            await Task.Delay(50);
+        }
         return StemTracks() is { Voice: not null, Music: not null };
     }
 
@@ -143,6 +151,7 @@ public partial class MainWindow
         if (!await EnsureStemsAsync())
         {
             RefreshStemUi();
+            ShowToast("Could not split voice and music tracks for this file.", null);
             return;
         }
 

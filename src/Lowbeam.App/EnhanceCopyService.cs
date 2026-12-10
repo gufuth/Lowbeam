@@ -473,7 +473,8 @@ internal static class EnhanceCopyService
                             }
                         },
                         script, "--input", media, "--start", "0", "--seconds",
-                        seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--mode", "speech_effects");
+                        seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--mode", "speech_effects",
+                        "--engine", StemEngine);
                     string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = Path.Combine(work, "voice.wav");
                     if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)

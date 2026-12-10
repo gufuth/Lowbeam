@@ -279,7 +279,9 @@ internal static class Program
             ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend),
             ("MpvEngine switches media cleanly after stem filter and rapid reopen", MpvEngineSwitchesMediaCleanlyAfterStemFilter),
             ("PictureBlendService blends original and restored at 0 50 and 100 percent", PictureBlendServiceBlendsCorrectly),
-            ("MpvEngine ParseUserConf filters comments blanks and unsafe keys", MpvEngineParseUserConfWorks)
+            ("MpvEngine ParseUserConf filters comments blanks and unsafe keys", MpvEngineParseUserConfWorks),
+            ("LocalTranscriptionEngine and CleanAudio separate cache keys", LocalTranscriptionEngineAndCleanAudioSeparateCacheKeys),
+            ("SingleInstanceBridge batches multi-select paths over named pipe", SingleInstanceBridgeBatchesMultiSelectOverPipe)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -833,6 +835,12 @@ internal static class Program
             string.Empty) ?? string.Empty;
         Require(command == $"\"{executable}\" --open-media \"%1\"",
             "Open with command did not route the exact selected path through Lowbeam");
+        Require(
+            store.Read(@"Software\Classes\SystemFileAssociations\.mp4\shell\LowbeamOpen", "MultiSelectModel") == "Player",
+            "SystemFileAssociations LowbeamOpen MultiSelectModel=Player was not registered");
+        Require(
+            store.Read(@"Software\Classes\SystemFileAssociations\.mp4\shell\LowbeamOpen\command", string.Empty) == command,
+            "SystemFileAssociations LowbeamOpen command was not registered");
 
         store.Write(
             @"Software\Classes\Lowbeam.Media\shell\open\command",
@@ -849,6 +857,8 @@ internal static class Program
         Require(notifications == 3, "registration, repair and removal did not each notify Windows");
         Require(!store.KeyExists(@"Software\Classes\Lowbeam.Media"),
             "owned ProgID remained after removal");
+        Require(!store.KeyExists(@"Software\Classes\SystemFileAssociations\.mp4\shell\LowbeamOpen"),
+            "owned SystemFileAssociations verb remained after removal");
         Require(store.KeyExists(@"Software\Classes\.mp4\OpenWithProgids"),
             "removal deleted the shared Windows extension key");
     });
@@ -2489,5 +2499,63 @@ internal static class Program
                 _keys.Remove(path);
             }
         }
+    }
+
+    private static void LocalTranscriptionEngineAndCleanAudioSeparateCacheKeys() => WithTestRoot(root =>
+    {
+        string mediaPath = CreateMedia(root, "sample.mp4", [1, 2, 3, 4]);
+        FileInfo media = new(mediaPath);
+        LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(root);
+        LocalTranscriptionService service = new(
+            Path.Combine(root, "cache"),
+            FfmpegRuntimeValidator.Validate(),
+            manifest,
+            new WhisperCppTranscriptionWorker());
+
+        string fwKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
+            Engine: LocalTranscriptionEngine.FasterWhisperLargeV3,
+            CleanAudio: false));
+        string turboKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
+            Engine: LocalTranscriptionEngine.WhisperCppTurbo,
+            CleanAudio: false));
+        string parakeetKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
+            Engine: LocalTranscriptionEngine.ParakeetV3,
+            CleanAudio: false));
+        string cleanTurboKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
+            Engine: LocalTranscriptionEngine.WhisperCppTurbo,
+            CleanAudio: true));
+
+        Require(fwKey != turboKey, "FasterWhisperLargeV3 and WhisperCppTurbo must not share cache keys");
+        Require(turboKey != parakeetKey, "WhisperCppTurbo and ParakeetV3 must not share cache keys");
+        Require(fwKey != parakeetKey, "FasterWhisperLargeV3 and ParakeetV3 must not share cache keys");
+        Require(turboKey != cleanTurboKey, "CleanAudio=true and CleanAudio=false must not share cache keys");
+    });
+
+    private static void SingleInstanceBridgeBatchesMultiSelectOverPipe()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        string mutexName = $@"Local\Lowbeam.Test.Mutex.{id}";
+        string pipeName = $"Lowbeam.Test.Pipe.{id}";
+        using SingleInstanceBridge primary = new(mutexName, pipeName);
+        Require(primary.TryAcquirePrimary(), "Expected primary test bridge to acquire mutex");
+
+        using ManualResetEventSlim gotBatch = new(false);
+        IReadOnlyList<string>? received = null;
+        primary.StartListening(batch =>
+        {
+            received = batch;
+            gotBatch.Set();
+        });
+
+        using SingleInstanceBridge secondary = new(mutexName, pipeName);
+        Require(!secondary.TryAcquirePrimary(), "Expected secondary test bridge to detect primary");
+        Require(SingleInstanceBridge.SendPaths([@"C:\media\a.mp4", @"C:\media\b.mp4"], pipeName), "First pipe send failed");
+        Thread.Sleep(30);
+        Require(SingleInstanceBridge.SendPaths([@"C:\media\c.mp4"], pipeName), "Second pipe send failed");
+
+        Require(gotBatch.Wait(3000), "Timed out waiting for multi-select batch");
+        Require(received is not null && received.Count == 3, $"Expected 3 batched paths, got {received?.Count ?? 0}");
+        Require(received![0] == @"C:\media\a.mp4" && received[1] == @"C:\media\b.mp4" && received[2] == @"C:\media\c.mp4",
+            "Batched paths arrived out of order or corrupted");
     }
 }

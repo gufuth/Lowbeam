@@ -31,7 +31,7 @@ def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
                 return c_path, w_path
         return None
 
-    if engine in ("auto", "sub_roformer") and mode == "instrumental":
+    if engine in ("auto", "sub_roformer") and mode in ("instrumental", "speech_effects"):
         pair = _pair("subroformer_base_4stem.yaml", "sub_roformer_base_4stem.ckpt")
         if pair is not None:
             return "sub_roformer", pair[0], pair[1]
@@ -119,10 +119,10 @@ def chunked_separate(
 
     model_type = "bandit"
     cfg_path, ckpt_path = BANDIT_CFG, BANDIT_CKPT
-    picked = find_stem_model(engine, mode if engine != "sc_former" else "instrumental")
+    picked = find_stem_model(engine, mode)
     if picked is not None:
         model_type, cfg_path, ckpt_path = picked
-    elif mode == "instrumental":
+    elif mode in ("instrumental", "speech_effects"):
         print("MODE_FALLBACK=bandit_dnr", flush=True)
 
     model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)

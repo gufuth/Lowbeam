@@ -36,6 +36,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     private bool _hasMedia;
     private bool _voiceBoost;
     private bool _autoLevelVolume;
+    private bool _noiseReduction;
     private readonly object _gate = new();
     private readonly List<string> _artFiles = [];
     private string? _artPath;
@@ -394,6 +395,20 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
     }
 
+    public bool NoiseReduction
+    {
+        get => _noiseReduction;
+        set
+        {
+            if (_noiseReduction == value)
+            {
+                return;
+            }
+            _noiseReduction = value;
+            ApplyVoiceBoost();
+        }
+    }
+
     public bool VoiceBoost
     {
         get => _voiceBoost;
@@ -570,7 +585,17 @@ internal sealed class MpvEngine : IPlaybackEngine
             : string.Empty;
         if (_voiceBoost)
         {
-            Set("af", $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(nr)}:nf=-40:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]");
+            double effectiveNr = _noiseReduction ? Math.Max(nr, 12) : nr;
+            string nf = _noiseReduction ? "-35" : "-40";
+            Set("af", $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(effectiveNr)}:nf={nf}:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]");
+        }
+        else if (_autoLevelVolume && _noiseReduction)
+        {
+            Set("af", "lavfi=[highpass=f=85,afftdn=nr=12:nf=-35:tn=1,dynaudnorm=f=150:g=15:p=0.9:m=20:s=6,alimiter=limit=0.95]");
+        }
+        else if (_noiseReduction)
+        {
+            Set("af", "lavfi=[highpass=f=85,afftdn=nr=12:nf=-35:tn=1]");
         }
         else if (_autoLevelVolume)
         {
@@ -970,17 +995,23 @@ internal sealed class MpvEngine : IPlaybackEngine
             return;
         }
 
+        Set("lavfi-complex", string.Empty);
         if (voiceOn && musicOn)
         {
-            Set("lavfi-complex", string.Empty);
             Set("aid", originalTrack.ToString(Inv));
-            return;
         }
-
-        string v = voiceOn ? "1" : "0";
-        string m = musicOn ? "1" : "0";
-        Set("lavfi-complex",
-            $"[aid{voiceTrack}]volume={v}[sv];[aid{musicTrack}]volume={m}[sm];[sv][sm]amix=inputs=2:normalize=0[ao]");
+        else if (voiceOn)
+        {
+            Set("aid", voiceTrack.ToString(Inv));
+        }
+        else if (musicOn)
+        {
+            Set("aid", musicTrack.ToString(Inv));
+        }
+        else
+        {
+            Set("aid", "no");
+        }
     }
 
     public void SetAudioTrack(int id)

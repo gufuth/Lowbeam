@@ -6,6 +6,7 @@ internal interface IPlaybackEngine : IDisposable
     bool HasMedia { get; }
     bool VoiceBoost { get; set; }
     bool AutoLevelVolume { get => false; set { } }
+    bool NoiseReduction { get => false; set { } }
     /// <summary>How strong the voice boost is, 0 to 100.</summary>
     double VoiceAmount { get; set; }
     /// <summary>Applies live picture tuning while the film plays. Returns false when this engine cannot.</summary>

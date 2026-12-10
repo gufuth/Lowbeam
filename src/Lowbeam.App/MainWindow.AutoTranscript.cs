@@ -302,11 +302,12 @@ public partial class MainWindow
                 mediaPath,
                 new LocalTranscriptionOptions(
                     _transcriptionLanguage,
-                    RemoveMusic: _subsIgnoreMusic,
+                    RemoveMusic: _subsIgnoreMusic || !_stemMusicOn,
+                    CleanAudio: _liveNoiseReduction,
                     RelaxedSpeechFiltering: _subsCatchQuiet,
                     SoundCaptions: _soundCuesEnabled,
                     TranslateToEnglishFlag: _translateToEnglish,
-                    UseFastAsr: _useFastAsr),
+                    Engine: _subEngine),
                 progress,
                 cancellation.Token,
                 onPartial: path =>
