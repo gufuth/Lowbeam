@@ -41,6 +41,10 @@ internal static class EnhanceCopyService
 
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
 
+    internal static double ResembleMix { get; set; } = 0.75;
+    internal static bool ResembleChainMossFormer { get; set; }
+    internal static string StemEngine { get; set; } = "sub_roformer";
+
     internal static string? FindUpscaleModel()
     {
         string upscaleDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Upscale");
@@ -573,6 +577,14 @@ internal static class EnhanceCopyService
                     "--input", media,
                     "--output", target
                 ];
+                if (tool.Id == "resemble")
+                {
+                    args.AddRange(["--mix", Math.Clamp(ResembleMix, 0.0, 1.0).ToString("0.##", CultureInfo.InvariantCulture)]);
+                    if (ResembleChainMossFormer)
+                    {
+                        args.Add("--chain-mossformer");
+                    }
+                }
                 if (clipSec > 0)
                 {
                     args.AddRange([
@@ -669,7 +681,7 @@ internal static class EnhanceCopyService
                                 ctx.ReportProgress(pct * 0.75, "Separating voices & singing…");
                             }
                         },
-                        script, "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--mode", "speech_effects");
+                        script, "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--mode", "speech_effects", "--engine", StemEngine);
                     string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096
                         ? speechFx

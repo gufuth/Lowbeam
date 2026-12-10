@@ -37,6 +37,15 @@ public partial class MainWindow : Window
     private long _lastScrubSeekTickMs;
     private long _seekGraceUntilMs;
     private long _lastPlayheadDisplaySec = -1;
+    private double[] _timelineHeatmapPeaks = [];
+    private readonly List<System.Windows.Shapes.Rectangle> _heatmapBars = [];
+    private int _heatmapLastPlayedBar = -1;
+    private CancellationTokenSource? _heatmapCts;
+    private static readonly string TimelineHeatmapOffFlag = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lowbeam", "timeline-heatmap.off");
+    private bool _showTimelineHeatmap = !File.Exists(TimelineHeatmapOffFlag);
+    private static readonly SolidColorBrush HeatmapPlayedBrush = new(Color.FromArgb(0x70, 0xE6, 0xBC, 0x6A));
+    private static readonly SolidColorBrush HeatmapUnplayedBrush = new(Color.FromArgb(0x38, 0x9C, 0xA3, 0xAF));
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
     private readonly SessionStateStore _sessionStore = new();
     private readonly QueueStateStore _queueStore = new();
@@ -407,6 +416,10 @@ public partial class MainWindow : Window
         }
         _refreshTimer.Start();
         _playheadTimer.Start();
+        if (SettingsHeatmapToggle is not null)
+        {
+            SettingsHeatmapToggle.IsChecked = _showTimelineHeatmap;
+        }
         if (_startupMediaPath is not null)
         {
             await LaunchMediaAsync(_startupMediaPath, _startupSubtitlePath, resumeState: null);
@@ -426,8 +439,10 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closed(object? sender, EventArgs e)
     {
+        Hide();
         _refreshTimer.Stop();
         _playheadTimer.Stop();
+        _heatmapCts?.Cancel();
         _sceneGenerationCancellation?.Cancel();
         _enhancedPreviewCancellation?.Cancel();
         _similarityScanCancellation?.Cancel();
@@ -488,6 +503,7 @@ public partial class MainWindow : Window
         }
         UpdateShelfPlayhead(posMs);
         UpdateSoundWaveformProgress(posMs, lenMs);
+        UpdateTimelineHeatmapProgress(posMs, lenMs);
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshAsync(force: true);
@@ -528,6 +544,7 @@ public partial class MainWindow : Window
         if (state is not null && (state.TotalTimeMilliseconds ?? 0) > 0)
         {
             UpdateSoundWaveformProgress(state.PositionMilliseconds ?? 0, state.TotalTimeMilliseconds ?? 0);
+            UpdateTimelineHeatmapProgress(state.PositionMilliseconds ?? 0, state.TotalTimeMilliseconds ?? 0);
         }
         string sessionBrush = ready
             ? state?.PlayStatusCode == 2
@@ -4275,6 +4292,167 @@ public partial class MainWindow : Window
         await ExecuteControlAsync(new ControlRequest(ControlKind.Mute, muted ? 0 : 1));
     }
 
+    private void SettingsHeatmapToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _showTimelineHeatmap = SettingsHeatmapToggle.IsChecked == true;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TimelineHeatmapOffFlag)!);
+            if (_showTimelineHeatmap)
+            {
+                if (File.Exists(TimelineHeatmapOffFlag)) File.Delete(TimelineHeatmapOffFlag);
+                if (_ownedMediaPath is { } m && File.Exists(m))
+                {
+                    _ = LoadTimelineHeatmapAsync(m, _mediaGeneration);
+                }
+            }
+            else
+            {
+                File.WriteAllText(TimelineHeatmapOffFlag, "off");
+                _timelineHeatmapPeaks = [];
+                RenderTimelineHeatmap(0);
+            }
+        }
+        catch (IOException) { }
+    }
+
+    private void OpenMpvUserConf_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string confPath = LowbeamPaths.MpvUserConfPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(confPath)!);
+            if (!File.Exists(confPath))
+            {
+                File.WriteAllText(confPath,
+                    "# Optional Lowbeam mpv overrides (key=value, one per line; restarts on next file/launch)\n" +
+                    "# Example:\n" +
+                    "# deband=yes\n" +
+                    "# sub-font-size=44\n");
+            }
+            Process.Start(new ProcessStartInfo("notepad.exe", $"\"{confPath}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not open mpv-user.conf: {ex.Message}", null);
+        }
+    }
+
+    private void StudioSlider_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ClickCount != 2 || sender is not Slider slider || slider == TimelineSlider || slider == VolumeSlider)
+        {
+            return;
+        }
+        double defaultValue = slider == PictureStrengthSlider
+            ? 100.0
+            : slider == SoundRestoreMixSlider
+                ? 75.0
+                : 0.0;
+        slider.Value = defaultValue;
+        e.Handled = true;
+    }
+
+    private void TimelineHeatmapCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double max = TimelineSlider.Maximum > 0 ? TimelineSlider.Maximum : 1;
+        RenderTimelineHeatmap(TimelineSlider.Value / max);
+    }
+
+    private async Task LoadTimelineHeatmapAsync(string mediaPath, int generation)
+    {
+        _heatmapCts?.Cancel();
+        _heatmapCts?.Dispose();
+        _heatmapCts = new CancellationTokenSource();
+        CancellationToken ct = _heatmapCts.Token;
+        _timelineHeatmapPeaks = [];
+        RenderTimelineHeatmap(0);
+
+        if (!_showTimelineHeatmap || !File.Exists(mediaPath))
+        {
+            return;
+        }
+
+        try
+        {
+            double[] peaks = await Task.Run(() => WaveformService.ExtractPeaksAsync(mediaPath, bucketCount: 120, ct), ct);
+            if (ct.IsCancellationRequested || generation != _mediaGeneration)
+            {
+                return;
+            }
+            _timelineHeatmapPeaks = peaks;
+            double max = TimelineSlider.Maximum > 0 ? TimelineSlider.Maximum : 1;
+            RenderTimelineHeatmap(TimelineSlider.Value / max);
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private void RenderTimelineHeatmap(double progressFraction)
+    {
+        if (TimelineHeatmapCanvas is null)
+        {
+            return;
+        }
+        TimelineHeatmapCanvas.Children.Clear();
+        _heatmapBars.Clear();
+        _heatmapLastPlayedBar = -1;
+
+        if (!_showTimelineHeatmap || _timelineHeatmapPeaks.Length == 0)
+        {
+            return;
+        }
+
+        double w = TimelineHeatmapCanvas.ActualWidth;
+        double h = TimelineHeatmapCanvas.ActualHeight;
+        if (w < 24 || h < 6)
+        {
+            return;
+        }
+
+        int count = _timelineHeatmapPeaks.Length;
+        double slot = w / count;
+        double barW = Math.Max(1.0, slot * 0.58);
+        double clamped = Math.Clamp(progressFraction, 0.0, 1.0);
+        int playedIdx = (int)(clamped * count);
+        _heatmapLastPlayedBar = playedIdx;
+
+        for (int i = 0; i < count; i++)
+        {
+            double barH = Math.Max(2.0, _timelineHeatmapPeaks[i] * (h - 2.0));
+            System.Windows.Shapes.Rectangle rect = new()
+            {
+                Width = barW,
+                Height = barH,
+                RadiusX = 0.8,
+                RadiusY = 0.8,
+                Fill = i <= playedIdx ? HeatmapPlayedBrush : HeatmapUnplayedBrush
+            };
+            Canvas.SetLeft(rect, i * slot);
+            Canvas.SetTop(rect, h - barH);
+            TimelineHeatmapCanvas.Children.Add(rect);
+            _heatmapBars.Add(rect);
+        }
+    }
+
+    private void UpdateTimelineHeatmapProgress(long positionMs, long durationMs)
+    {
+        if (!_showTimelineHeatmap || _heatmapBars.Count == 0 || durationMs <= 0)
+        {
+            return;
+        }
+        int playedIdx = (int)(Math.Clamp(positionMs / (double)durationMs, 0.0, 1.0) * _heatmapBars.Count);
+        if (playedIdx == _heatmapLastPlayedBar)
+        {
+            return;
+        }
+        _heatmapLastPlayedBar = playedIdx;
+        for (int i = 0; i < _heatmapBars.Count; i++)
+        {
+            _heatmapBars[i].Fill = i <= playedIdx ? HeatmapPlayedBrush : HeatmapUnplayedBrush;
+        }
+    }
+
     private void TimelineSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
     {
         _timelineDragging = true;
@@ -4296,6 +4474,7 @@ public partial class MainWindow : Window
         if (totalMs > 0)
         {
             UpdateSoundWaveformProgress(targetMs, totalMs);
+            UpdateTimelineHeatmapProgress(targetMs, totalMs);
         }
 
         long now = Environment.TickCount64;

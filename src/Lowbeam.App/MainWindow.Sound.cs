@@ -304,6 +304,29 @@ public partial class MainWindow
         Enh_Click(EnhVoicesButton, new RoutedEventArgs());
     }
 
+    private void WatchStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (WatchStemEngineCombo.SelectedItem is ComboBoxItem { Tag: string eng })
+        {
+            EnhanceCopyService.StemEngine = eng;
+        }
+    }
+
+    private void SoundRestoreMixSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (SoundRestoreMixValueText is not null)
+        {
+            int pct = (int)Math.Round(SoundRestoreMixSlider.Value);
+            SoundRestoreMixValueText.Text = $"{pct}%";
+            EnhanceCopyService.ResembleMix = Math.Clamp(pct / 100.0, 0.0, 1.0);
+        }
+    }
+
+    private void SoundResembleChainToggle_Click(object sender, RoutedEventArgs e)
+    {
+        EnhanceCopyService.ResembleChainMossFormer = SoundResembleChainToggle.IsChecked == true;
+    }
+
     private void SoundResemble_Click(object sender, RoutedEventArgs e)
     {
         Enh_Click(EnhResembleButton, new RoutedEventArgs());
@@ -638,6 +661,128 @@ public partial class MainWindow
         {
             await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, row.StartMilliseconds));
         }
+    }
+
+    private int _editingCueIndex = -1;
+
+    private void TranscriptEditMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (WatchTranscriptTabList.SelectedItem is not SoundCueRow row)
+        {
+            return;
+        }
+        TimedTextDocument? doc = _transcriptViewMode == TranscriptViewMode.English
+            ? _translatedTranscriptDoc
+            : (_nativeTranscriptDoc ?? _transcriptDocument);
+        if (doc is null)
+        {
+            return;
+        }
+        int idx = -1;
+        for (int i = 0; i < doc.Cues.Count; i++)
+        {
+            if (doc.Cues[i].StartMilliseconds == row.StartMilliseconds && doc.Cues[i].EndMilliseconds == row.EndMilliseconds)
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0)
+        {
+            return;
+        }
+        _editingCueIndex = idx;
+        TranscriptInlineEditTimeText.Text = row.TimeText;
+        TranscriptInlineEditBox.Text = doc.Cues[idx].Text;
+        TranscriptInlineEditBar.Visibility = Visibility.Visible;
+        TranscriptInlineEditBox.Focus();
+        TranscriptInlineEditBox.SelectAll();
+    }
+
+    private void TranscriptInlineEditBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitTranscriptInlineEdit();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelTranscriptInlineEdit();
+        }
+    }
+
+    private void TranscriptInlineEditSave_Click(object sender, RoutedEventArgs e) => CommitTranscriptInlineEdit();
+
+    private void TranscriptInlineEditCancel_Click(object sender, RoutedEventArgs e) => CancelTranscriptInlineEdit();
+
+    private void CancelTranscriptInlineEdit()
+    {
+        _editingCueIndex = -1;
+        TranscriptInlineEditBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void CommitTranscriptInlineEdit()
+    {
+        string updated = TranscriptInlineEditBox.Text.Trim();
+        int idx = _editingCueIndex;
+        _editingCueIndex = -1;
+        TranscriptInlineEditBar.Visibility = Visibility.Collapsed;
+        if (idx < 0 || string.IsNullOrEmpty(updated))
+        {
+            return;
+        }
+
+        bool isEnglishView = _transcriptViewMode == TranscriptViewMode.English && _translatedTranscriptDoc is not null;
+        TimedTextDocument? targetDoc = isEnglishView ? _translatedTranscriptDoc : (_nativeTranscriptDoc ?? _transcriptDocument);
+        if (targetDoc is null || idx >= targetDoc.Cues.Count)
+        {
+            return;
+        }
+
+        List<TimedTextCue> cues = targetDoc.Cues.ToList();
+        cues[idx] = cues[idx] with { Text = updated };
+        TimedTextDocument newDoc = targetDoc with { Cues = cues };
+
+        if (isEnglishView)
+        {
+            _translatedTranscriptDoc = newDoc;
+        }
+        else
+        {
+            if (_nativeTranscriptDoc is not null)
+            {
+                _nativeTranscriptDoc = newDoc;
+            }
+            _transcriptDocument = newDoc;
+        }
+
+        string srtText = string.Join("\r\n\r\n", cues.Select((c, n) =>
+            $"{n + 1}\r\n{FormatSrtTimeLocal(c.StartMilliseconds)} --> {FormatSrtTimeLocal(c.EndMilliseconds)}\r\n{c.Text}"));
+        if (isEnglishView)
+        {
+            _translatedSrtCacheText = srtText;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_ownedSubtitlePath) && File.Exists(_ownedSubtitlePath))
+        {
+            try
+            {
+                File.WriteAllText(_ownedSubtitlePath, srtText + "\r\n", new System.Text.UTF8Encoding(false));
+                _engine?.ReloadSubtitle(_ownedSubtitlePath);
+            }
+            catch (IOException) { }
+        }
+
+        RefreshTranscriptViews();
+        ActionStatusText.Text = "Saved subtitle edit";
+    }
+
+    private static string FormatSrtTimeLocal(long ms)
+    {
+        TimeSpan t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
     }
 
     private void SoundTranscribeNow_Click(object sender, RoutedEventArgs e)

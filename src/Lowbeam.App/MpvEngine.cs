@@ -141,7 +141,9 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
             ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no"),
             ("hr-seek", "yes"), ("hr-seek-framedrop", "yes"),
-            ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "75MiB")
+            ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "75MiB"),
+            ("tone-mapping", "st2094-10"), ("hdr-compute-peak", "yes"),
+            ("allow-delayed-peak-detect", "no"), ("hdr-peak-decay-rate", "200")
         ];
         List<string> problems = [];
         if (GpuPicker.IsRemoteSession)
@@ -175,6 +177,8 @@ internal sealed class MpvEngine : IPlaybackEngine
                 problems.Add($"option {key}={value}: {ErrorText(rc)}");
             }
         }
+
+        ApplyUserConfOverrides(_h, problems);
 
         mpv_request_log_messages(_h, "no");
         int init = mpv_initialize(_h);
@@ -1042,6 +1046,66 @@ internal sealed class MpvEngine : IPlaybackEngine
     /// Community report (r/mpv, 2025): profile=fast cured stutter when the GPU was overloaded.
     /// </summary>
     internal void SetLightMode(bool light) => Command("apply-profile", light ? "fast" : BaseProfile);
+
+    private static void ApplyUserConfOverrides(nint handle, List<string> problems)
+    {
+        try
+        {
+            string confPath = LowbeamPaths.MpvUserConfPath;
+            if (!File.Exists(confPath))
+            {
+                return;
+            }
+            foreach ((string key, string value) in ParseUserConf(File.ReadAllText(confPath)))
+            {
+                int rc = mpv_set_option_string(handle, key, value);
+                if (rc < 0)
+                {
+                    problems.Add($"mpv-user.conf {key}={value}: {ErrorText(rc)}");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            problems.Add($"mpv-user.conf read failed: {ex.Message}");
+        }
+    }
+
+    internal static IReadOnlyList<(string Key, string Value)> ParseUserConf(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return Array.Empty<(string, string)>();
+        }
+        List<(string, string)> result = [];
+        foreach (string rawLine in text.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+            int eq = line.IndexOf('=');
+            if (eq <= 0)
+            {
+                continue;
+            }
+            string key = line[..eq].Trim();
+            string val = line[(eq + 1)..].Trim();
+            if (key.Length == 0 || val.Length == 0)
+            {
+                continue;
+            }
+            if (key.Equals("wid", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("config", StringComparison.OrdinalIgnoreCase) ||
+                key.Equals("input-default-bindings", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            result.Add((key, val));
+        }
+        return result;
+    }
 
     private int Command(params string[] args)
     {

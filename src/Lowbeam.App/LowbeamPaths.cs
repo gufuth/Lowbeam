@@ -87,6 +87,10 @@ internal static class LowbeamPaths
 
     internal static string SpandrelUpscaleScript => Path.Combine(PythonScriptsDir, "spandrel_upscale.py");
 
+    internal static string PulseUpscaleScript => Path.Combine(PythonScriptsDir, "pulse_upscale.py");
+
+    internal static string MpvUserConfPath => Path.Combine(AppDataRoot, "mpv-user.conf");
+
     internal static string ProPainterScript => Path.Combine(PythonScriptsDir, "propainter_erase.py");
 
     internal static string Siglip2Script => Path.Combine(PythonScriptsDir, "siglip2_scene_search.py");

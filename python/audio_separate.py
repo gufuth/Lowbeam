@@ -11,26 +11,45 @@ import soundfile as sf
 import torch
 
 TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
-MSST_DIR = os.path.join(TOOLS_ROOT, "msst")
+AUDIO_MODELS_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components", "AudioModels")
+LOCAL_MSST_DIR = os.path.join(AUDIO_MODELS_DIR, "msst")
+MSST_DIR = LOCAL_MSST_DIR if os.path.isdir(LOCAL_MSST_DIR) else os.path.join(TOOLS_ROOT, "msst")
+LEGACY_MSST_WEIGHTS = os.path.join(TOOLS_ROOT, "msst", "weights")
 FFMPEG_EXE = r"C:\ffmpeg\bin\ffmpeg.exe"
 DEEPFILTER_EXE = os.path.join(TOOLS_ROOT, "deepfilter", "deep-filter.exe")
 
-BANDIT_CFG = os.path.join(MSST_DIR, "weights", "config_dnr_bandit_bsrnn_multi_mus64.yaml")
-BANDIT_CKPT = os.path.join(MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt")
+BANDIT_CFG = os.path.join(LEGACY_MSST_WEIGHTS, "config_dnr_bandit_bsrnn_multi_mus64.yaml")
+BANDIT_CKPT = os.path.join(LEGACY_MSST_WEIGHTS, "model_bandit_plus_dnr_sdr_11.47.chpt")
 
 
-def find_roformer_pair() -> tuple[str, str] | None:
-    search_dirs = [
-        os.path.join(MSST_DIR, "weights"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components", "AudioModels"),
-    ]
-    for d in search_dirs:
-        if not os.path.isdir(d):
-            continue
-        ckpts = glob.glob(os.path.join(d, "*roformer*.ckpt")) + glob.glob(os.path.join(d, "*roformer*.pth"))
-        cfgs = glob.glob(os.path.join(d, "*roformer*.yaml")) + glob.glob(os.path.join(MSST_DIR, "configs", "*mel_band_roformer*.yaml"))
-        if ckpts and cfgs:
-            return cfgs[0], ckpts[0]
+def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
+    def _pair(cfg_name: str, ckpt_name: str) -> tuple[str, str] | None:
+        for d in (AUDIO_MODELS_DIR, LEGACY_MSST_WEIGHTS):
+            c_path = os.path.join(d, cfg_name)
+            w_path = os.path.join(d, ckpt_name)
+            if os.path.isfile(c_path) and os.path.isfile(w_path):
+                return c_path, w_path
+        return None
+
+    if engine in ("auto", "sub_roformer") and mode == "instrumental":
+        pair = _pair("subroformer_base_4stem.yaml", "sub_roformer_base_4stem.ckpt")
+        if pair is not None:
+            return "sub_roformer", pair[0], pair[1]
+
+    if engine == "sc_former":
+        pair = _pair("scformer_fp16_musdb_moises_sdr_9.3759.yaml", "scformer_fp16_musdb_moises_sdr_9.3759.ckpt")
+        if pair is not None:
+            return "sc_former", pair[0], pair[1]
+
+    if engine in ("auto", "sub_roformer", "mel_band_roformer") and mode == "instrumental":
+        for d in (LEGACY_MSST_WEIGHTS, AUDIO_MODELS_DIR):
+            if not os.path.isdir(d):
+                continue
+            ckpts = glob.glob(os.path.join(d, "*mel_band_roformer*.ckpt")) + glob.glob(os.path.join(d, "*mel_band_roformer*.pth"))
+            cfgs = glob.glob(os.path.join(d, "*mel_band_roformer*.yaml")) + glob.glob(os.path.join(MSST_DIR, "configs", "*mel_band_roformer*.yaml"))
+            if ckpts and cfgs:
+                return "mel_band_roformer", cfgs[0], ckpts[0]
+
     return None
 
 
@@ -93,19 +112,18 @@ def chunked_separate(
     chunk_sec: float,
     overlap_sec: float,
     use_deepfilter: bool,
+    engine: str = "auto",
 ) -> None:
     os.makedirs(outdir, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     model_type = "bandit"
     cfg_path, ckpt_path = BANDIT_CFG, BANDIT_CKPT
-    if mode == "instrumental":
-        roformer = find_roformer_pair()
-        if roformer is not None:
-            model_type = "mel_band_roformer"
-            cfg_path, ckpt_path = roformer
-        else:
-            print("MODE_FALLBACK=bandit_dnr", flush=True)
+    picked = find_stem_model(engine, mode if engine != "sc_former" else "instrumental")
+    if picked is not None:
+        model_type, cfg_path, ckpt_path = picked
+    elif mode == "instrumental":
+        print("MODE_FALLBACK=bandit_dnr", flush=True)
 
     model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)
     print(f"ENGINE={model_type}", flush=True)
@@ -113,7 +131,11 @@ def chunked_separate(
 
     audio, file_sr = sf.read(wav_path, dtype="float32", always_2d=True)
     if file_sr != sr:
-        raise RuntimeError(f"Expected {sr}Hz wav, got {file_sr}Hz")
+        resampled_wav = os.path.join(os.path.dirname(wav_path), f"mix_{sr}.wav")
+        extract_to_wav44k(wav_path, resampled_wav, 0.0, None, sr=sr)
+        audio, file_sr = sf.read(resampled_wav, dtype="float32", always_2d=True)
+        if file_sr != sr:
+            raise RuntimeError(f"Expected {sr}Hz wav, got {file_sr}Hz")
     total_samples = audio.shape[0]
     channels = audio.shape[1]
 
@@ -146,7 +168,8 @@ def chunked_separate(
                     se = s + fx
                 elif "vocals" in res:
                     s = res["vocals"].T
-                    m = res.get("other", seg.T - s).T if "other" in res else (seg.T - s)
+                    non_vocal = [v.T for k, v in res.items() if k != "vocals"]
+                    m = sum(non_vocal) if non_vocal else (seg.T - s)
                     se = s
                 else:
                     first = next(iter(res.values())).T
@@ -214,13 +237,14 @@ def main() -> int:
     parser.add_argument("--chunk-sec", type=float, default=60.0)
     parser.add_argument("--overlap-sec", type=float, default=2.0)
     parser.add_argument("--deepfilter", action="store_true")
+    parser.add_argument("--engine", choices=["auto", "sub_roformer", "sc_former", "mel_band_roformer", "bandit"], default="auto")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_sep_") as tmp:
         wav44 = os.path.join(tmp, "mix44.wav")
         print("PROGRESS 2", flush=True)
         extract_to_wav44k(args.input, wav44, args.start, args.seconds if args.seconds > 0 else None)
-        chunked_separate(wav44, args.outdir, args.mode, args.chunk_sec, args.overlap_sec, args.deepfilter)
+        chunked_separate(wav44, args.outdir, args.mode, args.chunk_sec, args.overlap_sec, args.deepfilter, args.engine)
 
     return 0
 

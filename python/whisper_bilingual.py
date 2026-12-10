@@ -228,9 +228,10 @@ def main() -> int:
         vad_model,
         sampling_rate=sr,
         threshold=0.14 if args.quiet else 0.24,
+        neg_threshold=0.10 if args.quiet else 0.15,
         min_speech_duration_ms=140 if args.quiet else 180,
         min_silence_duration_ms=300 if args.quiet else 350,
-        speech_pad_ms=320 if args.quiet else 280,
+        speech_pad_ms=400 if args.quiet else 360,
         max_speech_duration_s=12.0 if args.quiet else 13.0,
     )
 

@@ -717,8 +717,9 @@ public partial class MainWindow
             return;
         }
 
+        bool useFastPulse = tag == "upscale" && PictureUpscaleFastRadio?.IsChecked == true && File.Exists(LowbeamPaths.PulseUpscaleScript);
         string? upscaleModel = null;
-        if (tag == "upscale")
+        if (tag == "upscale" && !useFastPulse)
         {
             string upscaleDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Upscale");
             if (Directory.Exists(upscaleDir))
@@ -730,11 +731,12 @@ public partial class MainWindow
         }
 
         string realEsrganExe = Path.Combine(LowbeamPaths.ToolsRoot, "realesrgan", "realesrgan-ncnn-vulkan.exe");
-        bool useRealEsrganFallback = tag == "upscale" && upscaleModel is null && File.Exists(realEsrganExe);
+        bool useRealEsrganFallback = tag == "upscale" && !useFastPulse && upscaleModel is null && File.Exists(realEsrganExe);
 
         (string label, string suffix, string scriptPath, string[] extraArgs) = tag switch
         {
             "cutout" => ("Remove Background (BiRefNet)", "no background", LowbeamPaths.BiRefNetScript, Array.Empty<string>()),
+            "upscale" when useFastPulse => ("Fast 4× Upscale (PULSE)", "upscaled 4x", LowbeamPaths.PulseUpscaleScript, ["--variant", "m"]),
             "upscale" => ("Make Bigger & Sharper", "upscaled", LowbeamPaths.SpandrelUpscaleScript, upscaleModel is not null ? ["--model", upscaleModel] : Array.Empty<string>()),
             "erase" => ("Erase Object (LaMa)", "erased", LowbeamPaths.LamaInpaintScript, ["--mask", maskPath ?? ""]),
             "faces" => ("Fix Blurry Faces", "faces", LowbeamPaths.PmrfFacesScript, Array.Empty<string>()),
@@ -749,7 +751,7 @@ public partial class MainWindow
             ShowToast($"Missing script: {Path.GetFileName(scriptPath)}", null);
             return;
         }
-        if (tag == "upscale" && upscaleModel is null && !useRealEsrganFallback)
+        if (tag == "upscale" && !useFastPulse && upscaleModel is null && !useRealEsrganFallback)
         {
             ShowToast("No upscale model or Real-ESRGAN binary found on this PC.", null);
             return;

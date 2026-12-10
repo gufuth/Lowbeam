@@ -278,7 +278,8 @@ internal static class Program
             ("SilenceDetectionService parses and removes dead air non-destructively", SilenceDetectionServiceParsesAndRemovesDeadAir),
             ("LocalLlmTranslationService prefers cuda12 2.84.0 backend", LocalLlmPrefersCuda12Backend),
             ("MpvEngine switches media cleanly after stem filter and rapid reopen", MpvEngineSwitchesMediaCleanlyAfterStemFilter),
-            ("PictureBlendService blends original and restored at 0 50 and 100 percent", PictureBlendServiceBlendsCorrectly)
+            ("PictureBlendService blends original and restored at 0 50 and 100 percent", PictureBlendServiceBlendsCorrectly),
+            ("MpvEngine ParseUserConf filters comments blanks and unsafe keys", MpvEngineParseUserConfWorks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2119,6 +2120,16 @@ internal static class Program
         var b100 = PictureBlendService.Blend(orig, rest2x, 1.0);
         byte[] p100 = PictureBlendService.CopyBgra32(b100, out _);
         Require(p100[0] == 255, $"100% blend expected 255, got {p100[0]}");
+    }
+
+    private static void MpvEngineParseUserConfWorks()
+    {
+        var parsed = MpvEngine.ParseUserConf(
+            "# comment line\n\ndeband=yes\nwid=999\nconfig=yes\ninput-default-bindings=yes\nsub-font-size = 46\n");
+        Require(parsed.Count == 2, $"Expected 2 safe overrides, got {parsed.Count}");
+        Require(parsed[0] == ("deband", "yes"), $"Unexpected first override: {parsed[0]}");
+        Require(parsed[1] == ("sub-font-size", "46"), $"Unexpected second override: {parsed[1]}");
+        Require(File.Exists(LowbeamPaths.PulseUpscaleScript), "Missing pulse_upscale.py");
     }
 
     private static void WindowsFileAssociationCoversAll35MediaExtensions()

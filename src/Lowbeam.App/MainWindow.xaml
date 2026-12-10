@@ -446,6 +446,7 @@
             <Setter Property="Height" Value="26" />
             <Setter Property="Foreground" Value="{StaticResource CoolSupportBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource CoolSupportBrush}" />
+            <EventSetter Event="PreviewMouseLeftButtonDown" Handler="StudioSlider_PreviewMouseLeftButtonDown" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
@@ -1914,6 +1915,24 @@
                                             </Grid>
                                             <Slider x:Name="PicVoices" Margin="0,4,0,0" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="PicVoices_Changed" />
                                         </StackPanel>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <ComboBox x:Name="WatchStemEngineCombo" Grid.Column="1" Width="136" Height="26" Background="#0F1012" Foreground="#F3F4F6" BorderBrush="#262B33" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
+                                                <ComboBox.Resources>
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#181B20" />
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#262B33" />
+                                                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#0F1012" />
+                                                    <Style TargetType="ComboBoxItem">
+                                                        <Setter Property="Background" Value="#181B20" />
+                                                        <Setter Property="Foreground" Value="#F3F4F6" />
+                                                        <Setter Property="Padding" Value="8,4" />
+                                                    </Style>
+                                                </ComboBox.Resources>
+                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
+                                                <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
+                                            </ComboBox>
+                                        </Grid>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
                                     </StackPanel>
                                 </Border>
@@ -2138,10 +2157,35 @@
                         </Border>
 
                         <Grid Grid.Row="2">
-                            <ListBox x:Name="WatchTranscriptTabList" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border x:Name="TranscriptInlineEditBar" Grid.Row="0" Visibility="Collapsed" Background="#181B20" BorderBrush="#E6BC6A" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="TranscriptInlineEditTimeText" Text="00:00" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" />
+                                        <TextBlock Grid.Column="1" Text="Enter saves · Esc cancels" Foreground="{StaticResource DimTextBrush}" FontSize="10" />
+                                    </Grid>
+                                    <TextBox x:Name="TranscriptInlineEditBox" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#262B33" BorderThickness="1" Padding="6,4" FontSize="12" CaretBrush="{StaticResource PrimaryBrush}" AcceptsReturn="False" PreviewKeyDown="TranscriptInlineEditBox_PreviewKeyDown" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                        <Button Style="{StaticResource SoftButton}" Height="24" Padding="10,0" Margin="0,0,6,0" Content="Cancel" Click="TranscriptInlineEditCancel_Click" />
+                                        <Button Style="{StaticResource PrimaryButton}" Height="24" Padding="10,0" Content="Save Line" Click="TranscriptInlineEditSave_Click" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <ListBox x:Name="WatchTranscriptTabList" Grid.Row="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                      MouseLeftButtonUp="WatchTranscriptTabList_MouseLeftButtonUp"
                                      MouseDoubleClick="WatchTranscriptTabList_MouseDoubleClick">
+                                <ListBox.ContextMenu>
+                                    <ContextMenu Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}">
+                                        <MenuItem Header="Edit this subtitle line…" Click="TranscriptEditMenuItem_Click" />
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
                                         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -2209,9 +2253,13 @@
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
                         </Button>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="2x local AI super-resolution (2xNomosUni) without waxy artifacts.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Make Bigger &amp; Sharper (2×)" VerticalAlignment="Center" /></StackPanel>
+                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Local AI super-resolution without waxy artifacts.">
+                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Upscale &amp; Sharpen" VerticalAlignment="Center" /></StackPanel>
                         </Button>
+                        <UniformGrid Rows="1" Columns="2" Margin="0,0,0,8">
+                            <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="2xNomosUni: crisp photo detail." />
+                            <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="PULSE Photo M ONNX: ultra-fast 4× upscale." />
+                        </UniformGrid>
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
                         </Button>
@@ -2290,6 +2338,17 @@
                         <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Studio Voice Restore (Resemble)" VerticalAlignment="Center" /></StackPanel>
                         </Button>
+                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                    <TextBlock x:Name="SoundRestoreMixValueText" Grid.Column="1" Text="75%" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Grid>
+                                <Slider x:Name="SoundRestoreMixSlider" Minimum="0" Maximum="100" Value="75" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,2,0,4" ToolTip="Blend original dry voice with Resemble studio output (double-click resets to 75%)." />
+                                <CheckBox x:Name="SoundResembleChainToggle" Content="Clean noise first (MossFormer2 → Resemble)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SoundResembleChainToggle_Click" ToolTip="Strips room echo and noise first before light Resemble restoration." />
+                            </StackPanel>
+                        </Border>
                         <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Archival De-Reverb (MossFormer2)" VerticalAlignment="Center" /></StackPanel>
                         </Button>
@@ -3354,7 +3413,9 @@
                                     <Button x:Name="RegisterFileAssociationButton" Style="{StaticResource SoftButton}" Padding="13,0" Click="RegisterFileAssociationButton_Click" AutomationProperties.Name="Register Lowbeam with Windows Open with">Register</Button>
                                     <Button x:Name="RemoveFileAssociationButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="RemoveFileAssociationButton_Click" AutomationProperties.Name="Remove Lowbeam Windows registration">Remove</Button>
                                     <Button x:Name="OpenWindowsDefaultsButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="OpenWindowsDefaultsButton_Click" AutomationProperties.Name="Open Windows default apps settings">Make default…</Button>
+                                    <Button x:Name="OpenMpvUserConfButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="OpenMpvUserConf_Click" ToolTip="Open optional mpv-user.conf overrides in Notepad.">mpv-user.conf…</Button>
                                 </WrapPanel>
+                                <CheckBox x:Name="SettingsHeatmapToggle" Grid.Row="3" VerticalAlignment="Bottom" Margin="0,0,0,4" IsChecked="True" Content="Show timeline audio heatmap on scrub bar" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SettingsHeatmapToggle_Click" />
                             </Grid>
                         </Border>
 
@@ -3441,6 +3502,7 @@
                 <Grid Grid.Row="1">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <TextBlock x:Name="CurrentTimeText" Typography.NumeralAlignment="Tabular" Text="00:00" Foreground="{StaticResource ContinuityBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Canvas x:Name="TimelineHeatmapCanvas" Grid.Column="1" Margin="16,0" Height="18" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.85" SizeChanged="TimelineHeatmapCanvas_SizeChanged" />
                     <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
                     <Canvas x:Name="ClipMarks" Grid.Column="1" Margin="12,0" IsHitTestVisible="False" Visibility="Collapsed" ClipToBounds="False">
                         <Border x:Name="ClipBand" Canvas.Top="8" Height="8" Background="#e0a458" Opacity="0.55" CornerRadius="2" />

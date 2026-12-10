@@ -73,7 +73,10 @@ def main() -> int:
     ap.add_argument("--denoise-only", action="store_true")
     ap.add_argument("--solver", default="midpoint")
     ap.add_argument("--nfe", type=int, default=32)
+    ap.add_argument("--mix", type=float, default=1.0)
+    ap.add_argument("--chain-mossformer", action="store_true")
     args = ap.parse_args()
+    mix = max(0.0, min(1.0, float(args.mix)))
 
     inp = os.path.abspath(args.input)
     out_path = os.path.abspath(args.output)
@@ -101,7 +104,16 @@ def main() -> int:
         subprocess.run(extract_cmd, check=True)
 
         print("PROGRESS 30", flush=True)
-        audio_np, sr = sf.read(wav_in, dtype="float32", always_2d=False)
+        work_in = wav_in
+        if args.chain_mossformer:
+            mf_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mossformer_rescue.py")
+            if os.path.isfile(mf_script):
+                mf_wav = os.path.join(tmp, "mf.wav")
+                subprocess.run([sys.executable, mf_script, "--input", wav_in, "--output", mf_wav], check=True)
+                if os.path.isfile(mf_wav):
+                    work_in = mf_wav
+
+        audio_np, sr = sf.read(work_in, dtype="float32", always_2d=False)
         if audio_np.ndim > 1:
             audio_np = audio_np.mean(axis=1)
         dwav = torch.from_numpy(audio_np)
@@ -121,7 +133,15 @@ def main() -> int:
                     run_dir=run_dir,
                 )
 
-        hwav_np = np.clip(hwav.detach().cpu().numpy(), -1.0, 1.0)
+        hwav_np = hwav.detach().cpu().numpy()
+        if mix < 0.999:
+            dry_np = audio_np
+            if int(new_sr) != sr:
+                dry_t = torch.from_numpy(dry_np)[None, None, :]
+                dry_np = torch.nn.functional.interpolate(dry_t, size=len(hwav_np), mode="linear", align_corners=False)[0, 0].numpy()
+            n = min(len(hwav_np), len(dry_np))
+            hwav_np = (dry_np[:n] * (1.0 - mix)) + (hwav_np[:n] * mix)
+        hwav_np = np.clip(hwav_np, -1.0, 1.0)
         sf.write(wav_out, hwav_np, int(new_sr), subtype="PCM_16")
 
         print(f"ENGINE=resemble_enhance ({device})", flush=True)
