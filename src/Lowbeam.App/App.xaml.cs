@@ -105,14 +105,17 @@ public partial class App : Application
             }
             launchPaths.AddRange(options.QueuedMediaPaths);
 
-            _singleInstanceBridge = new SingleInstanceBridge();
-            if (!_singleInstanceBridge.TryAcquirePrimary())
+            if (launchPaths.Count > 0)
             {
-                SingleInstanceBridge.SendPaths(launchPaths);
-                _singleInstanceBridge.Dispose();
-                _singleInstanceBridge = null;
-                Shutdown(0);
-                return;
+                _singleInstanceBridge = new SingleInstanceBridge();
+                if (!_singleInstanceBridge.TryAcquirePrimary())
+                {
+                    SingleInstanceBridge.SendPaths(launchPaths);
+                    _singleInstanceBridge.Dispose();
+                    _singleInstanceBridge = null;
+                    Shutdown(0);
+                    return;
+                }
             }
         }
 
@@ -139,8 +142,9 @@ public partial class App : Application
         window.Show();
         if (options.PreviewPath is null)
         {
-            _singleInstanceBridge?.StartListening(paths =>
-                _ = window.Dispatcher.InvokeAsync(() => _ = window.HandleExternalMediaBatchAsync(paths)));
+            _singleInstanceBridge?.StartListening(
+                paths => _ = window.Dispatcher.InvokeAsync(() => _ = window.HandleExternalMediaBatchAsync(paths)),
+                burstWindowMs: 650);
             return;
         }
 

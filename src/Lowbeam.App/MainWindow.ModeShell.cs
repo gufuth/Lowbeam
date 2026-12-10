@@ -235,21 +235,52 @@ public partial class MainWindow
         }
     }
 
-    private void WatchTranslateToggle_Click(object sender, RoutedEventArgs e)
+    private async void WatchTranslateToggle_Click(object sender, RoutedEventArgs e)
     {
         _translateToEnglish = WatchTranslateToggle.IsChecked == true;
         SetFlag(TranslateToEnglishFlag, _translateToEnglish);
-        if (_translateToEnglish && !_autoSubtitles)
+        if (_translateToEnglish)
         {
-            _autoSubtitles = true;
-            WatchAutoSubsToggle.IsChecked = true;
-            SetFlag(AutoSubtitlesFlag, true);
+            if (_transcriptionLanguage == LocalTranscriptionLanguage.English)
+            {
+                _transcriptionLanguage = LocalTranscriptionLanguage.Auto;
+                SaveSubtitleLanguage(LocalTranscriptionLanguage.Auto);
+                SyncLanguageMenus();
+            }
+            if (!_autoSubtitles)
+            {
+                _autoSubtitles = true;
+                WatchAutoSubsToggle.IsChecked = true;
+                SetFlag(AutoSubtitlesFlag, true);
+            }
+            if (_ownedMediaPath is not null &&
+                (_nativeTranscriptDoc ?? _transcriptDocument) is { Cues.Count: > 0 } &&
+                string.Equals(_loadedTranscriptMediaPath, _ownedMediaPath, StringComparison.OrdinalIgnoreCase))
+            {
+                ActionStatusText.Text = "Translating subtitles to English locally…";
+                await EnsureTranslationLoadedAsync(TranscriptViewMode.English);
+                if (_translatedTranscriptDoc is not null)
+                {
+                    ActionStatusText.Text = "English subtitles ready";
+                }
+                return;
+            }
+            if (_ownedMediaPath is not null)
+            {
+                RegenerateSubtitles("Writing & translating subtitles to English locally…");
+            }
+            return;
+        }
+
+        if (_nativeTranscriptDoc is { SourcePath: { } nativePath } && File.Exists(nativePath))
+        {
+            SoundTranscriptOriginal_Click(sender, e);
+            ActionStatusText.Text = "Switched back to original spoken language subtitles.";
+            return;
         }
         if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
         {
-            RegenerateSubtitles(_translateToEnglish
-                ? "Translating subtitles to English locally…"
-                : "Switched back to original spoken language subtitles…");
+            RegenerateSubtitles("Switched back to original spoken language subtitles…");
         }
     }
 

@@ -1832,20 +1832,9 @@
                                             <CheckBox x:Name="WatchAutoSubsToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchAutoSubsToggle_Click" ToolTip="Automatically write subtitles locally when a video has none." />
                                             <Button x:Name="WatchRedoSubsButton" Grid.Column="2" Style="{StaticResource ToolButton}" Width="26" Height="26" Margin="6,0,0,0" Content="&#xE72C;" FontSize="11" Click="SoundSubs_Click" ToolTip="Rewrite subtitles from scratch." />
                                         </Grid>
-                                        <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Spoken language" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="WatchSpokenLangCombo" Grid.Column="1" Width="136" Height="28" Background="#0F1012" Foreground="#F3F4F6" BorderBrush="#262B33" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
-                                                <ComboBox.Resources>
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#181B20" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#262B33" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#0F1012" />
-                                                    <Style TargetType="ComboBoxItem">
-                                                        <Setter Property="Background" Value="#181B20" />
-                                                        <Setter Property="Foreground" Value="#F3F4F6" />
-                                                        <Setter Property="Padding" Value="8,5" />
-                                                    </Style>
-                                                </ComboBox.Resources>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <TextBlock Text="Spoken language" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
+                                            <ComboBox x:Name="WatchSpokenLangCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
                                                 <ComboBoxItem Content="Auto-detect" Tag="Auto" IsSelected="True" />
                                                 <ComboBoxItem Content="Bilingual (EN / ES)" Tag="BilingualEnEs" />
                                                 <ComboBoxItem Content="English" Tag="English" />
@@ -1853,7 +1842,7 @@
                                                 <ComboBoxItem Content="French" Tag="French" />
                                                 <ComboBoxItem Content="Portuguese" Tag="Portuguese" />
                                             </ComboBox>
-                                        </Grid>
+                                        </StackPanel>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
@@ -1878,15 +1867,14 @@
                                             <CheckBox x:Name="WatchCatchQuietToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundQuiet_Click" />
                                             
                                         </Grid>
-                                        <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="WatchSubEngineCombo" Grid.Column="1" Width="180" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Whisper Large-v3: best for Spanish, bilingual &amp; quiet speech. Whisper Turbo: fast balanced. Parakeet v3: fastest for clean English/European." Background="#14161A" Foreground="{StaticResource TextBrush}" BorderBrush="#262B33">
+                                        <StackPanel Margin="0,0,0,10">
+                                            <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
+                                            <ComboBox x:Name="WatchSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Whisper Large-v3: best for Spanish, bilingual &amp; quiet speech. Whisper Turbo: fast balanced. Parakeet v3: fastest for clean English/European.">
                                                 <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
                                                 <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
                                                 <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
                                             </ComboBox>
-                                        </Grid>
+                                        </StackPanel>
                                         <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                     </StackPanel>
                                 </Border>
@@ -1903,7 +1891,7 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Remove background noise" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                            <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Creates a lossless-video copy with hiss, hum, and room noise stripped via DeepFilterNet3." />
+                                            <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Reduces hiss, hum, and room noise live and feeds cleaner voices into subtitles." />
                                             
                                         </Grid>
                                         <StackPanel Margin="0,2,0,10">
@@ -1917,24 +1905,13 @@
                                             </Grid>
                                             <Slider x:Name="PicVoices" Margin="0,4,0,0" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="PicVoices_Changed" />
                                         </StackPanel>
-                                        <Grid Margin="0,0,0,10">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                            <ComboBox x:Name="WatchStemEngineCombo" Grid.Column="1" Width="136" Height="26" Background="#0F1012" Foreground="#F3F4F6" BorderBrush="#262B33" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
-                                                <ComboBox.Resources>
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.WindowBrushKey}" Color="#181B20" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#262B33" />
-                                                    <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="#0F1012" />
-                                                    <Style TargetType="ComboBoxItem">
-                                                        <Setter Property="Background" Value="#181B20" />
-                                                        <Setter Property="Foreground" Value="#F3F4F6" />
-                                                        <Setter Property="Padding" Value="8,4" />
-                                                    </Style>
-                                                </ComboBox.Resources>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
+                                            <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
                                                 <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
                                             </ComboBox>
-                                        </Grid>
+                                        </StackPanel>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
                                     </StackPanel>
                                 </Border>

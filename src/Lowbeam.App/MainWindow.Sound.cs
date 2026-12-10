@@ -575,6 +575,11 @@ public partial class MainWindow
     {
         _transcriptViewMode = TranscriptViewMode.Original;
         _showingEnglishTranslation = false;
+        if (_nativeTranscriptDoc is { SourcePath: { } nativePath } && File.Exists(nativePath))
+        {
+            _ownedSubtitlePath = nativePath;
+            _engine?.ReloadSubtitle(nativePath);
+        }
         UpdateSoundLangBadge();
         RefreshTranscriptViews();
     }
@@ -587,6 +592,24 @@ public partial class MainWindow
     private async void SoundTranscriptBoth_Click(object sender, RoutedEventArgs e)
     {
         await EnsureTranslationLoadedAsync(TranscriptViewMode.Both);
+    }
+
+    private static string WriteTranslatedSidecarSrt(string mediaPath, string translatedSrt)
+    {
+        string hash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(mediaPath)))[..12].ToLowerInvariant();
+        string liveDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Lowbeam",
+            "Transcription",
+            "Live");
+        Directory.CreateDirectory(liveDir);
+        string path = Path.Combine(liveDir, $"translated_{hash}.srt");
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, translatedSrt, new System.Text.UTF8Encoding(false));
+        File.Move(tmp, path, overwrite: true);
+        return path;
     }
 
     private async Task EnsureTranslationLoadedAsync(TranscriptViewMode targetMode)
@@ -617,13 +640,22 @@ public partial class MainWindow
                     (_, msg) => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
                     CancellationToken.None);
                 _translatedSrtCacheMedia = media;
-                _translatedTranscriptDoc = TimedTextService.ParseSubRipText(_translatedSrtCacheText);
+                string translatedPath = WriteTranslatedSidecarSrt(media, _translatedSrtCacheText);
+                _translatedTranscriptDoc = TimedTextService.Load(translatedPath);
             }
             catch (Exception ex)
             {
                 ShowToast($"Translation failed: {ex.Message}", null);
                 return;
             }
+        }
+
+        if (targetMode != TranscriptViewMode.Original &&
+            _translatedTranscriptDoc is { SourcePath: { } engPath } &&
+            File.Exists(engPath))
+        {
+            _ownedSubtitlePath = engPath;
+            _engine?.ReloadSubtitle(engPath);
         }
 
         _transcriptViewMode = targetMode;

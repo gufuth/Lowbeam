@@ -1743,6 +1743,12 @@ internal static class Program
         Require(srt.Contains("00:00:01,000 --> 00:00:02,500", StringComparison.Ordinal) &&
                 srt.Contains("00:00:03,000 --> 00:00:04,500", StringComparison.Ordinal),
             "SRT timestamps were altered");
+
+        string gemmaFormats = "<thought>\nLet me translate.\n</thought>\n1. Hello there\n2) Good evening\n**[3]** See you soon";
+        Require(LocalLlmTranslationService.TryParseNumberedTranslations(gemmaFormats, 3, out List<string> fmtParsed),
+            "expected dotted, paren, and bold numbered lines without thought tags to parse");
+        Require(fmtParsed[0] == "Hello there" && fmtParsed[1] == "Good evening" && fmtParsed[2] == "See you soon",
+            "unexpected parsed values for Gemma numbered variants");
     }
 
     private static void TranscriptionCacheKeySeparatesMusicRemovalAndTranslation() => WithTestRoot(root =>
@@ -2545,7 +2551,7 @@ internal static class Program
         {
             received = batch;
             gotBatch.Set();
-        });
+        }, burstWindowMs: 350);
 
         using SingleInstanceBridge secondary = new(mutexName, pipeName);
         Require(!secondary.TryAcquirePrimary(), "Expected secondary test bridge to detect primary");
@@ -2557,5 +2563,9 @@ internal static class Program
         Require(received is not null && received.Count == 3, $"Expected 3 batched paths, got {received?.Count ?? 0}");
         Require(received![0] == @"C:\media\a.mp4" && received[1] == @"C:\media\b.mp4" && received[2] == @"C:\media\c.mp4",
             "Batched paths arrived out of order or corrupted");
+
+        Thread.Sleep(450);
+        using SingleInstanceBridge nextWindow = new(mutexName, pipeName);
+        Require(nextWindow.TryAcquirePrimary(), "Expected new instance to acquire primary after burst window expires");
     }
 }

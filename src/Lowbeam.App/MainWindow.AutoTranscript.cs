@@ -335,20 +335,19 @@ public partial class MainWindow
             if (livePath is not null && !string.Equals(livePath, generated, StringComparison.OrdinalIgnoreCase))
             {
                 File.Copy(generated, livePath, overwrite: true);
-                _engine?.ReloadSubtitle(livePath);
             }
-            else if (livePath is not null)
-            {
-                _engine?.ReloadSubtitle(livePath);
-            }
-            else
-            {
-                _engine?.AddSubtitle(generated);
-            }
+            _engine?.ReloadSubtitle(generated);
 
             _ownedSubtitlePath = generated;
             _subsGenerated = true;
             LoadTranscriptDocument(generated, mediaPath, announce: false);
+            if (_translateToEnglish && result.Warning is null)
+            {
+                _transcriptViewMode = TranscriptViewMode.English;
+                _showingEnglishTranslation = true;
+                UpdateSoundLangBadge();
+                RefreshTranscriptViews();
+            }
             ActionStatusText.Text = result.Warning is null ? "Subtitles ready" : "Original subtitles ready";
             if (!string.IsNullOrWhiteSpace(result.Warning))
             {

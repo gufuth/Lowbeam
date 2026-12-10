@@ -6,8 +6,8 @@ namespace Lowbeam.App;
 
 internal sealed class SingleInstanceBridge : IDisposable
 {
-    internal const string DefaultMutexName = @"Local\Lowbeam.SingleInstance.Mutex";
-    internal const string DefaultPipeName = "Lowbeam.SingleInstance.Pipe";
+    internal const string DefaultMutexName = @"Local\Lowbeam.ExplorerBurst.Mutex";
+    internal const string DefaultPipeName = "Lowbeam.ExplorerBurst.Pipe";
 
     private readonly string _mutexName;
     private readonly string _pipeName;
@@ -17,6 +17,8 @@ internal sealed class SingleInstanceBridge : IDisposable
     private bool _ownsMutex;
     private CancellationTokenSource? _listenCts;
     private CancellationTokenSource? _debounceCts;
+    private CancellationTokenSource? _burstWindowCts;
+    private int _burstWindowMs;
     private Action<IReadOnlyList<string>>? _onBatch;
 
     internal SingleInstanceBridge(string mutexName = DefaultMutexName, string pipeName = DefaultPipeName)
@@ -37,12 +39,74 @@ internal sealed class SingleInstanceBridge : IDisposable
         return createdNew;
     }
 
-    internal void StartListening(Action<IReadOnlyList<string>> onBatch)
+    internal void StartListening(Action<IReadOnlyList<string>> onBatch, int burstWindowMs = 650)
     {
         _onBatch = onBatch;
+        _burstWindowMs = burstWindowMs;
         _listenCts?.Cancel();
         _listenCts = new CancellationTokenSource();
         _ = Task.Run(() => ListenLoopAsync(_listenCts.Token));
+        if (burstWindowMs > 0)
+        {
+            ScheduleBurstWindowClose(burstWindowMs);
+        }
+    }
+
+    private void ScheduleBurstWindowClose(int delayMs)
+    {
+        CancellationTokenSource cts;
+        lock (_batchLock)
+        {
+            _burstWindowCts?.Cancel();
+            _burstWindowCts?.Dispose();
+            _burstWindowCts = new CancellationTokenSource();
+            cts = _burstWindowCts;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
+                ReleaseBurstWindow();
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    internal void ReleaseBurstWindow()
+    {
+        List<string>? remaining = null;
+        lock (_batchLock)
+        {
+            _debounceCts?.Cancel();
+            _debounceCts?.Dispose();
+            _debounceCts = null;
+            _burstWindowCts?.Cancel();
+            _burstWindowCts?.Dispose();
+            _burstWindowCts = null;
+
+            if (_pendingPaths.Count > 0)
+            {
+                remaining = [.. _pendingPaths];
+                _pendingPaths.Clear();
+            }
+
+            _listenCts?.Cancel();
+            _listenCts?.Dispose();
+            _listenCts = null;
+
+            _ownsMutex = false;
+            _mutex?.Dispose();
+            _mutex = null;
+        }
+
+        if (remaining is { Count: > 0 })
+        {
+            _onBatch?.Invoke(remaining);
+        }
     }
 
     internal static bool SendPaths(IEnumerable<string> paths, string pipeName = DefaultPipeName, int timeoutMs = 2000)
@@ -112,6 +176,7 @@ internal sealed class SingleInstanceBridge : IDisposable
     private void EnqueueAndScheduleFlush(IReadOnlyList<string> paths)
     {
         CancellationTokenSource debounce;
+        int burstExtendMs;
         lock (_batchLock)
         {
             _pendingPaths.AddRange(paths);
@@ -119,6 +184,12 @@ internal sealed class SingleInstanceBridge : IDisposable
             _debounceCts?.Dispose();
             _debounceCts = new CancellationTokenSource();
             debounce = _debounceCts;
+            burstExtendMs = _burstWindowMs > 0 ? Math.Max(300, _burstWindowMs / 2) : 0;
+        }
+
+        if (burstExtendMs > 0)
+        {
+            ScheduleBurstWindowClose(burstExtendMs);
         }
 
         _ = Task.Run(async () =>

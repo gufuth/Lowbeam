@@ -336,6 +336,10 @@ internal static partial class LocalLlmTranslationService
             return combined;
         }
 
+        if (ExtractNumberedMap(raw).Count == 0)
+        {
+            throw new InvalidOperationException("Local Gemma translator did not return numbered English lines.");
+        }
         return ParseNumberedTranslationsBestEffort(raw, batch);
     }
 
@@ -427,8 +431,9 @@ internal static partial class LocalLlmTranslationService
 
     private static Dictionary<int, string> ExtractNumberedMap(string output)
     {
+        string cleaned = Regex.Replace(output, @"<(?:thought|\|thought\|)>[\s\S]*?</(?:thought|\|thought\|)>", string.Empty, RegexOptions.IgnoreCase);
         Dictionary<int, string> map = new();
-        foreach (string rawLine in output.Replace("\r\n", "\n").Split('\n'))
+        foreach (string rawLine in cleaned.Replace("\r\n", "\n").Split('\n'))
         {
             string line = rawLine.Trim();
             if (line.Length == 0 || line.StartsWith("```", StringComparison.Ordinal))
@@ -499,6 +504,6 @@ internal static partial class LocalLlmTranslationService
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    [GeneratedRegex(@"^\[(\d+)\]\s*(.+)$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?:\*{0,2})\[?(\d+)\]?(?:\*{0,2})[\.\)\:]?\s+(.+)$", RegexOptions.Compiled)]
     private static partial Regex NumberedCueRegex();
 }
