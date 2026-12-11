@@ -42,6 +42,7 @@ internal sealed class SingleInstanceBridge : IDisposable
 
     internal void StartListening(Action<IReadOnlyList<string>>? onBatch = null, int burstWindowMs = 650)
     {
+        CancellationToken listenCt;
         lock (_batchLock)
         {
             _onBatch = onBatch;
@@ -49,8 +50,9 @@ internal sealed class SingleInstanceBridge : IDisposable
             _listenCts?.Cancel();
             _listenCts?.Dispose();
             _listenCts = new CancellationTokenSource();
-            _ = Task.Run(() => ListenLoopAsync(_listenCts.Token));
+            listenCt = _listenCts.Token;
         }
+        _ = Task.Run(() => ListenLoopAsync(listenCt));
         if (burstWindowMs > 0)
         {
             ScheduleBurstWindowClose(burstWindowMs);
@@ -76,20 +78,20 @@ internal sealed class SingleInstanceBridge : IDisposable
 
     private void ScheduleBurstWindowClose(int delayMs)
     {
-        CancellationTokenSource cts;
+        CancellationToken burstCt;
         lock (_batchLock)
         {
             _burstWindowCts?.Cancel();
             _burstWindowCts?.Dispose();
             _burstWindowCts = new CancellationTokenSource();
-            cts = _burstWindowCts;
+            burstCt = _burstWindowCts.Token;
         }
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(delayMs, cts.Token).ConfigureAwait(false);
+                await Task.Delay(delayMs, burstCt).ConfigureAwait(false);
                 ReleaseBurstWindow();
             }
             catch (OperationCanceledException)
@@ -188,9 +190,10 @@ internal sealed class SingleInstanceBridge : IDisposable
                     PipeTransmissionMode.Byte,
                     PipeOptions.Asynchronous);
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                using CancellationTokenSource readCts = new(TimeSpan.FromSeconds(2));
                 using StreamReader reader = new(server, new UTF8Encoding(false), detectEncodingFromByteOrderMarks: false);
                 List<string> received = [];
-                while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
+                while (await reader.ReadLineAsync(readCts.Token).ConfigureAwait(false) is { } line)
                 {
                     if (!string.IsNullOrWhiteSpace(line))
                     {
@@ -201,18 +204,32 @@ internal sealed class SingleInstanceBridge : IDisposable
             }
             catch (OperationCanceledException)
             {
-                break;
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
             }
             catch
             {
-                await Task.Delay(50, ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested)
+                {
+                    break;
+                }
+                try
+                {
+                    await Task.Delay(50, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
             }
         }
     }
 
     private void EnqueueAndScheduleFlush(IReadOnlyList<string> paths)
     {
-        CancellationTokenSource debounce;
+        CancellationToken debounceCt;
         int burstExtendMs;
         lock (_batchLock)
         {
@@ -220,7 +237,7 @@ internal sealed class SingleInstanceBridge : IDisposable
             _debounceCts?.Cancel();
             _debounceCts?.Dispose();
             _debounceCts = new CancellationTokenSource();
-            debounce = _debounceCts;
+            debounceCt = _debounceCts.Token;
             burstExtendMs = _burstWindowMs > 0 ? Math.Max(300, _burstWindowMs / 2) : 0;
         }
 
@@ -233,7 +250,7 @@ internal sealed class SingleInstanceBridge : IDisposable
         {
             try
             {
-                await Task.Delay(220, debounce.Token).ConfigureAwait(false);
+                await Task.Delay(220, debounceCt).ConfigureAwait(false);
                 List<string> batch;
                 lock (_batchLock)
                 {

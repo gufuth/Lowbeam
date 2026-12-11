@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     private readonly bool _openLibraryOnStartup;
     private readonly bool _openHistoryOnStartup;
     private DateTime _loadedUtc = DateTime.UtcNow;
+    internal event Action? StartupLoadCompleted;
     private ProbeReport? _lastReport;
     private WorkspaceSessionState? _savedSession;
     private string? _ownedMediaPath;
@@ -452,6 +453,7 @@ public partial class MainWindow : Window
             await RefreshAsync();
         }
         _loadedUtc = DateTime.UtcNow;
+        StartupLoadCompleted?.Invoke();
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)

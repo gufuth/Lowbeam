@@ -143,10 +143,21 @@ def main() -> int:
                     )
             return hwav.detach().cpu().numpy(), int(out_sr)
 
-        if total_len <= chunk_len:
+        if total_len <= chunk_len + overlap_len:
             hwav_np, new_sr = _run_chunk(audio_np)
         else:
-            starts = list(range(0, total_len, step_len))
+            starts = [0]
+            while starts[-1] + chunk_len < total_len:
+                nxt = starts[-1] + step_len
+                if nxt + chunk_len >= total_len:
+                    if total_len - nxt < max(overlap_len * 2, sr):
+                        final_s = max(starts[-1] + 1, total_len - chunk_len)
+                        if final_s > starts[-1]:
+                            starts.append(final_s)
+                    else:
+                        starts.append(nxt)
+                    break
+                starts.append(nxt)
             new_sr = sr
             out_acc = None
             wt_acc = None
@@ -167,13 +178,15 @@ def main() -> int:
                     out_acc = np.pad(out_acc, (0, pad))
                     wt_acc = np.pad(wt_acc, (0, pad))
                 w = np.ones(len(seg_out), dtype=np.float32)
-                ov_out = min(int(round(overlap_sec * new_sr)), len(seg_out) // 3)
-                if ov_out > 0:
-                    fade = np.linspace(0.0, 1.0, ov_out, dtype=np.float32)
-                    if idx > 0:
-                        w[:ov_out] *= fade
-                    if e_idx < total_len:
-                        w[-ov_out:] *= (1.0 - fade)
+                if idx > 0:
+                    prev_end = min(total_len, starts[idx - 1] + chunk_len)
+                    ov_in = min(int(round(max(0, prev_end - s_idx) * scale)), len(seg_out) // 3)
+                    if ov_in > 0:
+                        w[:ov_in] *= np.linspace(0.0, 1.0, ov_in, dtype=np.float32)
+                if idx < len(starts) - 1:
+                    ov_out = min(int(round(max(0, e_idx - starts[idx + 1]) * scale)), len(seg_out) // 3)
+                    if ov_out > 0:
+                        w[-ov_out:] *= np.linspace(1.0, 0.0, ov_out, dtype=np.float32)
                 out_acc[out_s:out_e] += seg_out * w
                 wt_acc[out_s:out_e] += w
                 pct = min(80, 30 + int(((idx + 1) / len(starts)) * 50))
@@ -207,31 +220,23 @@ def main() -> int:
             try:
                 def _build_mux(reencode_video: bool) -> list[str]:
                     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                    if args.start > 0:
+                        cmd.extend(["-ss", f"{args.start:.3f}"])
+                    if args.duration > 0:
+                        cmd.extend(["-t", f"{args.duration:.3f}"])
+                    cmd.extend(["-i", inp, "-i", wav_out, "-map", "0:v:0", "-map", "1:a:0"])
                     if reencode_video:
-                        cmd.extend(["-i", inp])
-                        if args.start > 0:
-                            cmd.extend(["-ss", f"{args.start:.3f}"])
-                        if args.duration > 0:
-                            cmd.extend(["-t", f"{args.duration:.3f}"])
                         cmd.extend([
-                            "-i", wav_out,
-                            "-map", "0:v:0", "-map", "1:a:0",
                             "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                             "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
                             tmp_out,
                         ])
                     else:
                         cmd.extend([
-                            "-i", inp,
-                            "-i", wav_out,
-                            "-map", "0:v:0", "-map", "1:a:0",
                             "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
                             "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
                             tmp_out,
                         ])
-                        if args.duration > 0:
-                            cmd.insert(cmd.index("-i", 4), "-t")
-                            cmd.insert(cmd.index("-i", 5), f"{args.duration:.3f}")
                     return cmd
 
                 try:

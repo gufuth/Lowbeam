@@ -61,7 +61,6 @@ public partial class MainWindow
 
         if (!string.Equals(_waveformLoadedForPath, mediaPath, StringComparison.OrdinalIgnoreCase))
         {
-            _waveformLoadedForPath = mediaPath;
             if (!string.Equals(_translatedSrtCacheMedia, mediaPath, StringComparison.OrdinalIgnoreCase))
             {
                 _translatedSrtCacheText = null;
@@ -82,6 +81,7 @@ public partial class MainWindow
                 if (!waveCts.IsCancellationRequested &&
                     string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
                 {
+                    _waveformLoadedForPath = mediaPath;
                     SoundWaveform.SetPeaks(peaks);
                 }
             }
@@ -955,12 +955,16 @@ public partial class MainWindow
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException)
             {
+                ShowToast($"Could not save subtitle edit to disk: {ex.Message}", null);
+                ActionStatusText.Text = "Could not save subtitle edit to disk";
+                return;
             }
         }
 
         if (isEnglishView)
         {
             _translatedTranscriptDoc = newDoc;
+            _transcriptDocument = newDoc;
         }
         else
         {
@@ -968,7 +972,11 @@ public partial class MainWindow
             {
                 _nativeTranscriptDoc = newDoc;
             }
-            _transcriptDocument = newDoc;
+            if (_translatedTranscriptDoc is null ||
+                string.Equals(_transcriptDocument?.SourcePath, newDoc.SourcePath, StringComparison.OrdinalIgnoreCase))
+            {
+                _transcriptDocument = newDoc;
+            }
         }
 
         RefreshTranscriptViews();

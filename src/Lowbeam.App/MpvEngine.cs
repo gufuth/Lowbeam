@@ -358,6 +358,8 @@ internal sealed class MpvEngine : IPlaybackEngine
             _started = _loaded = _failed = false;
             _voiceChannelsChecked = false;
             _voiceSurround = false;
+            _lastVoiceChannelCount = 0;
+            _voiceChannelDelayUntilMs = 0;
             _artPath = null;
             _lastManagedSubtitlePath = null;
             // Clear any previous file's stem filter graph, track overrides, and external files before loading the next file.
@@ -610,18 +612,29 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private bool _voiceSurround;
     private bool _voiceChannelsChecked;
+    private int _lastVoiceChannelCount;
+    private long _voiceChannelDelayUntilMs;
     private string? _lastManagedSubtitlePath;
 
     /// <summary>Once the sound is playing, find out whether it is surround and, if so, retune Voices once.</summary>
     private void CheckVoiceChannels()
     {
-        if (_voiceChannelsChecked || !_voiceBoost || Num("audio-params/channel-count") is not double count)
+        if (!_voiceBoost ||
+            Environment.TickCount64 < _voiceChannelDelayUntilMs ||
+            Num("audio-params/channel-count") is not double count)
+        {
+            return;
+        }
+
+        int ch = (int)Math.Round(count);
+        if (_voiceChannelsChecked && ch == _lastVoiceChannelCount)
         {
             return;
         }
 
         _voiceChannelsChecked = true;
-        bool surround = count >= 6;
+        _lastVoiceChannelCount = ch;
+        bool surround = ch >= 6;
         if (surround != _voiceSurround)
         {
             _voiceSurround = surround;
@@ -1019,20 +1032,32 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         Set("lavfi-complex", string.Empty);
-        _voiceChannelsChecked = false;
-        _voiceSurround = false;
-        ApplyVoiceBoost();
         if (voiceOn && musicOn)
         {
             Set("aid", originalTrack.ToString(Inv));
+            _voiceChannelsChecked = false;
+            _voiceSurround = false;
+            _lastVoiceChannelCount = 0;
+            _voiceChannelDelayUntilMs = Environment.TickCount64 + 350;
+            ApplyVoiceBoost();
         }
         else if (voiceOn)
         {
             Set("aid", voiceTrack.ToString(Inv));
+            _voiceChannelsChecked = true;
+            _voiceSurround = false;
+            _lastVoiceChannelCount = 2;
+            _voiceChannelDelayUntilMs = 0;
+            ApplyVoiceBoost();
         }
         else if (musicOn)
         {
             Set("aid", musicTrack.ToString(Inv));
+            _voiceChannelsChecked = true;
+            _voiceSurround = false;
+            _lastVoiceChannelCount = 2;
+            _voiceChannelDelayUntilMs = 0;
+            ApplyVoiceBoost();
         }
         else
         {
@@ -1044,10 +1069,12 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         if (HasMedia)
         {
+            Set("aid", id < 0 ? "no" : id.ToString(Inv));
             _voiceChannelsChecked = false;
             _voiceSurround = false;
+            _lastVoiceChannelCount = 0;
+            _voiceChannelDelayUntilMs = Environment.TickCount64 + 350;
             ApplyVoiceBoost();
-            Set("aid", id < 0 ? "no" : id.ToString(Inv));
         }
     }
 

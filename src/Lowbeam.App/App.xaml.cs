@@ -158,21 +158,26 @@ public partial class App : Application
             window.Height = options.PreviewHeight ?? window.Height;
         }
 
+        if (options.PreviewPath is null)
+        {
+            window.StartupLoadCompleted += () =>
+                _singleInstanceBridge?.AttachBatchHandler(paths =>
+                    _ = window.Dispatcher.InvokeAsync(async () =>
+                    {
+                        try
+                        {
+                            await window.HandleExternalMediaBatchAsync(paths);
+                        }
+                        catch (Exception ex)
+                        {
+                            WriteCrashLog("external-batch", ex);
+                        }
+                    }));
+        }
+
         window.Show();
         if (options.PreviewPath is null)
         {
-            _singleInstanceBridge?.AttachBatchHandler(paths =>
-                _ = window.Dispatcher.InvokeAsync(async () =>
-                {
-                    try
-                    {
-                        await window.HandleExternalMediaBatchAsync(paths);
-                    }
-                    catch (Exception ex)
-                    {
-                        WriteCrashLog("external-batch", ex);
-                    }
-                }));
             return;
         }
 

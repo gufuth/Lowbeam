@@ -68,9 +68,9 @@ def _fmt_srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{rem:03d}"
 
 
-def _write_srt_atomic(path: str, cues: list[tuple[float, float, str]]) -> None:
+def _write_srt_atomic(path: str, cues: list[tuple[float, float, str]], best_effort: bool = False) -> bool:
     if not path:
-        return
+        return False
     ordered = sorted(cues, key=lambda c: (c[0], c[1]))
     lines: list[str] = []
     idx = 1
@@ -89,7 +89,22 @@ def _write_srt_atomic(path: str, cues: list[tuple[float, float, str]]) -> None:
         f.write("\r\n\r\n".join(lines))
         if lines:
             f.write("\r\n")
-    os.replace(tmp_path, path)
+    for attempt in range(5):
+        try:
+            os.replace(tmp_path, path)
+            return True
+        except OSError:
+            if attempt < 4:
+                time.sleep(0.04)
+            elif best_effort:
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+                return False
+            else:
+                raise
+    return False
 
 
 def _load_16k_mono(input_path: str) -> np.ndarray:
@@ -296,13 +311,13 @@ def main() -> int:
 
         now = time.monotonic()
         if args.live_output and all_cues and (idx == 1 or (now - last_live_write) >= 4.0):
-            _write_srt_atomic(args.live_output, all_cues)
-            print("LIVE_UPDATED", flush=True)
-            last_live_write = now
+            if _write_srt_atomic(args.live_output, all_cues, best_effort=True):
+                print("LIVE_UPDATED", flush=True)
+                last_live_write = now
 
     _write_srt_atomic(args.output, all_cues)
     if args.live_output:
-        _write_srt_atomic(args.live_output, all_cues)
+        _write_srt_atomic(args.live_output, all_cues, best_effort=True)
         print("LIVE_UPDATED", flush=True)
     return 0
 

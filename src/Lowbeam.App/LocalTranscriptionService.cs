@@ -252,7 +252,11 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         }
     }
 
-    internal static async Task<bool> TryRunParakeetAsync(string wavePath, string outputSrtPath, CancellationToken cancellationToken)
+    internal static async Task<bool> TryRunParakeetAsync(
+        string wavePath,
+        string outputSrtPath,
+        CancellationToken cancellationToken,
+        GpuJobContext? gpuCtx = null)
     {
         try
         {
@@ -277,7 +281,14 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
                 return false;
             }
             LowerPriority(p);
-            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+            if (gpuCtx is not null)
+            {
+                gpuCtx.TrackProcess(p);
+            }
+            else
+            {
+                GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+            }
             try
             {
                 Task<string> outTask = p.StandardOutput.ReadToEndAsync(cancellationToken);
@@ -303,7 +314,14 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
                 {
                     TryKill(p);
                 }
-                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+                if (gpuCtx is not null)
+                {
+                    gpuCtx.UntrackProcess(p);
+                }
+                else
+                {
+                    GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+                }
             }
         }
         catch (OperationCanceledException)
@@ -602,12 +620,26 @@ internal sealed class LocalTranscriptionService
             {
                 usedParakeet = true;
                 progress?.Report(new("transcribing", 0.25, "Transcribing with Parakeet v3"));
-                transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
-                    "Parakeet v3 subtitles",
-                    Path.GetFileName(fullMediaPath),
-                    async (ctx, jobCt) => await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
-                        wavePath, workerOutputPath, jobCt),
-                    cancellationToken);
+                try
+                {
+                    transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
+                        "Parakeet v3 subtitles",
+                        Path.GetFileName(fullMediaPath),
+                        async (ctx, jobCt) =>
+                        {
+                            if (!await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
+                                wavePath, workerOutputPath, jobCt, ctx))
+                            {
+                                throw new InvalidOperationException("Parakeet v3 did not produce a valid transcript.");
+                            }
+                            return true;
+                        },
+                        cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    transcribed = false;
+                }
             }
 
             if (!transcribed)
@@ -744,12 +776,12 @@ internal sealed class LocalTranscriptionService
         }
 
         string cleanedPath = Path.Combine(jobDirectory, "mossformer_clean.wav");
-        return await GpuJobCoordinator.Shared.EnqueueAsync(
-            "Clean voices (MossFormer2)",
-            Path.GetFileName(wavePath),
-            async (ctx, jobCt) =>
-            {
-                try
+        try
+        {
+            return await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Clean voices (MossFormer2)",
+                Path.GetFileName(wavePath),
+                async (ctx, jobCt) =>
                 {
                     ProcessStartInfo psi = new()
                     {
@@ -769,7 +801,7 @@ internal sealed class LocalTranscriptionService
                     using Process p = new() { StartInfo = psi };
                     if (!p.Start())
                     {
-                        return null;
+                        throw new InvalidOperationException("Could not start MossFormer2.");
                     }
                     WhisperCppTranscriptionWorker.LowerPriority(p);
                     ctx.TrackProcess(p);
@@ -780,9 +812,11 @@ internal sealed class LocalTranscriptionService
                         await p.WaitForExitAsync(jobCt);
                         _ = await outTask;
                         _ = await errTask;
-                        return p.ExitCode == 0 && File.Exists(cleanedPath) && new FileInfo(cleanedPath).Length > 44
-                            ? cleanedPath
-                            : null;
+                        if (p.ExitCode != 0 || !File.Exists(cleanedPath) || new FileInfo(cleanedPath).Length <= 44)
+                        {
+                            throw new InvalidOperationException($"MossFormer2 exited with code {p.ExitCode}.");
+                        }
+                        return cleanedPath;
                     }
                     finally
                     {
@@ -792,17 +826,13 @@ internal sealed class LocalTranscriptionService
                         }
                         ctx.UntrackProcess(p);
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    return null;
-                }
-            },
-            cancellationToken);
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     private bool ShouldUseFasterWhisper(LocalTranscriptionOptions options) =>
@@ -821,12 +851,12 @@ internal sealed class LocalTranscriptionService
         CancellationToken cancellationToken,
         Action<string>? onPartial)
     {
-        return await GpuJobCoordinator.Shared.EnqueueAsync(
-            $"Whisper Large-v3 ({options.LanguageLabel})",
-            Path.GetFileName(wavePath),
-            async (ctx, jobCt) =>
-            {
-                try
+        try
+        {
+            return await GpuJobCoordinator.Shared.EnqueueAsync(
+                $"Whisper Large-v3 ({options.LanguageLabel})",
+                Path.GetFileName(wavePath),
+                async (ctx, jobCt) =>
                 {
                     string languageArg = options.Language switch
                     {
@@ -865,7 +895,7 @@ internal sealed class LocalTranscriptionService
                     using Process process = new() { StartInfo = psi };
                     if (!process.Start())
                     {
-                        return false;
+                        throw new InvalidOperationException("Could not start Whisper Large-v3.");
                     }
                     WhisperCppTranscriptionWorker.LowerPriority(process);
                     ctx.TrackProcess(process);
@@ -899,7 +929,7 @@ internal sealed class LocalTranscriptionService
                             WriteTextAtomically(outputSrtPath, cleaned);
                             return true;
                         }
-                        return false;
+                        throw new InvalidOperationException($"Whisper Large-v3 exited with code {process.ExitCode}.");
                     }
                     finally
                     {
@@ -909,17 +939,13 @@ internal sealed class LocalTranscriptionService
                         }
                         ctx.UntrackProcess(process);
                     }
-                }
-                catch (OperationCanceledException)
-                {
-                    throw;
-                }
-                catch
-                {
-                    return false;
-                }
-            },
-            cancellationToken);
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
     }
 
     /// <returns>How many stretches of the film still had no captions after a second try.</returns>

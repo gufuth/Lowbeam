@@ -283,7 +283,8 @@ internal static class Program
             ("LocalTranscriptionEngine and CleanAudio separate cache keys", LocalTranscriptionEngineAndCleanAudioSeparateCacheKeys),
             ("SingleInstanceBridge batches multi-select paths over named pipe", SingleInstanceBridgeBatchesMultiSelectOverPipe),
             ("App.xaml ComboBox template uses PART_Popup", AppXamlComboBoxTemplateUsesPartPopup),
-            ("MusicOffCacheFolder separates stem engines", MusicOffCacheFolderSeparatesStemEngines)
+            ("MusicOffCacheFolder separates stem engines", MusicOffCacheFolderSeparatesStemEngines),
+            ("SingleInstanceBridge rapid cancel and dispose has no ObjectDisposedException", SingleInstanceBridgeRapidCancelDisposeHasNoExceptions)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2615,4 +2616,49 @@ internal static class Program
             EnhanceCopyService.StemEngine = origEngine;
         }
     });
+
+    private static void SingleInstanceBridgeRapidCancelDisposeHasNoExceptions()
+    {
+        List<Exception> unobserved = [];
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, args) =>
+        {
+            lock (unobserved)
+            {
+                unobserved.Add(args.Exception);
+            }
+            args.SetObserved();
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+        try
+        {
+            for (int round = 0; round < 5; round++)
+            {
+                string id = Guid.NewGuid().ToString("N");
+                string mutexName = $@"Local\Lowbeam.Race.Mutex.{id}";
+                string pipeName = $"Lowbeam.Race.Pipe.{id}";
+                using SingleInstanceBridge bridge = new(mutexName, pipeName);
+                Require(bridge.TryAcquirePrimary(), "Expected race test bridge to acquire primary");
+                bridge.StartListening(_ => { }, burstWindowMs: 40);
+                for (int i = 0; i < 6; i++)
+                {
+                    SingleInstanceBridge.SendPaths([$"C:\\media\\clip_{i}.mp4"], pipeName, timeoutMs: 250);
+                }
+                bridge.ReleaseBurstWindow();
+                bridge.Dispose();
+            }
+            Thread.Sleep(100);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            lock (unobserved)
+            {
+                Require(unobserved.Count == 0,
+                    $"Unexpected unobserved task exceptions: {string.Join("; ", unobserved.Select(e => e.GetBaseException().Message))}");
+            }
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+    }
 }
