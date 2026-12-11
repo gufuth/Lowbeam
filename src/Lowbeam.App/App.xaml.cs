@@ -61,6 +61,10 @@ public partial class App : Application
                 "Lowbeam",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
+            if (MainWindow is null || !MainWindow.IsVisible)
+            {
+                Shutdown(1);
+            }
         };
         AppDomain.CurrentDomain.UnhandledException += (_, args) =>
             WriteCrashLog("app", args.ExceptionObject as Exception);
@@ -82,18 +86,26 @@ public partial class App : Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        InstallCrashHandlers();
-
         if (e.Args.Any(a => a.Equals("--register-shell", StringComparison.OrdinalIgnoreCase)))
         {
-            string? exe = Environment.ProcessPath;
-            if (!string.IsNullOrWhiteSpace(exe))
+            try
             {
-                new WindowsFileAssociationService().Register(exe);
+                string? exe = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(exe))
+                {
+                    new WindowsFileAssociationService().Register(exe);
+                }
+                Shutdown(0);
             }
-            Shutdown(0);
+            catch (Exception ex)
+            {
+                WriteCrashLog("register-shell", ex);
+                Shutdown(1);
+            }
             return;
         }
+
+        InstallCrashHandlers();
 
         StartupOptions options = ReadOptions(e.Args);
         if (options.PreviewPath is null)
@@ -108,13 +120,20 @@ public partial class App : Application
             if (launchPaths.Count > 0)
             {
                 _singleInstanceBridge = new SingleInstanceBridge();
-                if (!_singleInstanceBridge.TryAcquirePrimary())
+                if (_singleInstanceBridge.TryAcquirePrimary())
                 {
-                    SingleInstanceBridge.SendPaths(launchPaths);
+                    _singleInstanceBridge.StartListening(onBatch: null, burstWindowMs: 1200);
+                }
+                else
+                {
+                    bool sent = SingleInstanceBridge.SendPaths(launchPaths);
                     _singleInstanceBridge.Dispose();
                     _singleInstanceBridge = null;
-                    Shutdown(0);
-                    return;
+                    if (sent)
+                    {
+                        Shutdown(0);
+                        return;
+                    }
                 }
             }
         }
@@ -142,9 +161,18 @@ public partial class App : Application
         window.Show();
         if (options.PreviewPath is null)
         {
-            _singleInstanceBridge?.StartListening(
-                paths => _ = window.Dispatcher.InvokeAsync(() => _ = window.HandleExternalMediaBatchAsync(paths)),
-                burstWindowMs: 650);
+            _singleInstanceBridge?.AttachBatchHandler(paths =>
+                _ = window.Dispatcher.InvokeAsync(async () =>
+                {
+                    try
+                    {
+                        await window.HandleExternalMediaBatchAsync(paths);
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteCrashLog("external-batch", ex);
+                    }
+                }));
             return;
         }
 

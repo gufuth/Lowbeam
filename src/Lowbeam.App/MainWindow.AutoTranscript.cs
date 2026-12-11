@@ -255,6 +255,8 @@ public partial class MainWindow
 
         _ownedSubtitlePath = null;
         _subsGenerated = false;
+        ClearCachedTranscriptViews();
+        CancelTranscriptInlineEdit();
         ActionStatusText.Text = notice;
         _ = StartAutoTranscriptAsync(media, null, force: true, refresh: refresh);
     }

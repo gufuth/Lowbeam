@@ -75,7 +75,7 @@ public partial class MainWindow : Window
     private readonly bool _persistStartupQueue;
     private readonly bool _openLibraryOnStartup;
     private readonly bool _openHistoryOnStartup;
-    private readonly DateTime _startupUtc = DateTime.UtcNow;
+    private DateTime _loadedUtc = DateTime.UtcNow;
     private ProbeReport? _lastReport;
     private WorkspaceSessionState? _savedSession;
     private string? _ownedMediaPath;
@@ -451,6 +451,7 @@ public partial class MainWindow : Window
         {
             await RefreshAsync();
         }
+        _loadedUtc = DateTime.UtcNow;
     }
 
     private void MainWindow_Closed(object? sender, EventArgs e)
@@ -459,6 +460,8 @@ public partial class MainWindow : Window
         _refreshTimer.Stop();
         _playheadTimer.Stop();
         _heatmapCts?.Cancel();
+        _soundWaveformCts?.Cancel();
+        _manualTranslateCts?.Cancel();
         _sceneGenerationCancellation?.Cancel();
         _enhancedPreviewCancellation?.Cancel();
         _similarityScanCancellation?.Cancel();
@@ -1330,7 +1333,14 @@ public partial class MainWindow : Window
                 new WhisperCppTranscriptionWorker());
             LocalTranscriptionResult result = await service.GenerateAsync(
                 mediaPath,
-                new LocalTranscriptionOptions(_transcriptionLanguage, RemoveMusic: _subsIgnoreMusic, RelaxedSpeechFiltering: _subsCatchQuiet),
+                new LocalTranscriptionOptions(
+                    _transcriptionLanguage,
+                    RemoveMusic: _subsIgnoreMusic || !_stemMusicOn,
+                    CleanAudio: _liveNoiseReduction,
+                    RelaxedSpeechFiltering: _subsCatchQuiet,
+                    SoundCaptions: _soundCuesEnabled,
+                    TranslateToEnglishFlag: _translateToEnglish,
+                    Engine: _subEngine),
                 progress,
                 _transcriptionCancellation.Token);
             if (_ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true)
@@ -1750,6 +1760,8 @@ public partial class MainWindow : Window
         TranscriptCountText.Text = "No text loaded";
         TranscriptStatusText.Text = status;
         ClearCachedTranscriptViews();
+        CancelTranscriptInlineEdit();
+        _manualTranslateCts?.Cancel();
         RefreshTranscriptViews();
         UpdateTranscriptSelectionUi();
     }
@@ -4009,7 +4021,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        bool withinStartupBurst = (DateTime.UtcNow - _startupUtc).TotalSeconds < 2.5 &&
+        bool withinStartupBurst = (DateTime.UtcNow - _loadedUtc).TotalSeconds < 6.0 &&
             _startupMediaPath is not null &&
             File.Exists(_startupMediaPath);
 
@@ -4406,6 +4418,7 @@ public partial class MainWindow : Window
             else
             {
                 File.WriteAllText(TimelineHeatmapOffFlag, "off");
+                _heatmapCts?.Cancel();
                 _timelineHeatmapPeaks = [];
                 RenderTimelineHeatmap(0);
             }
@@ -4422,7 +4435,7 @@ public partial class MainWindow : Window
             if (!File.Exists(confPath))
             {
                 File.WriteAllText(confPath,
-                    "# Optional Lowbeam mpv overrides (key=value, one per line; restarts on next file/launch)\n" +
+                    "# Optional Lowbeam mpv overrides (key=value, one per line; applies on next launch)\n" +
                     "# Example:\n" +
                     "# deband=yes\n" +
                     "# sub-font-size=44\n");
@@ -4459,14 +4472,19 @@ public partial class MainWindow : Window
     private async Task LoadTimelineHeatmapAsync(string mediaPath, int generation)
     {
         _heatmapCts?.Cancel();
-        _heatmapCts?.Dispose();
-        _heatmapCts = new CancellationTokenSource();
-        CancellationToken ct = _heatmapCts.Token;
+        CancellationTokenSource myCts = new();
+        _heatmapCts = myCts;
+        CancellationToken ct = myCts.Token;
         _timelineHeatmapPeaks = [];
         RenderTimelineHeatmap(0);
 
         if (!_showTimelineHeatmap || !File.Exists(mediaPath))
         {
+            if (ReferenceEquals(_heatmapCts, myCts))
+            {
+                _heatmapCts = null;
+            }
+            myCts.Dispose();
             return;
         }
 
@@ -4483,6 +4501,14 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException) { }
         catch { }
+        finally
+        {
+            if (ReferenceEquals(_heatmapCts, myCts))
+            {
+                _heatmapCts = null;
+            }
+            myCts.Dispose();
+        }
     }
 
     private void RenderTimelineHeatmap(double progressFraction)

@@ -280,7 +280,7 @@ def main() -> int:
         if args.language == "bilingual_en_es":
             det_lang = getattr(info, "language", "")
             det_prob = float(getattr(info, "language_probability", 1.0))
-            if det_lang not in ("en", "es") and det_prob < 0.75:
+            if det_lang not in ("en", "es") or det_prob < 0.75:
                 es_segs, _ = _transcribe_chunk(model, chunk, "es", args.quiet)
                 en_segs, _ = _transcribe_chunk(model, chunk, "en", args.quiet)
                 segs = es_segs if _mean_logprob(es_segs) >= _mean_logprob(en_segs) else en_segs

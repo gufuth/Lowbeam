@@ -357,7 +357,10 @@ public partial class MainWindow
             TryPersistSession(force: true);
             ActionStatusText.Text = restoreIntent is null ? "" : restoreMissed ? "Opened, but could not return to the exact spot" : "Picked up where you left off";
             _ = ShowAudioStageAsync(mediaPath, generation);
-            _ = LoadTimelineHeatmapAsync(mediaPath, generation);
+            if (!_audioOnly && _activeMode != AppMode.Sound)
+            {
+                _ = LoadTimelineHeatmapAsync(mediaPath, generation);
+            }
             if (_audioOnly || _activeMode == AppMode.Sound)
             {
                 _ = LoadSoundStageForMediaAsync(mediaPath);

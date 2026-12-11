@@ -281,7 +281,9 @@ internal static class Program
             ("PictureBlendService blends original and restored at 0 50 and 100 percent", PictureBlendServiceBlendsCorrectly),
             ("MpvEngine ParseUserConf filters comments blanks and unsafe keys", MpvEngineParseUserConfWorks),
             ("LocalTranscriptionEngine and CleanAudio separate cache keys", LocalTranscriptionEngineAndCleanAudioSeparateCacheKeys),
-            ("SingleInstanceBridge batches multi-select paths over named pipe", SingleInstanceBridgeBatchesMultiSelectOverPipe)
+            ("SingleInstanceBridge batches multi-select paths over named pipe", SingleInstanceBridgeBatchesMultiSelectOverPipe),
+            ("App.xaml ComboBox template uses PART_Popup", AppXamlComboBoxTemplateUsesPartPopup),
+            ("MusicOffCacheFolder separates stem engines", MusicOffCacheFolderSeparatesStemEngines)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -851,10 +853,19 @@ internal static class Program
         Require(service.Register(executable).State == WindowsAssociationState.Registered,
             "registration repair did not restore the exact command");
 
+        store.Write(
+            @"Software\Classes\SystemFileAssociations\.mp4\shell\LowbeamOpen\command",
+            string.Empty,
+            "broken");
+        Require(service.Inspect(executable).State == WindowsAssociationState.NeedsRepair,
+            "changed SystemFileAssociations LowbeamOpen command was not reported as repairable");
+        Require(service.Register(executable).State == WindowsAssociationState.Registered,
+            "registration repair did not restore SystemFileAssociations LowbeamOpen command");
+
         WindowsAssociationStatus removed = service.Unregister(executable);
         Require(removed.State == WindowsAssociationState.NotRegistered,
             "owned Open with registration was not removed cleanly");
-        Require(notifications == 3, "registration, repair and removal did not each notify Windows");
+        Require(notifications == 4, "registration, repairs and removal did not each notify Windows");
         Require(!store.KeyExists(@"Software\Classes\Lowbeam.Media"),
             "owned ProgID remained after removal");
         Require(!store.KeyExists(@"Software\Classes\SystemFileAssociations\.mp4\shell\LowbeamOpen"),
@@ -1749,6 +1760,11 @@ internal static class Program
             "expected dotted, paren, and bold numbered lines without thought tags to parse");
         Require(fmtParsed[0] == "Hello there" && fmtParsed[1] == "Good evening" && fmtParsed[2] == "See you soon",
             "unexpected parsed values for Gemma numbered variants");
+
+        string bareDigitLine = "[1] Yes\n2024 was great\n[2] Indeed";
+        Require(LocalLlmTranslationService.TryParseNumberedTranslations(bareDigitLine, 2, out List<string> bareParsed),
+            "bare leading year digits must not be parsed as a numbered cue");
+        Require(bareParsed[0] == "Yes" && bareParsed[1] == "Indeed", "unexpected values when bare digit line present");
     }
 
     private static void TranscriptionCacheKeySeparatesMusicRemovalAndTranslation() => WithTestRoot(root =>
@@ -2547,11 +2563,7 @@ internal static class Program
 
         using ManualResetEventSlim gotBatch = new(false);
         IReadOnlyList<string>? received = null;
-        primary.StartListening(batch =>
-        {
-            received = batch;
-            gotBatch.Set();
-        }, burstWindowMs: 350);
+        primary.StartListening(onBatch: null, burstWindowMs: 450);
 
         using SingleInstanceBridge secondary = new(mutexName, pipeName);
         Require(!secondary.TryAcquirePrimary(), "Expected secondary test bridge to detect primary");
@@ -2559,13 +2571,48 @@ internal static class Program
         Thread.Sleep(30);
         Require(SingleInstanceBridge.SendPaths([@"C:\media\c.mp4"], pipeName), "Second pipe send failed");
 
+        Thread.Sleep(260);
+        primary.AttachBatchHandler(batch =>
+        {
+            received = batch;
+            gotBatch.Set();
+        });
+
         Require(gotBatch.Wait(3000), "Timed out waiting for multi-select batch");
         Require(received is not null && received.Count == 3, $"Expected 3 batched paths, got {received?.Count ?? 0}");
         Require(received![0] == @"C:\media\a.mp4" && received[1] == @"C:\media\b.mp4" && received[2] == @"C:\media\c.mp4",
             "Batched paths arrived out of order or corrupted");
 
-        Thread.Sleep(450);
+        Thread.Sleep(550);
         using SingleInstanceBridge nextWindow = new(mutexName, pipeName);
         Require(nextWindow.TryAcquirePrimary(), "Expected new instance to acquire primary after burst window expires");
     }
+
+    private static void AppXamlComboBoxTemplateUsesPartPopup()
+    {
+        string appXaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "App.xaml"));
+        Require(appXaml.Contains("x:Name=\"PART_Popup\"", StringComparison.Ordinal),
+            "App.xaml ComboBox ControlTemplate must name its Popup PART_Popup");
+        Require(!appXaml.Contains("Popup x:Name=\"Popup\"", StringComparison.Ordinal),
+            "App.xaml ComboBox ControlTemplate must not use non-standard x:Name=\"Popup\"");
+    }
+
+    private static void MusicOffCacheFolderSeparatesStemEngines() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "song.mp4", [1, 2, 3, 4]);
+        string origEngine = EnhanceCopyService.StemEngine;
+        try
+        {
+            EnhanceCopyService.StemEngine = "sub_roformer";
+            string subDir = EnhanceCopyService.MusicOffCacheFolder(media);
+            EnhanceCopyService.StemEngine = "sc_former";
+            string scDir = EnhanceCopyService.MusicOffCacheFolder(media);
+            Require(!string.Equals(subDir, scDir, StringComparison.OrdinalIgnoreCase),
+                "MusicOffCacheFolder must separate sub_roformer and sc_former caches");
+        }
+        finally
+        {
+            EnhanceCopyService.StemEngine = origEngine;
+        }
+    });
 }

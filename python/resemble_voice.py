@@ -116,24 +116,73 @@ def main() -> int:
         audio_np, sr = sf.read(work_in, dtype="float32", always_2d=False)
         if audio_np.ndim > 1:
             audio_np = audio_np.mean(axis=1)
-        dwav = torch.from_numpy(audio_np)
 
-        with torch.inference_mode():
-            if args.denoise_only:
-                hwav, new_sr = denoise(dwav, sr, device=device, run_dir=run_dir)
-            else:
-                hwav, new_sr = enhance(
-                    dwav,
-                    sr,
-                    device=device,
-                    nfe=args.nfe,
-                    solver=args.solver,
-                    lambd=0.9,
-                    tau=0.5,
-                    run_dir=run_dir,
-                )
+        # Chunked 30s inference with 0.5s crossfade overlap-add so long files never OOM CUDA VRAM.
+        chunk_sec = 30.0
+        overlap_sec = 0.5
+        chunk_len = int(chunk_sec * sr)
+        overlap_len = int(overlap_sec * sr)
+        step_len = max(1, chunk_len - overlap_len)
+        total_len = len(audio_np)
 
-        hwav_np = hwav.detach().cpu().numpy()
+        def _run_chunk(chunk_arr: np.ndarray) -> tuple[np.ndarray, int]:
+            dwav = torch.from_numpy(chunk_arr)
+            with torch.inference_mode():
+                if args.denoise_only:
+                    hwav, out_sr = denoise(dwav, sr, device=device, run_dir=run_dir)
+                else:
+                    hwav, out_sr = enhance(
+                        dwav,
+                        sr,
+                        device=device,
+                        nfe=args.nfe,
+                        solver=args.solver,
+                        lambd=0.9,
+                        tau=0.5,
+                        run_dir=run_dir,
+                    )
+            return hwav.detach().cpu().numpy(), int(out_sr)
+
+        if total_len <= chunk_len:
+            hwav_np, new_sr = _run_chunk(audio_np)
+        else:
+            starts = list(range(0, total_len, step_len))
+            new_sr = sr
+            out_acc = None
+            wt_acc = None
+            for idx, s_idx in enumerate(starts):
+                e_idx = min(total_len, s_idx + chunk_len)
+                seg_out, seg_sr = _run_chunk(audio_np[s_idx:e_idx])
+                if out_acc is None:
+                    new_sr = seg_sr
+                    scale = float(new_sr) / float(sr)
+                    est_total = int(round(total_len * scale)) + seg_sr
+                    out_acc = np.zeros(est_total, dtype=np.float32)
+                    wt_acc = np.zeros(est_total, dtype=np.float32)
+                scale = float(new_sr) / float(sr)
+                out_s = int(round(s_idx * scale))
+                out_e = out_s + len(seg_out)
+                if out_e > len(out_acc):
+                    pad = out_e - len(out_acc)
+                    out_acc = np.pad(out_acc, (0, pad))
+                    wt_acc = np.pad(wt_acc, (0, pad))
+                w = np.ones(len(seg_out), dtype=np.float32)
+                ov_out = min(int(round(overlap_sec * new_sr)), len(seg_out) // 3)
+                if ov_out > 0:
+                    fade = np.linspace(0.0, 1.0, ov_out, dtype=np.float32)
+                    if idx > 0:
+                        w[:ov_out] *= fade
+                    if e_idx < total_len:
+                        w[-ov_out:] *= (1.0 - fade)
+                out_acc[out_s:out_e] += seg_out * w
+                wt_acc[out_s:out_e] += w
+                pct = min(80, 30 + int(((idx + 1) / len(starts)) * 50))
+                print(f"PROGRESS {pct}", flush=True)
+            target_out_len = int(round(total_len * (float(new_sr) / float(sr))))
+            mask = wt_acc[:target_out_len] > 1e-6
+            hwav_np = np.zeros(target_out_len, dtype=np.float32)
+            hwav_np[mask] = out_acc[:target_out_len][mask] / wt_acc[:target_out_len][mask]
+
         if mix < 0.999:
             dry_np = audio_np
             if int(new_sr) != sr:
@@ -153,20 +202,49 @@ def main() -> int:
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         if is_video:
             tmp_out = out_path + ".part.mp4"
-            mux = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
-            if args.start > 0:
-                mux.extend(["-ss", f"{args.start:.3f}"])
-            mux.extend(["-i", inp])
-            if args.duration > 0:
-                mux.extend(["-t", f"{args.duration:.3f}"])
-            mux.extend([
-                "-i", wav_out,
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
-                tmp_out,
-            ])
-            subprocess.run(mux, check=True)
-            shutil.move(tmp_out, out_path)
+            in_ext = os.path.splitext(inp)[1].lower()
+            can_stream_copy = in_ext in (".mp4", ".mov", ".m4v") and args.start <= 0
+            try:
+                def _build_mux(reencode_video: bool) -> list[str]:
+                    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                    if reencode_video:
+                        cmd.extend(["-i", inp])
+                        if args.start > 0:
+                            cmd.extend(["-ss", f"{args.start:.3f}"])
+                        if args.duration > 0:
+                            cmd.extend(["-t", f"{args.duration:.3f}"])
+                        cmd.extend([
+                            "-i", wav_out,
+                            "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "libx264", "-crf", "18", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart",
+                            tmp_out,
+                        ])
+                    else:
+                        cmd.extend([
+                            "-i", inp,
+                            "-i", wav_out,
+                            "-map", "0:v:0", "-map", "1:a:0",
+                            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest",
+                            "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
+                            tmp_out,
+                        ])
+                        if args.duration > 0:
+                            cmd.insert(cmd.index("-i", 4), "-t")
+                            cmd.insert(cmd.index("-i", 5), f"{args.duration:.3f}")
+                    return cmd
+
+                try:
+                    subprocess.run(_build_mux(reencode_video=not can_stream_copy), check=True)
+                except subprocess.CalledProcessError:
+                    if can_stream_copy:
+                        subprocess.run(_build_mux(reencode_video=True), check=True)
+                    else:
+                        raise
+                shutil.move(tmp_out, out_path)
+            finally:
+                if os.path.exists(tmp_out):
+                    os.remove(tmp_out)
         else:
             if out_path.lower().endswith(".wav"):
                 shutil.copy2(wav_out, out_path)

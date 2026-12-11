@@ -97,7 +97,8 @@ internal sealed class WindowsFileAssociationService
             _store.KeyExists(RegisteredCapabilitiesPath) ||
             _store.Read(RegisteredApplicationsPath, ApplicationRegistryName) is not null ||
             AdmittedExtensions.Any(extension =>
-                _store.Read($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId) is not null);
+                _store.Read($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId) is not null ||
+                _store.KeyExists($@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen"));
         if (!anyOwnedState)
         {
             return new(
@@ -120,7 +121,10 @@ internal sealed class WindowsFileAssociationService
             AdmittedExtensions.All(extension =>
                 _store.Read($@"{applicationRoot}\SupportedTypes", extension) == string.Empty &&
                 _store.Read($@"{RegisteredCapabilitiesPath}\FileAssociations", extension) == ProgId &&
-                _store.Read($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId) == string.Empty);
+                _store.Read($@"{ClassesRoot}\{extension}\OpenWithProgids", ProgId) == string.Empty &&
+                _store.Read($@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen", string.Empty) == "Open with Lowbeam" &&
+                _store.Read($@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen", "MultiSelectModel") == "Player" &&
+                _store.Read($@"{ClassesRoot}\SystemFileAssociations\{extension}\shell\LowbeamOpen\command", string.Empty) == command);
 
         return complete
             ? new(

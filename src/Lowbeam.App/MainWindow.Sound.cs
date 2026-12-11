@@ -62,17 +62,39 @@ public partial class MainWindow
         if (!string.Equals(_waveformLoadedForPath, mediaPath, StringComparison.OrdinalIgnoreCase))
         {
             _waveformLoadedForPath = mediaPath;
-            _translatedSrtCacheText = null;
-            _translatedSrtCacheMedia = null;
-            _showingEnglishTranslation = false;
+            if (!string.Equals(_translatedSrtCacheMedia, mediaPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _translatedSrtCacheText = null;
+                _translatedSrtCacheMedia = null;
+                _showingEnglishTranslation = false;
+            }
             _speakerLabelsEnabled = _speakerSegmentsByMedia.ContainsKey(mediaPath);
             SoundSpeakerLabelsToggle.IsChecked = _speakerLabelsEnabled;
             SoundSummaryCard.Visibility = Visibility.Collapsed;
             SoundWaveform.SetPeaks([]);
-            double[] peaks = await WaveformService.ExtractPeaksAsync(mediaPath, 220);
-            if (string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
+
+            _soundWaveformCts?.Cancel();
+            CancellationTokenSource waveCts = new();
+            _soundWaveformCts = waveCts;
+            try
             {
-                SoundWaveform.SetPeaks(peaks);
+                double[] peaks = await WaveformService.ExtractPeaksAsync(mediaPath, 220, waveCts.Token);
+                if (!waveCts.IsCancellationRequested &&
+                    string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    SoundWaveform.SetPeaks(peaks);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                if (ReferenceEquals(_soundWaveformCts, waveCts))
+                {
+                    _soundWaveformCts = null;
+                }
+                waveCts.Dispose();
             }
             if (_skipSilenceEnabled && !_silencesByMedia.ContainsKey(mediaPath))
             {
@@ -247,12 +269,16 @@ public partial class MainWindow
             string badge = string.IsNullOrWhiteSpace(spk) ? string.Empty : $"[{spk}] ";
             string mainText = cue.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
             string secondary = string.Empty;
-            if (showBoth && nativeDoc is not null && i < nativeDoc.Cues.Count)
+            if (showBoth && nativeDoc is not null)
             {
-                string orig = nativeDoc.Cues[i].Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
-                if (!string.Equals(orig, mainText, StringComparison.Ordinal))
+                TimedTextCue? matched = FindMatchingCueByTime(nativeDoc.Cues, cue);
+                if (matched is not null)
                 {
-                    secondary = orig;
+                    string orig = matched.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                    if (!string.Equals(orig, mainText, StringComparison.Ordinal))
+                    {
+                        secondary = orig;
+                    }
                 }
             }
 
@@ -305,6 +331,10 @@ public partial class MainWindow
         ActionStatusText.Text = _liveNoiseReduction
             ? "Live background noise reduction ON."
             : "Live background noise reduction OFF.";
+        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
+        }
     }
 
     private void WatchStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -330,9 +360,48 @@ public partial class MainWindow
         EnhanceCopyService.ResembleChainMossFormer = SoundResembleChainToggle.IsChecked == true;
     }
 
-    private void SoundResemble_Click(object sender, RoutedEventArgs e)
+    private async void SoundResemble_Click(object sender, RoutedEventArgs e)
     {
-        Enh_Click(EnhResembleButton, new RoutedEventArgs());
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open an audio or video file first.", null);
+            return;
+        }
+        EnhanceTool? tool = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "resemble");
+        if (tool is null)
+        {
+            return;
+        }
+        if (EnhanceCopyService.WhyNot(tool) is { } reason)
+        {
+            ShowToast(reason, null);
+            return;
+        }
+
+        SoundResembleBtn.IsEnabled = false;
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+            string outPath = await EnhanceCopyService.CreateAsync(
+                tool, media, 0, 0, ffmpeg,
+                msg => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
+                CancellationToken.None);
+            RememberCopy(outPath, tool.Label);
+            ShowToast($"Saved Resemble AI copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Resemble AI restore failed: {ex.Message}", null);
+        }
+        finally
+        {
+            SoundResembleBtn.IsEnabled = true;
+        }
     }
 
     private async void SoundMossFormer_Click(object sender, RoutedEventArgs e)
@@ -571,8 +640,37 @@ public partial class MainWindow
         ActionStatusText.Text = _engine.AutoLevelVolume ? "Auto-Level Volume on" : "Auto-Level Volume off";
     }
 
+    private CancellationTokenSource? _soundWaveformCts;
+    private CancellationTokenSource? _manualTranslateCts;
+
+    private static TimedTextCue? FindMatchingCueByTime(IReadOnlyList<TimedTextCue> candidates, TimedTextCue target)
+    {
+        foreach (TimedTextCue c in candidates)
+        {
+            if (c.StartMilliseconds == target.StartMilliseconds && c.EndMilliseconds == target.EndMilliseconds)
+            {
+                return c;
+            }
+        }
+
+        TimedTextCue? best = null;
+        long bestDelta = long.MaxValue;
+        foreach (TimedTextCue c in candidates)
+        {
+            bool overlaps = c.StartMilliseconds < target.EndMilliseconds && c.EndMilliseconds > target.StartMilliseconds;
+            long delta = Math.Abs(c.StartMilliseconds - target.StartMilliseconds);
+            if ((overlaps || delta <= 450) && delta < bestDelta)
+            {
+                bestDelta = delta;
+                best = c;
+            }
+        }
+        return best;
+    }
+
     private void SoundTranscriptOriginal_Click(object sender, RoutedEventArgs e)
     {
+        CancelTranscriptInlineEdit();
         _transcriptViewMode = TranscriptViewMode.Original;
         _showingEnglishTranslation = false;
         if (_nativeTranscriptDoc is { SourcePath: { } nativePath } && File.Exists(nativePath))
@@ -614,6 +712,7 @@ public partial class MainWindow
 
     private async Task EnsureTranslationLoadedAsync(TranscriptViewMode targetMode)
     {
+        CancelTranscriptInlineEdit();
         if (_ownedMediaPath is not { } media)
         {
             ShowToast("Open a video or audio file first.", null);
@@ -627,41 +726,71 @@ public partial class MainWindow
             return;
         }
 
-        if (_translatedTranscriptDoc is null &&
-            (_translatedSrtCacheText is null || !string.Equals(_translatedSrtCacheMedia, media, StringComparison.OrdinalIgnoreCase)))
+        _manualTranslateCts?.Cancel();
+        CancellationTokenSource translateCts = new();
+        _manualTranslateCts = translateCts;
+        CancellationToken ct = translateCts.Token;
+
+        try
         {
-            try
+            if (_translatedTranscriptDoc is null &&
+                (_translatedSrtCacheText is null || !string.Equals(_translatedSrtCacheMedia, media, StringComparison.OrdinalIgnoreCase)))
             {
-                string rawSrt = string.Join("\n\n", sourceDoc.Cues.Select((c, idx) =>
-                    $"{idx + 1}\n{TimeSpan.FromMilliseconds(c.StartMilliseconds):hh\\:mm\\:ss\\,fff} --> {TimeSpan.FromMilliseconds(c.EndMilliseconds):hh\\:mm\\:ss\\,fff}\n{c.Text}"));
-                _translatedSrtCacheText = await LocalLlmTranslationService.TranslateSrtAsync(
-                    rawSrt,
-                    Path.GetFileName(media),
-                    (_, msg) => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
-                    CancellationToken.None);
-                _translatedSrtCacheMedia = media;
-                string translatedPath = WriteTranslatedSidecarSrt(media, _translatedSrtCacheText);
-                _translatedTranscriptDoc = TimedTextService.Load(translatedPath);
+                try
+                {
+                    string rawSrt = string.Join("\n\n", sourceDoc.Cues.Select((c, idx) =>
+                        $"{idx + 1}\n{TimeSpan.FromMilliseconds(c.StartMilliseconds):hh\\:mm\\:ss\\,fff} --> {TimeSpan.FromMilliseconds(c.EndMilliseconds):hh\\:mm\\:ss\\,fff}\n{c.Text}"));
+                    string translated = await LocalLlmTranslationService.TranslateSrtAsync(
+                        rawSrt,
+                        Path.GetFileName(media),
+                        (_, msg) => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
+                        ct);
+                    if (ct.IsCancellationRequested || !string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+                    _translatedSrtCacheText = translated;
+                    _translatedSrtCacheMedia = media;
+                    string translatedPath = WriteTranslatedSidecarSrt(media, translated);
+                    _translatedTranscriptDoc = TimedTextService.Load(translatedPath);
+                }
+                catch (OperationCanceledException)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    ShowToast($"Translation failed: {ex.Message}", null);
+                    return;
+                }
             }
-            catch (Exception ex)
+
+            if (ct.IsCancellationRequested || !string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
             {
-                ShowToast($"Translation failed: {ex.Message}", null);
                 return;
             }
-        }
 
-        if (targetMode != TranscriptViewMode.Original &&
-            _translatedTranscriptDoc is { SourcePath: { } engPath } &&
-            File.Exists(engPath))
+            if (targetMode != TranscriptViewMode.Original &&
+                _translatedTranscriptDoc is { SourcePath: { } engPath } &&
+                File.Exists(engPath))
+            {
+                _ownedSubtitlePath = engPath;
+                _engine?.ReloadSubtitle(engPath);
+            }
+
+            _transcriptViewMode = targetMode;
+            _showingEnglishTranslation = targetMode != TranscriptViewMode.Original;
+            UpdateSoundLangBadge();
+            RefreshTranscriptViews();
+        }
+        finally
         {
-            _ownedSubtitlePath = engPath;
-            _engine?.ReloadSubtitle(engPath);
+            if (ReferenceEquals(_manualTranslateCts, translateCts))
+            {
+                _manualTranslateCts = null;
+            }
+            translateCts.Dispose();
         }
-
-        _transcriptViewMode = targetMode;
-        _showingEnglishTranslation = targetMode != TranscriptViewMode.Original;
-        UpdateSoundLangBadge();
-        RefreshTranscriptViews();
     }
 
     private void WatchTextFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshTranscriptViews();
@@ -700,13 +829,28 @@ public partial class MainWindow
 
     private int _editingCueIndex = -1;
 
+    private void WatchTranscriptTabList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        DependencyObject? dep = e.OriginalSource as DependencyObject;
+        while (dep is not null && dep is not ListBoxItem)
+        {
+            dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
+        }
+        if (dep is ListBoxItem item)
+        {
+            item.IsSelected = true;
+        }
+    }
+
     private void TranscriptEditMenuItem_Click(object sender, RoutedEventArgs e)
     {
         if (WatchTranscriptTabList.SelectedItem is not SoundCueRow row)
         {
             return;
         }
-        TimedTextDocument? doc = _transcriptViewMode == TranscriptViewMode.English
+        bool isEnglishView = _transcriptViewMode is TranscriptViewMode.English or TranscriptViewMode.Both &&
+            _translatedTranscriptDoc is not null;
+        TimedTextDocument? doc = isEnglishView
             ? _translatedTranscriptDoc
             : (_nativeTranscriptDoc ?? _transcriptDocument);
         if (doc is null)
@@ -769,7 +913,8 @@ public partial class MainWindow
             return;
         }
 
-        bool isEnglishView = _transcriptViewMode == TranscriptViewMode.English && _translatedTranscriptDoc is not null;
+        bool isEnglishView = _transcriptViewMode is TranscriptViewMode.English or TranscriptViewMode.Both &&
+            _translatedTranscriptDoc is not null;
         TimedTextDocument? targetDoc = isEnglishView ? _translatedTranscriptDoc : (_nativeTranscriptDoc ?? _transcriptDocument);
         if (targetDoc is null || idx >= targetDoc.Cues.Count)
         {
@@ -778,7 +923,40 @@ public partial class MainWindow
 
         List<TimedTextCue> cues = targetDoc.Cues.ToList();
         cues[idx] = cues[idx] with { Text = updated };
+        string? savePath = !string.IsNullOrWhiteSpace(targetDoc.SourcePath) && File.Exists(targetDoc.SourcePath)
+            ? targetDoc.SourcePath
+            : _ownedSubtitlePath;
+        bool isVtt = targetDoc.Format == TimedTextFormat.WebVtt ||
+            (savePath?.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) == true);
+        string formattedText = isVtt
+            ? "WEBVTT\r\n\r\n" + string.Join("\r\n\r\n", cues.Select(c =>
+                $"{FormatVttTimeLocal(c.StartMilliseconds)} --> {FormatVttTimeLocal(c.EndMilliseconds)}\r\n{c.Text}"))
+            : string.Join("\r\n\r\n", cues.Select((c, n) =>
+                $"{n + 1}\r\n{FormatSrtTimeLocal(c.StartMilliseconds)} --> {FormatSrtTimeLocal(c.EndMilliseconds)}\r\n{c.Text}"));
+
+        if (isEnglishView)
+        {
+            _translatedSrtCacheText = formattedText;
+        }
+
         TimedTextDocument newDoc = targetDoc with { Cues = cues };
+        if (!string.IsNullOrWhiteSpace(savePath) && File.Exists(savePath))
+        {
+            try
+            {
+                string tmp = savePath + ".edit.tmp";
+                File.WriteAllText(tmp, formattedText + "\r\n", new System.Text.UTF8Encoding(false));
+                File.Move(tmp, savePath, overwrite: true);
+                newDoc = TimedTextService.Load(savePath);
+                if (isEnglishView == (_transcriptViewMode != TranscriptViewMode.Original))
+                {
+                    _engine?.ReloadSubtitle(savePath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
+            {
+            }
+        }
 
         if (isEnglishView)
         {
@@ -793,25 +971,14 @@ public partial class MainWindow
             _transcriptDocument = newDoc;
         }
 
-        string srtText = string.Join("\r\n\r\n", cues.Select((c, n) =>
-            $"{n + 1}\r\n{FormatSrtTimeLocal(c.StartMilliseconds)} --> {FormatSrtTimeLocal(c.EndMilliseconds)}\r\n{c.Text}"));
-        if (isEnglishView)
-        {
-            _translatedSrtCacheText = srtText;
-        }
-
-        if (!string.IsNullOrWhiteSpace(_ownedSubtitlePath) && File.Exists(_ownedSubtitlePath))
-        {
-            try
-            {
-                File.WriteAllText(_ownedSubtitlePath, srtText + "\r\n", new System.Text.UTF8Encoding(false));
-                _engine?.ReloadSubtitle(_ownedSubtitlePath);
-            }
-            catch (IOException) { }
-        }
-
         RefreshTranscriptViews();
         ActionStatusText.Text = "Saved subtitle edit";
+    }
+
+    private static string FormatVttTimeLocal(long ms)
+    {
+        TimeSpan t = TimeSpan.FromMilliseconds(Math.Max(0, ms));
+        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}.{t.Milliseconds:000}";
     }
 
     private static string FormatSrtTimeLocal(long ms)

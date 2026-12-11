@@ -138,6 +138,10 @@ public partial class MainWindow
         }
 
         _engine.VoiceAmount = PicVoices.Value;
+        if (SoundInspectorVoicesSlider is not null && Math.Abs(SoundInspectorVoicesSlider.Value - PicVoices.Value) > 0.5)
+        {
+            SoundInspectorVoicesSlider.Value = PicVoices.Value;
+        }
     }
 
     private void PicRtx_Click(object sender, RoutedEventArgs e)

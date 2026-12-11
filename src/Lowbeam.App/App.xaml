@@ -142,20 +142,24 @@
                                                 <Setter TargetName="Box" Property="BorderBrush" Value="#E6BC6A" />
                                                 <Setter TargetName="Arrow" Property="Stroke" Value="#E6BC6A" />
                                             </Trigger>
+                                            <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=ComboBox}}" Value="True">
+                                                <Setter TargetName="Box" Property="BorderBrush" Value="#E6BC6A" />
+                                            </DataTrigger>
                                         </ControlTemplate.Triggers>
                                     </ControlTemplate>
                                 </ToggleButton.Template>
                             </ToggleButton>
-                            <ContentPresenter x:Name="ContentSite"
-                                              IsHitTestVisible="False"
-                                              Content="{TemplateBinding SelectionBoxItem}"
-                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
-                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
-                                              Margin="11,0,30,0"
-                                              VerticalAlignment="Center"
-                                              HorizontalAlignment="Left"
-                                              TextElement.Foreground="#F3F4F6" />
-                            <Popup x:Name="Popup"
+                            <Grid Margin="11,0,30,0" ClipToBounds="True" IsHitTestVisible="False">
+                                <ContentPresenter x:Name="ContentSite"
+                                                  IsHitTestVisible="False"
+                                                  Content="{TemplateBinding SelectionBoxItem}"
+                                                  ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                                  ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                                  VerticalAlignment="Center"
+                                                  HorizontalAlignment="Left"
+                                                  TextElement.Foreground="#F3F4F6" />
+                            </Grid>
+                            <Popup x:Name="PART_Popup"
                                    Placement="Bottom"
                                    VerticalOffset="4"
                                    IsOpen="{TemplateBinding IsDropDownOpen}"

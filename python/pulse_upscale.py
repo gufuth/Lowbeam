@@ -50,15 +50,30 @@ def _upscale_tile(sess, in_name: str, out_name: str, rgb_chw: np.ndarray, tile: 
 
 
 def _process_one(sess, in_name: str, out_name: str, in_path: str, out_path: str, tile: int) -> None:
-    bgr = cv2.imread(in_path, cv2.IMREAD_COLOR)
-    if bgr is None:
+    raw = cv2.imread(in_path, cv2.IMREAD_UNCHANGED)
+    if raw is None:
         raise RuntimeError(f"Could not read image: {in_path}")
+    alpha = None
+    if raw.ndim == 2:
+        bgr = cv2.cvtColor(raw, cv2.COLOR_GRAY2BGR)
+    elif raw.shape[2] == 4:
+        bgr = raw[:, :, :3]
+        alpha = raw[:, :, 3]
+    else:
+        bgr = raw[:, :, :3]
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
     chw = np.ascontiguousarray(np.transpose(rgb, (2, 0, 1))[None, ...], dtype=np.float32)
     pred = _upscale_tile(sess, in_name, out_name, chw, tile=tile, overlap=32, scale=4)
     out_rgb = (np.transpose(pred[0], (1, 2, 0)) * 255.0).round().clip(0, 255).astype(np.uint8)
+    out_bgr = cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR)
+    if alpha is not None:
+        h_out, w_out = out_bgr.shape[:2]
+        alpha_up = cv2.resize(alpha, (w_out, h_out), interpolation=cv2.INTER_CUBIC)
+        out_img = np.dstack([out_bgr, alpha_up])
+    else:
+        out_img = out_bgr
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    cv2.imwrite(out_path, cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR))
+    cv2.imwrite(out_path, out_img)
 
 
 def main() -> int:

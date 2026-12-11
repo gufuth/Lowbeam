@@ -329,8 +329,12 @@ internal static partial class LocalLlmTranslationService
                 IReadOnlyList<TimedTextCue> sub = batch.Skip(i).Take(subCount).ToList();
                 IReadOnlyList<string> subCtx = i == 0
                     ? priorContext
-                    : batch.Skip(Math.Max(0, i - ContextLines)).Take(Math.Min(ContextLines, i)).Select(c => c.Text).ToList();
+                    : batch.Skip(Math.Max(0, i - ContextLines)).Take(Math.Min(ContextLines, i)).Select(c => c.Text.Replace('\r', ' ').Replace('\n', ' ')).ToList();
                 string subRaw = await CallChatCompletionAsync(http, sub, subCtx, ct).ConfigureAwait(false);
+                if (ExtractNumberedMap(subRaw).Count == 0)
+                {
+                    throw new InvalidOperationException("Local Gemma translator did not return numbered English lines.");
+                }
                 combined.AddRange(ParseNumberedTranslationsBestEffort(subRaw, sub));
             }
             return combined;
@@ -441,9 +445,13 @@ internal static partial class LocalLlmTranslationService
                 continue;
             }
             Match m = NumberedCueRegex().Match(line);
-            if (m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+            if (m.Success)
             {
-                map[idx] = m.Groups[2].Value.Trim();
+                string numStr = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+                if (int.TryParse(numStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+                {
+                    map[idx] = m.Groups[3].Value.Trim();
+                }
             }
         }
         return map;
@@ -504,6 +512,6 @@ internal static partial class LocalLlmTranslationService
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    [GeneratedRegex(@"^(?:\*{0,2})\[?(\d+)\]?(?:\*{0,2})[\.\)\:]?\s+(.+)$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^(?:\*{0,2})(?:\[(\d+)\]|(\d+)[\.\)\:])(?:\*{0,2})\s+(.+)$", RegexOptions.Compiled)]
     private static partial Regex NumberedCueRegex();
 }

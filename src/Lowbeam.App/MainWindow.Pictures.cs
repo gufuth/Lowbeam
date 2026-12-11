@@ -729,7 +729,13 @@ public partial class MainWindow
             return;
         }
 
-        bool useFastPulse = tag == "upscale" && PictureUpscaleFastRadio?.IsChecked == true && File.Exists(LowbeamPaths.PulseUpscaleScript);
+        string pulseDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "PULSE");
+        bool hasPulseWeights = File.Exists(Path.Combine(pulseDir, "4xLocalSRPhoto_PULSE-96x12.onnx"))
+            || File.Exists(Path.Combine(pulseDir, "4xLocalSRPhoto_PULSE-64x8.onnx"));
+        bool useFastPulse = tag == "upscale" &&
+            PictureUpscaleFastRadio?.IsChecked == true &&
+            File.Exists(LowbeamPaths.PulseUpscaleScript) &&
+            hasPulseWeights;
         string? upscaleModel = null;
         if (tag == "upscale" && !useFastPulse)
         {

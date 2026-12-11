@@ -1885,7 +1885,7 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Remove music &amp; singing" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                            <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Separates spoken dialogue + room sound from music &amp; singing so you can toggle music off." />
+                                            <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Separates vocals/speech from backing music using your selected stem engine so you can toggle music off." />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
@@ -2158,6 +2158,7 @@
 
                             <ListBox x:Name="WatchTranscriptTabList" Grid.Row="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
                                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     PreviewMouseRightButtonDown="WatchTranscriptTabList_PreviewMouseRightButtonDown"
                                      MouseLeftButtonUp="WatchTranscriptTabList_MouseLeftButtonUp"
                                      MouseDoubleClick="WatchTranscriptTabList_MouseDoubleClick">
                                 <ListBox.ContextMenu>

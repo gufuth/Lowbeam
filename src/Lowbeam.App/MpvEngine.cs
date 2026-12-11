@@ -359,6 +359,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             _voiceChannelsChecked = false;
             _voiceSurround = false;
             _artPath = null;
+            _lastManagedSubtitlePath = null;
             // Clear any previous file's stem filter graph, track overrides, and external files before loading the next file.
             Set("lavfi-complex", string.Empty);
             Set("aid", "auto");
@@ -609,6 +610,7 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private bool _voiceSurround;
     private bool _voiceChannelsChecked;
+    private string? _lastManagedSubtitlePath;
 
     /// <summary>Once the sound is playing, find out whether it is surround and, if so, retune Voices once.</summary>
     private void CheckVoiceChannels()
@@ -864,25 +866,46 @@ internal sealed class MpvEngine : IPlaybackEngine
                 return;
             }
 
+            string normalized = Path.GetFullPath(subtitlePath);
             int count = (int)(Num("track-list/count") ?? 0);
+            string? oldManagedId = null;
             for (int i = 0; i < count; i++)
             {
-                if (Str($"track-list/{i}/type") == "sub" &&
-                    string.Equals(
-                        (Str($"track-list/{i}/external-filename") ?? string.Empty).Replace('/', '\\'),
-                        subtitlePath.Replace('/', '\\'),
-                        StringComparison.OrdinalIgnoreCase))
+                if (Str($"track-list/{i}/type") != "sub")
                 {
-                    string id = ((int)(Num($"track-list/{i}/id") ?? 0)).ToString(Inv);
+                    continue;
+                }
+                string extRaw = (Str($"track-list/{i}/external-filename") ?? string.Empty).Replace('/', '\\');
+                if (string.IsNullOrWhiteSpace(extRaw))
+                {
+                    continue;
+                }
+                string extNorm;
+                try { extNorm = Path.GetFullPath(extRaw); } catch { extNorm = extRaw; }
+                string id = ((int)(Num($"track-list/{i}/id") ?? 0)).ToString(Inv);
+
+                if (string.Equals(extNorm, normalized, StringComparison.OrdinalIgnoreCase))
+                {
                     Command("sub-reload", id);
                     Set("sub-visibility", "yes");
                     Set("sid", id);
+                    _lastManagedSubtitlePath = normalized;
                     return;
+                }
+                if (_lastManagedSubtitlePath is not null &&
+                    string.Equals(extNorm, _lastManagedSubtitlePath, StringComparison.OrdinalIgnoreCase))
+                {
+                    oldManagedId = id;
                 }
             }
 
+            if (oldManagedId is not null)
+            {
+                Command("sub-remove", oldManagedId);
+            }
             Command("sub-add", subtitlePath, "select");
             Set("sub-visibility", "yes");
+            _lastManagedSubtitlePath = normalized;
         }
     }
 
@@ -996,6 +1019,9 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         Set("lavfi-complex", string.Empty);
+        _voiceChannelsChecked = false;
+        _voiceSurround = false;
+        ApplyVoiceBoost();
         if (voiceOn && musicOn)
         {
             Set("aid", originalTrack.ToString(Inv));
@@ -1018,6 +1044,9 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         if (HasMedia)
         {
+            _voiceChannelsChecked = false;
+            _voiceSurround = false;
+            ApplyVoiceBoost();
             Set("aid", id < 0 ? "no" : id.ToString(Inv));
         }
     }

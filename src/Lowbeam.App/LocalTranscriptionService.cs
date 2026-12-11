@@ -285,7 +285,17 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
                 await p.WaitForExitAsync(cancellationToken);
                 _ = await outTask;
                 _ = await errTask;
-                return p.ExitCode == 0 && File.Exists(outputSrtPath) && new FileInfo(outputSrtPath).Length > 0;
+                if (p.ExitCode == 0 && File.Exists(outputSrtPath) && new FileInfo(outputSrtPath).Length > 0)
+                {
+                    string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                    if (string.IsNullOrWhiteSpace(cleaned))
+                    {
+                        return false;
+                    }
+                    File.WriteAllText(outputSrtPath, cleaned, new UTF8Encoding(false));
+                    return true;
+                }
+                return false;
             }
             finally
             {
@@ -578,6 +588,7 @@ internal sealed class LocalTranscriptionService
             string livePath = Path.Combine(_cacheRoot, "Live", cacheKey + ".srt");
             int failedStretches = 0;
             bool transcribed = false;
+            bool usedParakeet = false;
             if (ShouldUseFasterWhisper(options))
             {
                 transcribed = await TryRunFasterWhisperBilingualAsync(
@@ -585,18 +596,27 @@ internal sealed class LocalTranscriptionService
                     progress, cancellationToken, onPartial);
             }
             else if (options.EffectiveEngine == LocalTranscriptionEngine.ParakeetV3 &&
+                options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.English or LocalTranscriptionLanguage.Spanish or LocalTranscriptionLanguage.French or LocalTranscriptionLanguage.Portuguese &&
                 File.Exists(LowbeamPaths.AudioPython) &&
                 File.Exists(LowbeamPaths.ParakeetAsrScript))
             {
+                usedParakeet = true;
                 progress?.Report(new("transcribing", 0.25, "Transcribing with Parakeet v3"));
-                transcribed = await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
-                    wavePath, workerOutputPath, cancellationToken);
+                transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
+                    "Parakeet v3 subtitles",
+                    Path.GetFileName(fullMediaPath),
+                    async (ctx, jobCt) => await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
+                        wavePath, workerOutputPath, jobCt),
+                    cancellationToken);
             }
 
             if (!transcribed)
             {
+                LocalTranscriptionOptions fallbackOptions = usedParakeet
+                    ? options with { Engine = LocalTranscriptionEngine.WhisperCppTurbo, UseFastAsr = false }
+                    : options;
                 failedStretches = await TranscribeInChunksAsync(
-                    wavePath, jobDirectory, workerOutputPath, options, detectPerChunk: false,
+                    wavePath, jobDirectory, workerOutputPath, fallbackOptions, detectPerChunk: false,
                     progress, cancellationToken, onPartial, livePath, startMilliseconds);
             }
             cancellationToken.ThrowIfCancellationRequested();
@@ -724,58 +744,65 @@ internal sealed class LocalTranscriptionService
         }
 
         string cleanedPath = Path.Combine(jobDirectory, "mossformer_clean.wav");
-        try
-        {
-            ProcessStartInfo psi = new()
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Clean voices (MossFormer2)",
+            Path.GetFileName(wavePath),
+            async (ctx, jobCt) =>
             {
-                FileName = LowbeamPaths.AudioPython,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.MossFormerScript) ?? LowbeamPaths.RepoRoot
-            };
-            psi.ArgumentList.Add(LowbeamPaths.MossFormerScript);
-            psi.ArgumentList.Add("--input");
-            psi.ArgumentList.Add(wavePath);
-            psi.ArgumentList.Add("--output");
-            psi.ArgumentList.Add(cleanedPath);
-
-            using Process p = new() { StartInfo = psi };
-            if (!p.Start())
-            {
-                return null;
-            }
-            WhisperCppTranscriptionWorker.LowerPriority(p);
-            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
-            try
-            {
-                Task<string> outTask = p.StandardOutput.ReadToEndAsync(cancellationToken);
-                Task<string> errTask = p.StandardError.ReadToEndAsync(cancellationToken);
-                await p.WaitForExitAsync(cancellationToken);
-                _ = await outTask;
-                _ = await errTask;
-                return p.ExitCode == 0 && File.Exists(cleanedPath) && new FileInfo(cleanedPath).Length > 44
-                    ? cleanedPath
-                    : null;
-            }
-            finally
-            {
-                if (!p.HasExited)
+                try
                 {
-                    TryKill(p);
+                    ProcessStartInfo psi = new()
+                    {
+                        FileName = LowbeamPaths.AudioPython,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.MossFormerScript) ?? LowbeamPaths.RepoRoot
+                    };
+                    psi.ArgumentList.Add(LowbeamPaths.MossFormerScript);
+                    psi.ArgumentList.Add("--input");
+                    psi.ArgumentList.Add(wavePath);
+                    psi.ArgumentList.Add("--output");
+                    psi.ArgumentList.Add(cleanedPath);
+
+                    using Process p = new() { StartInfo = psi };
+                    if (!p.Start())
+                    {
+                        return null;
+                    }
+                    WhisperCppTranscriptionWorker.LowerPriority(p);
+                    ctx.TrackProcess(p);
+                    try
+                    {
+                        Task<string> outTask = p.StandardOutput.ReadToEndAsync(jobCt);
+                        Task<string> errTask = p.StandardError.ReadToEndAsync(jobCt);
+                        await p.WaitForExitAsync(jobCt);
+                        _ = await outTask;
+                        _ = await errTask;
+                        return p.ExitCode == 0 && File.Exists(cleanedPath) && new FileInfo(cleanedPath).Length > 44
+                            ? cleanedPath
+                            : null;
+                    }
+                    finally
+                    {
+                        if (!p.HasExited)
+                        {
+                            TryKill(p);
+                        }
+                        ctx.UntrackProcess(p);
+                    }
                 }
-                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    return null;
+                }
+            },
+            cancellationToken);
     }
 
     private bool ShouldUseFasterWhisper(LocalTranscriptionOptions options) =>
@@ -794,98 +821,105 @@ internal sealed class LocalTranscriptionService
         CancellationToken cancellationToken,
         Action<string>? onPartial)
     {
-        try
-        {
-            string languageArg = options.Language switch
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            $"Whisper Large-v3 ({options.LanguageLabel})",
+            Path.GetFileName(wavePath),
+            async (ctx, jobCt) =>
             {
-                LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
-                LocalTranscriptionLanguage.English => "en",
-                LocalTranscriptionLanguage.Spanish => "es",
-                LocalTranscriptionLanguage.French => "fr",
-                LocalTranscriptionLanguage.Portuguese => "pt",
-                _ => "auto"
-            };
-            ProcessStartInfo psi = new()
-            {
-                FileName = LowbeamPaths.AudioPython,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.WhisperBilingualScript) ?? LowbeamPaths.RepoRoot
-            };
-            psi.ArgumentList.Add(LowbeamPaths.WhisperBilingualScript);
-            psi.ArgumentList.Add("--input");
-            psi.ArgumentList.Add(wavePath);
-            psi.ArgumentList.Add("--output");
-            psi.ArgumentList.Add(outputSrtPath);
-            psi.ArgumentList.Add("--live-output");
-            psi.ArgumentList.Add(livePath);
-            psi.ArgumentList.Add("--language");
-            psi.ArgumentList.Add(languageArg);
-            psi.ArgumentList.Add("--start-sec");
-            psi.ArgumentList.Add((Math.Max(0, startMilliseconds) / 1_000d).ToString("0.###", CultureInfo.InvariantCulture));
-            if (options.RelaxedSpeechFiltering)
-            {
-                psi.ArgumentList.Add("--quiet");
-            }
+                try
+                {
+                    string languageArg = options.Language switch
+                    {
+                        LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
+                        LocalTranscriptionLanguage.English => "en",
+                        LocalTranscriptionLanguage.Spanish => "es",
+                        LocalTranscriptionLanguage.French => "fr",
+                        LocalTranscriptionLanguage.Portuguese => "pt",
+                        _ => "auto"
+                    };
+                    ProcessStartInfo psi = new()
+                    {
+                        FileName = LowbeamPaths.AudioPython,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.WhisperBilingualScript) ?? LowbeamPaths.RepoRoot
+                    };
+                    psi.ArgumentList.Add(LowbeamPaths.WhisperBilingualScript);
+                    psi.ArgumentList.Add("--input");
+                    psi.ArgumentList.Add(wavePath);
+                    psi.ArgumentList.Add("--output");
+                    psi.ArgumentList.Add(outputSrtPath);
+                    psi.ArgumentList.Add("--live-output");
+                    psi.ArgumentList.Add(livePath);
+                    psi.ArgumentList.Add("--language");
+                    psi.ArgumentList.Add(languageArg);
+                    psi.ArgumentList.Add("--start-sec");
+                    psi.ArgumentList.Add((Math.Max(0, startMilliseconds) / 1_000d).ToString("0.###", CultureInfo.InvariantCulture));
+                    if (options.RelaxedSpeechFiltering)
+                    {
+                        psi.ArgumentList.Add("--quiet");
+                    }
 
-            using Process process = new() { StartInfo = psi };
-            if (!process.Start())
-            {
-                return false;
-            }
-            WhisperCppTranscriptionWorker.LowerPriority(process);
-            GpuJobCoordinator.Shared.RegisterProcess(process.Id);
-            progress?.Report(new("transcribing", 0.18, $"Listening carefully with Whisper large-v3 ({options.LanguageLabel})"));
-            try
-            {
-                Task<string> errTask = process.StandardError.ReadToEndAsync(cancellationToken);
-                while (true)
-                {
-                    string? line = await process.StandardOutput.ReadLineAsync(cancellationToken);
-                    if (line is null)
+                    using Process process = new() { StartInfo = psi };
+                    if (!process.Start())
                     {
-                        break;
+                        return false;
                     }
-                    if (line.StartsWith("PROGRESS=", StringComparison.Ordinal) &&
-                        int.TryParse(line.AsSpan("PROGRESS=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
+                    WhisperCppTranscriptionWorker.LowerPriority(process);
+                    ctx.TrackProcess(process);
+                    progress?.Report(new("transcribing", 0.18, $"Listening carefully with Whisper large-v3 ({options.LanguageLabel})"));
+                    try
                     {
-                        double frac = 0.18 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.58;
-                        progress?.Report(new("transcribing", frac, $"Transcribing {options.LanguageLabel} ({pct}%)"));
+                        Task<string> errTask = process.StandardError.ReadToEndAsync(jobCt);
+                        while (true)
+                        {
+                            string? line = await process.StandardOutput.ReadLineAsync(jobCt);
+                            if (line is null)
+                            {
+                                break;
+                            }
+                            if (line.StartsWith("PROGRESS=", StringComparison.Ordinal) &&
+                                int.TryParse(line.AsSpan("PROGRESS=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
+                            {
+                                double frac = 0.18 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.58;
+                                progress?.Report(new("transcribing", frac, $"Transcribing {options.LanguageLabel} ({pct}%)"));
+                            }
+                            else if (line == "LIVE_UPDATED" && File.Exists(livePath))
+                            {
+                                onPartial?.Invoke(livePath);
+                            }
+                        }
+                        await process.WaitForExitAsync(jobCt);
+                        _ = await errTask;
+                        if (process.ExitCode == 0 && File.Exists(outputSrtPath))
+                        {
+                            string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                            WriteTextAtomically(outputSrtPath, cleaned);
+                            return true;
+                        }
+                        return false;
                     }
-                    else if (line == "LIVE_UPDATED" && File.Exists(livePath))
+                    finally
                     {
-                        onPartial?.Invoke(livePath);
+                        if (!process.HasExited)
+                        {
+                            try { process.Kill(entireProcessTree: true); } catch { }
+                        }
+                        ctx.UntrackProcess(process);
                     }
                 }
-                await process.WaitForExitAsync(cancellationToken);
-                _ = await errTask;
-                if (process.ExitCode == 0 && File.Exists(outputSrtPath))
+                catch (OperationCanceledException)
                 {
-                    string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
-                    WriteTextAtomically(outputSrtPath, cleaned);
-                    return true;
+                    throw;
                 }
-                return false;
-            }
-            finally
-            {
-                if (!process.HasExited)
+                catch
                 {
-                    try { process.Kill(entireProcessTree: true); } catch { }
+                    return false;
                 }
-                GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return false;
-        }
+            },
+            cancellationToken);
     }
 
     /// <returns>How many stretches of the film still had no captions after a second try.</returns>
@@ -1106,7 +1140,15 @@ internal sealed class LocalTranscriptionService
         process.Start();
         Task<string> error = process.StandardError.ReadToEndAsync(cancellationToken);
         _ = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        await process.WaitForExitAsync(cancellationToken);
+        try
+        {
+            await process.WaitForExitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            TryKill(process);
+            throw;
+        }
         if (process.ExitCode != 0 || !File.Exists(target))
         {
             throw new InvalidDataException($"Could not cut the audio for transcription: {(await error).Trim()}");
@@ -1400,7 +1442,7 @@ internal sealed class LocalTranscriptionService
         return await standardOutput + "\n" + await standardError;
     }
 
-    private async Task<bool> HasSurroundAudioAsync(string mediaPath, CancellationToken cancellationToken)
+    private async Task<bool> HasSurroundAudioAsync(string mediaPath, int audioStreamIndex, CancellationToken cancellationToken)
     {
         try
         {
@@ -1410,8 +1452,17 @@ internal sealed class LocalTranscriptionService
                 _ffmpeg.Root,
                 TimeSpan.FromSeconds(30),
                 cancellationToken);
+            var audioLines = text.Replace("\r\n", "\n")
+                .Split('\n')
+                .Where(l => l.Contains("Audio:", StringComparison.Ordinal))
+                .ToList();
+            if (audioLines.Count == 0)
+            {
+                return false;
+            }
+            int idx = Math.Clamp(audioStreamIndex, 0, audioLines.Count - 1);
             return System.Text.RegularExpressions.Regex.IsMatch(
-                text, @"Audio:[^\r\n]*?,\s*(5\.1|6\.1|7\.1)");
+                audioLines[idx], @"Audio:[^\r\n]*?,\s*(5\.1|6\.1|7\.1)");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -1462,7 +1513,7 @@ internal sealed class LocalTranscriptionService
         // Films keep the talking in the centre speaker; the other speakers carry music and effects.
         // Listening mostly to the centre gives the speech model far less to be confused by.
         List<string> chain = [];
-        if (!plainMix && await HasSurroundAudioAsync(mediaPath, cancellationToken))
+        if (!plainMix && await HasSurroundAudioAsync(mediaPath, audioStreamIndex, cancellationToken))
         {
             chain.Add("pan=mono|c0=1.0*c2+0.2*c0+0.2*c1");
         }

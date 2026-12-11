@@ -94,8 +94,10 @@ internal static class ToolHealthService
         bool hasUpscale = EnhanceCopyService.FindUpscaleModel() is not null;
         bool hasRife426 = File.Exists(Path.Combine(modelsDir, "RIFE", "rife-v4.26", "train_log", "flownet.pkl"));
         bool hasRoformer = File.Exists(Path.Combine(audioModelsDir, "model_mel_band_roformer_ep_3005_sdr_11.4360.ckpt"));
-        bool hasSubRoformer = File.Exists(Path.Combine(audioModelsDir, "sub_roformer_base_4stem.ckpt"));
-        bool hasScFormer = File.Exists(Path.Combine(audioModelsDir, "scformer_fp16_musdb_moises_sdr_9.3759.ckpt"));
+        bool hasSubRoformer = File.Exists(Path.Combine(audioModelsDir, "sub_roformer_base_4stem.ckpt"))
+            && File.Exists(Path.Combine(audioModelsDir, "subroformer_base_4stem.yaml"));
+        bool hasScFormer = File.Exists(Path.Combine(audioModelsDir, "scformer_fp16_musdb_moises_sdr_9.3759.ckpt"))
+            && File.Exists(Path.Combine(audioModelsDir, "scformer_fp16_musdb_moises_sdr_9.3759.yaml"));
         bool hasPulse = File.Exists(Path.Combine(modelsDir, "PULSE", "4xLocalSRPhoto_PULSE-96x12.onnx"))
             || File.Exists(Path.Combine(modelsDir, "PULSE", "4xLocalSRPhoto_PULSE-64x8.onnx"));
         bool hasPmrf = Directory.Exists(Path.Combine(modelsDir, "PMRF", "repo"))

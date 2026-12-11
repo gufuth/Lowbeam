@@ -13,6 +13,7 @@ internal sealed class SingleInstanceBridge : IDisposable
     private readonly string _pipeName;
     private readonly object _batchLock = new();
     private readonly List<string> _pendingPaths = [];
+    private readonly Queue<IReadOnlyList<string>> _readyBatches = new();
     private Mutex? _mutex;
     private bool _ownsMutex;
     private CancellationTokenSource? _listenCts;
@@ -39,16 +40,37 @@ internal sealed class SingleInstanceBridge : IDisposable
         return createdNew;
     }
 
-    internal void StartListening(Action<IReadOnlyList<string>> onBatch, int burstWindowMs = 650)
+    internal void StartListening(Action<IReadOnlyList<string>>? onBatch = null, int burstWindowMs = 650)
     {
-        _onBatch = onBatch;
-        _burstWindowMs = burstWindowMs;
-        _listenCts?.Cancel();
-        _listenCts = new CancellationTokenSource();
-        _ = Task.Run(() => ListenLoopAsync(_listenCts.Token));
+        lock (_batchLock)
+        {
+            _onBatch = onBatch;
+            _burstWindowMs = burstWindowMs;
+            _listenCts?.Cancel();
+            _listenCts?.Dispose();
+            _listenCts = new CancellationTokenSource();
+            _ = Task.Run(() => ListenLoopAsync(_listenCts.Token));
+        }
         if (burstWindowMs > 0)
         {
             ScheduleBurstWindowClose(burstWindowMs);
+        }
+    }
+
+    internal void AttachBatchHandler(Action<IReadOnlyList<string>> onBatch)
+    {
+        List<IReadOnlyList<string>> queued = [];
+        lock (_batchLock)
+        {
+            _onBatch = onBatch;
+            while (_readyBatches.Count > 0)
+            {
+                queued.Add(_readyBatches.Dequeue());
+            }
+        }
+        foreach (IReadOnlyList<string> batch in queued)
+        {
+            onBatch(batch);
         }
     }
 
@@ -105,8 +127,23 @@ internal sealed class SingleInstanceBridge : IDisposable
 
         if (remaining is { Count: > 0 })
         {
-            _onBatch?.Invoke(remaining);
+            DispatchOrQueueBatch(remaining);
         }
+    }
+
+    private void DispatchOrQueueBatch(IReadOnlyList<string> batch)
+    {
+        Action<IReadOnlyList<string>>? handler;
+        lock (_batchLock)
+        {
+            handler = _onBatch;
+            if (handler is null)
+            {
+                _readyBatches.Enqueue(batch);
+                return;
+            }
+        }
+        handler(batch);
     }
 
     internal static bool SendPaths(IEnumerable<string> paths, string pipeName = DefaultPipeName, int timeoutMs = 2000)
@@ -203,7 +240,10 @@ internal sealed class SingleInstanceBridge : IDisposable
                     batch = [.. _pendingPaths];
                     _pendingPaths.Clear();
                 }
-                _onBatch?.Invoke(batch);
+                if (batch.Count > 0)
+                {
+                    DispatchOrQueueBatch(batch);
+                }
             }
             catch (OperationCanceledException)
             {
@@ -213,26 +253,6 @@ internal sealed class SingleInstanceBridge : IDisposable
 
     public void Dispose()
     {
-        _listenCts?.Cancel();
-        _listenCts?.Dispose();
-        _listenCts = null;
-        lock (_batchLock)
-        {
-            _debounceCts?.Cancel();
-            _debounceCts?.Dispose();
-            _debounceCts = null;
-        }
-        if (_ownsMutex && _mutex is not null)
-        {
-            try
-            {
-                _mutex.ReleaseMutex();
-            }
-            catch (ApplicationException)
-            {
-            }
-        }
-        _mutex?.Dispose();
-        _mutex = null;
+        ReleaseBurstWindow();
     }
 }
