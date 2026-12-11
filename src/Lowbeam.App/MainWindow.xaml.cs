@@ -34,8 +34,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer;
     private readonly DispatcherTimer _playheadTimer;
     private bool _timelineDragging;
+    private bool _timelineKeySeeking;
     private long _lastScrubSeekTickMs;
     private long _seekGraceUntilMs;
+    private long _seekIssuedAtMs;
     private long _pendingSeekTargetMs = -1;
     private long _lastPlayheadDisplaySec = -1;
     private double[] _timelineHeatmapPeaks = [];
@@ -487,9 +489,31 @@ public partial class MainWindow : Window
 
     private void RefreshTimer_Tick(object? sender, EventArgs e) => _ = RefreshAsync();
 
+    private bool IsUserScrubbingOrInSeekGrace(long observedPosMs)
+    {
+        if (_timelineDragging || _timelineKeySeeking || TimelineSlider.IsMouseCaptured ||
+            TimelineSlider.IsMouseCaptureWithin || SoundWaveform.IsDragging)
+        {
+            return true;
+        }
+        if (Environment.TickCount64 < _seekGraceUntilMs)
+        {
+            if (Environment.TickCount64 >= _seekIssuedAtMs + 250 &&
+                _pendingSeekTargetMs >= 0 &&
+                Math.Abs(observedPosMs - _pendingSeekTargetMs) <= 350)
+            {
+                _seekGraceUntilMs = 0;
+                _pendingSeekTargetMs = -1;
+                return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
     private void PlayheadTimer_Tick(object? sender, EventArgs e)
     {
-        if (!_embedded || _engine is null || _timelineDragging || TimelineSlider.IsMouseCaptured || _operationInProgress || _closing)
+        if (!_embedded || _engine is null || _operationInProgress || _closing)
         {
             return;
         }
@@ -497,17 +521,9 @@ public partial class MainWindow : Window
         {
             return;
         }
-        if (Environment.TickCount64 < _seekGraceUntilMs)
+        if (IsUserScrubbingOrInSeekGrace(posMs))
         {
-            if (_pendingSeekTargetMs >= 0 && Math.Abs(posMs - _pendingSeekTargetMs) <= 2000)
-            {
-                _seekGraceUntilMs = 0;
-                _pendingSeekTargetMs = -1;
-            }
-            else
-            {
-                return;
-            }
+            return;
         }
 
         _syncingControls = true;
@@ -571,7 +587,8 @@ public partial class MainWindow : Window
         bool ready = report.Status == ProbeStatus.Ready && report.Candidates.Count == 1;
         PlaybackCandidate? candidate = ready ? report.Candidates[0] : null;
         NumericControlReadback? state = candidate?.ControlReadback;
-        if (state is not null && (state.TotalTimeMilliseconds ?? 0) > 0)
+        bool holdPositionReadout = IsUserScrubbingOrInSeekGrace(state?.PositionMilliseconds ?? 0);
+        if (state is not null && (state.TotalTimeMilliseconds ?? 0) > 0 && !holdPositionReadout)
         {
             UpdateSoundWaveformProgress(state.PositionMilliseconds ?? 0, state.TotalTimeMilliseconds ?? 0);
             UpdateTimelineHeatmapProgress(state.PositionMilliseconds ?? 0, state.TotalTimeMilliseconds ?? 0);
@@ -631,9 +648,12 @@ public partial class MainWindow : Window
             : $"PID {candidate.ProcessId}  |  {candidate.ProcessName}";
 
         PlaybackStateText.Text = FormatPlaybackState(state?.PlayStatus);
-        PositionText.Text = $"{FormatTime(state?.PositionMilliseconds)} / {FormatTime(state?.TotalTimeMilliseconds)}";
-        CurrentTimeText.Text = FormatTime(state?.PositionMilliseconds);
-        UpdateShelfPlayhead(state?.PositionMilliseconds);
+        if (!holdPositionReadout)
+        {
+            PositionText.Text = $"{FormatTime(state?.PositionMilliseconds)} / {FormatTime(state?.TotalTimeMilliseconds)}";
+            CurrentTimeText.Text = FormatTime(state?.PositionMilliseconds);
+            UpdateShelfPlayhead(state?.PositionMilliseconds);
+        }
         DurationText.Text = FormatTime(state?.TotalTimeMilliseconds);
         VideoSignalText.Text = state?.VideoWidth > 0 && state.VideoHeight > 0
             ? $"{state.VideoWidth} x {state.VideoHeight} | {state.VideoFramesPerSecond:0.###} fps"
@@ -649,19 +669,9 @@ public partial class MainWindow : Window
             TimelineSlider.Maximum = Math.Max(1, state?.TotalTimeMilliseconds ?? 1);
             TimelineSlider.SmallChange = 5000;
             TimelineSlider.LargeChange = 30000;
-            if (!_timelineDragging && !TimelineSlider.IsMouseCaptured && !TimelineSlider.IsMouseCaptureWithin)
+            if (!holdPositionReadout)
             {
-                long pos = state?.PositionMilliseconds ?? 0;
-                bool inGrace = Environment.TickCount64 < _seekGraceUntilMs;
-                if (!inGrace || (_pendingSeekTargetMs >= 0 && Math.Abs(pos - _pendingSeekTargetMs) <= 2000))
-                {
-                    if (inGrace)
-                    {
-                        _seekGraceUntilMs = 0;
-                        _pendingSeekTargetMs = -1;
-                    }
-                    TimelineSlider.Value = Math.Clamp(pos, 0, TimelineSlider.Maximum);
-                }
+                TimelineSlider.Value = Math.Clamp(state?.PositionMilliseconds ?? 0, 0, TimelineSlider.Maximum);
             }
             if (!_volumeDragging)
             {
@@ -1372,9 +1382,10 @@ public partial class MainWindow : Window
                 return;
             }
 
+            _ownedSubtitlePath = result.Document.SourcePath;
+            _subsGenerated = true;
             LoadTranscriptDocument(result.Document.SourcePath, mediaPath, announce: true);
             _engine?.ReloadSubtitle(result.Document.SourcePath);
-            _ownedSubtitlePath = result.Document.SourcePath;
             TranscriptStatusText.Text = result.FromCache
                 ? $"Verified cached transcript loaded · {result.ModelName} · local only"
                 : $"Generated locally · {result.ModelName} · original media unchanged";
@@ -4698,7 +4709,8 @@ public partial class MainWindow : Window
         _lastPlayheadDisplaySec = -1;
         long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
         _pendingSeekTargetMs = targetMs;
-        _seekGraceUntilMs = Environment.TickCount64 + 1200;
+        _seekIssuedAtMs = Environment.TickCount64;
+        _seekGraceUntilMs = _seekIssuedAtMs + 1200;
         if (TimelineSlider.IsMouseCaptured)
         {
             TimelineSlider.ReleaseMouseCapture();
@@ -4725,14 +4737,25 @@ public partial class MainWindow : Window
 
     private void TimelineSlider_LostMouseCapture(object sender, MouseEventArgs e) => CommitTimelineScrub();
 
+    private void TimelineSlider_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (!_syncingControls && IsSliderCommitKey(e.Key))
+        {
+            _timelineKeySeeking = true;
+            _seekGraceUntilMs = Environment.TickCount64 + 1200;
+        }
+    }
+
     private void TimelineSlider_KeyUp(object sender, KeyEventArgs e)
     {
         if (!_syncingControls && IsSliderCommitKey(e.Key))
         {
             e.Handled = true;
+            _timelineKeySeeking = false;
             long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
             _pendingSeekTargetMs = targetMs;
-            _seekGraceUntilMs = Environment.TickCount64 + 1200;
+            _seekIssuedAtMs = Environment.TickCount64;
+            _seekGraceUntilMs = _seekIssuedAtMs + 1200;
             _engine?.Seek(targetMs);
             CurrentTimeText.Text = FormatTime(targetMs);
             UpdateShelfPlayhead(targetMs);

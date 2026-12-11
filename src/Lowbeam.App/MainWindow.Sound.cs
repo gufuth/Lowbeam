@@ -44,13 +44,46 @@ public partial class MainWindow
         if (!_soundWaveformHooked)
         {
             _soundWaveformHooked = true;
-            SoundWaveform.SeekRequested += async frac =>
+            SoundWaveform.SeekRequested += frac =>
             {
                 long max = (long)Math.Max(0, TimelineSlider.Maximum);
-                if (max > 0)
+                if (max <= 0)
                 {
-                    await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, (long)Math.Round(frac * max)));
+                    return;
                 }
+                long targetMs = Math.Clamp((long)Math.Round(frac * max), 0, max);
+                _syncingControls = true;
+                try
+                {
+                    TimelineSlider.Value = targetMs;
+                }
+                finally
+                {
+                    _syncingControls = false;
+                }
+                CurrentTimeText.Text = FormatTime(targetMs);
+                PositionText.Text = $"{FormatTime(targetMs)} / {FormatTime(max)}";
+                long now = Environment.TickCount64;
+                if (now - _lastScrubSeekTickMs >= 40)
+                {
+                    _lastScrubSeekTickMs = now;
+                    _engine?.SeekFast(targetMs);
+                }
+            };
+            SoundWaveform.SeekCommitted += frac =>
+            {
+                long max = (long)Math.Max(0, TimelineSlider.Maximum);
+                if (max <= 0)
+                {
+                    return;
+                }
+                long targetMs = Math.Clamp((long)Math.Round(frac * max), 0, max);
+                _pendingSeekTargetMs = targetMs;
+                _seekIssuedAtMs = Environment.TickCount64;
+                _seekGraceUntilMs = _seekIssuedAtMs + 1200;
+                _engine?.Seek(targetMs);
+                CurrentTimeText.Text = FormatTime(targetMs);
+                PositionText.Text = $"{FormatTime(targetMs)} / {FormatTime(max)}";
             };
         }
 
@@ -138,7 +171,7 @@ public partial class MainWindow
 
     private void UpdateSoundWaveformProgress(long posMs, long lenMs)
     {
-        if (_activeMode != AppMode.Sound || lenMs <= 0)
+        if (_activeMode != AppMode.Sound || lenMs <= 0 || SoundWaveform.IsDragging)
         {
             return;
         }

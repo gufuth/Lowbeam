@@ -82,11 +82,20 @@ internal static class LockedTranscriptStore
             throw new FileNotFoundException("No active subtitle file found to lock.", sourceSrtPath);
         }
 
+        TimedTextDocument doc = TimedTextService.Load(sourceSrtPath);
         (string srtPath, string metaPath) = PathsFor(mediaPath, root);
         Directory.CreateDirectory(Path.GetDirectoryName(srtPath)!);
 
         string srtTmp = srtPath + ".tmp";
-        File.Copy(sourceSrtPath, srtTmp, overwrite: true);
+        if (doc.Format == TimedTextFormat.SubRip)
+        {
+            File.Copy(sourceSrtPath, srtTmp, overwrite: true);
+        }
+        else
+        {
+            string converted = LocalLlmTranslationService.BuildSrt(doc.Cues);
+            File.WriteAllText(srtTmp, converted, new UTF8Encoding(false));
+        }
         File.Move(srtTmp, srtPath, overwrite: true);
 
         LockedTranscriptMeta meta = new(

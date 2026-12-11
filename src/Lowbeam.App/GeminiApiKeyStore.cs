@@ -14,26 +14,38 @@ internal static class GeminiApiKeyStore
         "Lowbeam",
         "gemini-api-key.dpapi");
 
+    private static bool TryLoadFromFile(string path, out string key)
+    {
+        key = string.Empty;
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+        try
+        {
+            byte[] encrypted = File.ReadAllBytes(path);
+            if (encrypted.Length > 0 && TryUnprotect(encrypted, out byte[] plain))
+            {
+                string decoded = Encoding.UTF8.GetString(plain).Trim();
+                CryptographicOperations.ZeroMemory(plain);
+                if (!string.IsNullOrWhiteSpace(decoded))
+                {
+                    key = decoded;
+                    return true;
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return false;
+    }
+
     internal static string Load(string? customPath = null)
     {
         string path = customPath ?? DefaultKeyPath;
-        if (File.Exists(path))
+        if (TryLoadFromFile(path, out string saved))
         {
-            try
-            {
-                byte[] encrypted = File.ReadAllBytes(path);
-                if (encrypted.Length > 0 && TryUnprotect(encrypted, out byte[] plain))
-                {
-                    string key = Encoding.UTF8.GetString(plain).Trim();
-                    CryptographicOperations.ZeroMemory(plain);
-                    if (!string.IsNullOrWhiteSpace(key))
-                    {
-                        return key;
-                    }
-                }
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            return saved;
         }
 
         return (Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? string.Empty).Trim();
@@ -42,7 +54,7 @@ internal static class GeminiApiKeyStore
     internal static bool HasSavedKey(string? customPath = null)
     {
         string path = customPath ?? DefaultKeyPath;
-        return File.Exists(path) && new FileInfo(path).Length > 0;
+        return TryLoadFromFile(path, out _);
     }
 
     internal static bool HasKey(string? customPath = null) => !string.IsNullOrWhiteSpace(Load(customPath));
@@ -50,15 +62,20 @@ internal static class GeminiApiKeyStore
     internal static string GetMaskedStatus(string? customPath = null)
     {
         string path = customPath ?? DefaultKeyPath;
-        string key = Load(path);
-        if (string.IsNullOrWhiteSpace(key))
+        if (TryLoadFromFile(path, out string savedKey))
         {
-            return "Not set — paste your Google AI Studio key below to use your Ultra $40/mo credits.";
+            string mask = savedKey.Length >= 8 ? $"{savedKey[..4]}…{savedKey[^4..]}" : "configured";
+            return $"Saved locally & encrypted ({mask})";
         }
-        string mask = key.Length >= 8 ? $"{key[..4]}…{key[^4..]}" : "configured";
-        return File.Exists(path)
-            ? $"Saved locally & encrypted ({mask})"
-            : $"Using GEMINI_API_KEY environment variable ({mask})";
+
+        string envKey = (Environment.GetEnvironmentVariable("GEMINI_API_KEY") ?? string.Empty).Trim();
+        if (!string.IsNullOrWhiteSpace(envKey))
+        {
+            string mask = envKey.Length >= 8 ? $"{envKey[..4]}…{envKey[^4..]}" : "configured";
+            return $"Using GEMINI_API_KEY environment variable ({mask})";
+        }
+
+        return "Not set — paste your Google AI Studio key below to use your Ultra $40/mo credits.";
     }
 
     internal static void Save(string apiKey, string? customPath = null)

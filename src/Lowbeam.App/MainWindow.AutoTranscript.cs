@@ -232,6 +232,14 @@ public partial class MainWindow
             return;
         }
 
+        if (_ownedMediaPath is { } media &&
+            LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
+        {
+            ActionStatusText.Text = "Subtitles are locked — turn off 'Use locked' first to rewrite them.";
+            ShowToast("Subtitles are locked for this video — turn off 'Use locked' first.", null);
+            return;
+        }
+
         if (_ownedSubtitlePath is not null && !_subsGenerated)
         {
             ActionStatusText.Text = "This video came with its own subtitles, so they were left alone.";
@@ -245,6 +253,13 @@ public partial class MainWindow
     {
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready)
         {
+            return;
+        }
+
+        if (LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
+        {
+            ActionStatusText.Text = "Subtitles are locked — turn off 'Use locked' first to rewrite them.";
+            ShowToast("Subtitles are locked for this video — turn off 'Use locked' first.", null);
             return;
         }
 
@@ -264,10 +279,6 @@ public partial class MainWindow
     private async Task StartAutoTranscriptAsync(string mediaPath, string? subtitlePath, bool force = false, bool refresh = false)
     {
         _autoTranscriptCancellation?.Cancel();
-        if ((!_autoSubtitles && !force) || subtitlePath is not null)
-        {
-            return;
-        }
 
         if (!refresh && LockedTranscriptStore.TryGetState(mediaPath) is { Exists: true, UseLocked: true } locked)
         {
@@ -280,15 +291,26 @@ public partial class MainWindow
             return;
         }
 
+        if ((!_autoSubtitles && !force) || subtitlePath is not null)
+        {
+            return;
+        }
+
         CancellationTokenSource cancellation = new();
         _autoTranscriptCancellation = cancellation;
         try
         {
             LocalTranscriptionAdmission? admission = await Task.Run(GetTranscriptionAdmission);
-            if (admission?.Ready != true || cancellation.IsCancellationRequested)
+            if (cancellation.IsCancellationRequested)
             {
                 return;
             }
+            if (admission?.Ready != true && _subEngine != LocalTranscriptionEngine.GeminiTranscribe1)
+            {
+                return;
+            }
+            LocalTranscriptionWorkerManifest manifest = admission?.Manifest ?? new LocalTranscriptionWorkerManifest(
+                "gemini-transcribe-1", "1", string.Empty, 0, string.Empty, string.Empty, "Gemini Transcribe 1", 0, string.Empty, []);
 
             Progress<LocalTranscriptionProgress> progress = new(update =>
             {
@@ -304,7 +326,7 @@ public partial class MainWindow
                     "Lowbeam",
                     "Transcription"),
                 FfmpegRuntimeValidator.Validate(),
-                admission.Manifest,
+                manifest,
                 new WhisperCppTranscriptionWorker())
             {
                 ViewerPositionMilliseconds = () => _engine?.Read()?.PositionMilliseconds ?? 0
@@ -375,6 +397,11 @@ public partial class MainWindow
             if (exception is not OperationCanceledException)
             {
                 TranscriptStatusText.Text = $"Subtitles could not be written: {exception.Message}";
+                ActionStatusText.Text = $"Subtitles failed: {exception.Message}";
+                if (_subEngine == LocalTranscriptionEngine.GeminiTranscribe1 || force)
+                {
+                    ShowToast(exception.Message, null);
+                }
             }
         }
         finally

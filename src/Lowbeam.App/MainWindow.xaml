@@ -3567,18 +3567,14 @@
                                 </StackPanel>
                                 <TextBlock Text="Gemini Transcribe 1 (Optional 4th Engine)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
                                 <TextBlock x:Name="SettingsGeminiKeyStatusText" Margin="0,8,0,12" Text="Not set — paste your Google AI Studio key below to use your Ultra $40/mo credits." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
-                                <Grid MaxWidth="520" HorizontalAlignment="Left">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="300" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <PasswordBox x:Name="SettingsGeminiKeyBox" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Encrypted locally with Windows DPAPI. Never shared unless you pick Gemini Transcribe 1." />
-                                    <Button x:Name="SettingsSaveGeminiKeyButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="32" Margin="8,0,0,0" Padding="13,0" Content="Save Key" Click="SettingsSaveGeminiKey_Click" />
-                                    <Button x:Name="SettingsClearGeminiKeyButton" Grid.Column="2" Style="{StaticResource SoftButton}" Height="32" Margin="6,0,0,0" Padding="13,0" Content="Clear" Click="SettingsClearGeminiKey_Click" />
-                                    <Button x:Name="SettingsOpenAiStudioButton" Grid.Column="3" Style="{StaticResource SoftButton}" Height="32" Margin="6,0,0,0" Padding="13,0" Content="Open AI Studio…" Click="SettingsOpenAiStudio_Click" />
-                                </Grid>
+                                <StackPanel HorizontalAlignment="Stretch">
+                                    <PasswordBox x:Name="SettingsGeminiKeyBox" MaxWidth="420" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Encrypted locally with Windows DPAPI. Never shared unless you pick Gemini Transcribe 1." />
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="SettingsSaveGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save Key" Click="SettingsSaveGeminiKey_Click" />
+                                        <Button x:Name="SettingsClearGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Clear" Click="SettingsClearGeminiKey_Click" />
+                                        <Button x:Name="SettingsOpenAiStudioButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Open AI Studio…" Click="SettingsOpenAiStudio_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -3617,7 +3613,7 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <TextBlock x:Name="CurrentTimeText" Typography.NumeralAlignment="Tabular" Text="00:00" Foreground="{StaticResource ContinuityBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Canvas x:Name="TimelineHeatmapCanvas" Grid.Column="1" Margin="16,0" Height="18" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.85" SizeChanged="TimelineHeatmapCanvas_SizeChanged" />
-                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" PreviewMouseMove="TimelineSlider_PreviewMouseMove" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
+                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" PreviewMouseMove="TimelineSlider_PreviewMouseMove" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" PreviewKeyDown="TimelineSlider_PreviewKeyDown" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
                     <Canvas x:Name="ClipMarks" Grid.Column="1" Margin="12,0" IsHitTestVisible="False" Visibility="Collapsed" ClipToBounds="False">
                         <Border x:Name="ClipBand" Canvas.Top="8" Height="8" Background="#e0a458" Opacity="0.55" CornerRadius="2" />
                         <Grid x:Name="ClipInFlag" Canvas.Top="0" Width="11" Height="24">

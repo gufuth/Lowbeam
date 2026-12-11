@@ -77,10 +77,9 @@ def extract_words_from_response(data: dict[str, Any]) -> tuple[list[dict[str, An
 
         spk = str(node.get("speaker_tag") or node.get("speaker") or cur_speaker or "")
 
-        if "word" in node and (
-            "start_time" in node or "start_offset" in node or "timestamp" in node or "end_time" in node
-        ):
-            text = str(node.get("word", "")).strip()
+        has_timing = any(k in node for k in ("start_time", "start_offset", "end_time", "end_offset", "timestamp"))
+        if has_timing and ("word" in node or "text" in node):
+            text = str(node.get("word") if "word" in node else node.get("text", "")).strip()
             st = _parse_time_val(node.get("start_time") or node.get("start_offset"))
             et = _parse_time_val(node.get("end_time") or node.get("end_offset") or node.get("timestamp"))
             if text and st is not None:
@@ -92,12 +91,13 @@ def extract_words_from_response(data: dict[str, Any]) -> tuple[list[dict[str, An
                 for w in node[key]:
                     _walk(w, spk)
 
-        if isinstance(node.get("text"), str) and node["text"].strip() and "words" not in node:
+        has_word_children = any(k in node for k in ("words", "word_info", "word_timestamps", "annotations"))
+        if isinstance(node.get("text"), str) and node["text"].strip() and not has_timing and not has_word_children:
             plain_parts.append(node["text"].strip())
         if isinstance(node.get("output_text"), str) and node["output_text"].strip():
             plain_parts.append(node["output_text"].strip())
 
-        for key in ("outputs", "segments", "alternatives", "candidates", "content", "parts", "transcription", "result"):
+        for key in ("outputs", "steps", "annotations", "segments", "alternatives", "candidates", "content", "parts", "transcription", "result"):
             if key in node:
                 _walk(node[key], spk)
 
@@ -122,8 +122,10 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
         if cur_spk and re.match(r"^(?:spk[:_ ]?)?\d+$", cur_spk, re.IGNORECASE):
             num = re.sub(r"\D+", "", cur_spk)
             if num:
-                text = f"[Speaker {int(num) + 1}] {text}"
-        cues.append((max(0.0, cue_start + offset_sec), max(cue_start + 0.25, cue_end + offset_sec), text))
+                text = f"Speaker {int(num) + 1}: {text}"
+        s = max(0.0, cue_start + offset_sec)
+        e = max(s + 0.25, cue_end + offset_sec)
+        cues.append((s, e, text))
         buf = []
 
     for w in words:
@@ -153,19 +155,35 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
 
     _flush()
 
+    for i in range(len(cues) - 1):
+        st, et, text = cues[i]
+        next_st = cues[i + 1][0]
+        if et > next_st - 0.01:
+            cues[i] = (st, max(st + 0.10, next_st - 0.01), text)
+
     blocks: list[str] = []
     for idx, (st, et, text) in enumerate(cues, start=1):
         blocks.append(f"{idx}\r\n{_fmt_srt_time(st)} --> {_fmt_srt_time(et)}\r\n{text}")
     return "\r\n\r\n".join(blocks) + ("\r\n" if blocks else "")
 
 
-def _compress_to_mp3(input_path: str, mp3_path: str) -> float:
-    ffmpeg = FFMPEG if os.path.exists(FFMPEG) else "ffmpeg"
+def _compress_to_mp3(input_path: str, mp3_path: str, ffmpeg_override: str = "") -> float:
+    if ffmpeg_override and os.path.exists(ffmpeg_override):
+        ffmpeg = ffmpeg_override
+    elif os.path.exists(FFMPEG):
+        ffmpeg = FFMPEG
+    else:
+        ffmpeg = "ffmpeg"
     subprocess.run(
         [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", mp3_path],
         check=True,
     )
-    ffprobe = ffmpeg.replace("ffmpeg.exe", "ffprobe.exe")
+    if os.path.isabs(ffmpeg):
+        probe_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+        candidate = os.path.join(os.path.dirname(ffmpeg), probe_name)
+        ffprobe = candidate if os.path.exists(candidate) else "ffprobe"
+    else:
+        ffprobe = "ffprobe"
     try:
         res = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", mp3_path],
@@ -243,6 +261,7 @@ def main() -> int:
     ap.add_argument("--output", required=True)
     ap.add_argument("--language", default="auto")
     ap.add_argument("--terms", default="")
+    ap.add_argument("--ffmpeg", default="")
     args = ap.parse_args()
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -254,7 +273,7 @@ def main() -> int:
     remote_name = ""
     try:
         mp3_path = os.path.join(tmp, "audio.mp3")
-        dur_sec = _compress_to_mp3(args.input, mp3_path)
+        dur_sec = _compress_to_mp3(args.input, mp3_path, args.ffmpeg)
         print("PROGRESS=15", flush=True)
         remote_name, file_uri = _upload_file(mp3_path, api_key)
         print("PROGRESS=45", flush=True)
@@ -289,8 +308,10 @@ def main() -> int:
         if not resp.ok:
             _raise_api_error(resp, "transcribe")
         data = resp.json()
+        if data.get("status") == "failed":
+            raise RuntimeError(f"Gemini Transcribe 1 job failed: {data.get('error', 'unknown error')}")
 
-        if payload.get("background") and data.get("id") and data.get("status") not in ("completed", "failed"):
+        if payload.get("background") and data.get("id") and data.get("status") != "completed":
             inter_id = data["id"]
             deadline = time.monotonic() + 1800.0
             while time.monotonic() < deadline:
@@ -304,6 +325,8 @@ def main() -> int:
                     break
                 if status == "failed":
                     raise RuntimeError(f"Gemini Transcribe 1 job failed: {data.get('error', 'unknown error')}")
+            else:
+                raise RuntimeError("Gemini Transcribe 1 job timed out waiting for completion.")
 
         print("PROGRESS=85", flush=True)
         words, plain_text = extract_words_from_response(data)

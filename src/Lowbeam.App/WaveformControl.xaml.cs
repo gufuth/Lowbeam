@@ -20,6 +20,8 @@ public partial class WaveformControl : UserControl
     private bool _dragging;
 
     public event Action<double>? SeekRequested;
+    public event Action<double>? SeekCommitted;
+    public bool IsDragging => _dragging;
 
     public WaveformControl()
     {
@@ -68,6 +70,16 @@ public partial class WaveformControl : UserControl
         {
             _dragging = false;
             WaveGrid.ReleaseMouseCapture();
+            SeekCommitted?.Invoke(_progress);
+        }
+    }
+
+    private void WaveGrid_LostMouseCapture(object sender, MouseEventArgs e)
+    {
+        if (_dragging)
+        {
+            _dragging = false;
+            SeekCommitted?.Invoke(_progress);
         }
     }
 

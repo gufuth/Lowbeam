@@ -416,6 +416,8 @@ public partial class MainWindow
         }
         else
         {
+            _ownedSubtitlePath = null;
+            _subsGenerated = false;
             RegenerateSubtitles("Locked subtitles paused — using active subtitle engine…");
         }
     }

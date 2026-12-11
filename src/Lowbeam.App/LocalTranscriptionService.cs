@@ -525,10 +525,13 @@ internal sealed class LocalTranscriptionService
             throw new InvalidOperationException(_ffmpeg.Summary);
         }
 
-        LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(_manifest);
-        if (!admission.Ready)
+        if (options.EffectiveEngine != LocalTranscriptionEngine.GeminiTranscribe1)
         {
-            throw new InvalidOperationException(admission.Summary);
+            LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(_manifest);
+            if (!admission.Ready)
+            {
+                throw new InvalidOperationException(admission.Summary);
+            }
         }
 
         string fullMediaPath = Path.GetFullPath(mediaPath);
@@ -621,7 +624,7 @@ internal sealed class LocalTranscriptionService
                 }
                 progress?.Report(new("transcribing", 0.25, "Uploading cleaned audio to Gemini Transcribe 1 (Ultra credits)…"));
                 (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
-                    wavePath, workerOutputPath, options, apiKey, progress, cancellationToken);
+                    wavePath, workerOutputPath, options, apiKey, _ffmpeg.FfmpegPath, progress, cancellationToken);
                 if (!ok)
                 {
                     throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
@@ -863,6 +866,7 @@ internal sealed class LocalTranscriptionService
         string outputSrtPath,
         LocalTranscriptionOptions options,
         string apiKey,
+        string? ffmpegPath,
         IProgress<LocalTranscriptionProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -894,6 +898,11 @@ internal sealed class LocalTranscriptionService
             psi.ArgumentList.Add(outputSrtPath);
             psi.ArgumentList.Add("--language");
             psi.ArgumentList.Add(languageArg);
+            if (!string.IsNullOrWhiteSpace(ffmpegPath) && File.Exists(ffmpegPath))
+            {
+                psi.ArgumentList.Add("--ffmpeg");
+                psi.ArgumentList.Add(ffmpegPath);
+            }
 
             using Process p = new() { StartInfo = psi };
             if (!p.Start())

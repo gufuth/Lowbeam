@@ -2688,6 +2688,13 @@ internal static class Program
 
         LockedTranscriptStore.Unlock(media, lockRoot);
         Require(!LockedTranscriptStore.TryGetState(media, lockRoot).Exists, "Unlock did not remove locked state");
+
+        string srcVtt = Path.Combine(root, "src.vtt");
+        File.WriteAllText(srcVtt, "WEBVTT\r\n\r\n00:01.000 --> 00:02.500\r\nWebVTT line\r\n\r\n");
+        LockedTranscriptState lockedVtt = LockedTranscriptStore.Lock(media, srcVtt, "VTT sidecar", lockRoot);
+        TimedTextDocument parsedLockedVtt = TimedTextService.Load(lockedVtt.SrtPath);
+        Require(parsedLockedVtt.Format == TimedTextFormat.SubRip && parsedLockedVtt.Cues.Count == 1 && parsedLockedVtt.Cues[0].Text == "WebVTT line",
+            "Locking a WebVTT file must convert cleanly to valid SubRip SRT");
     });
 
     private static void GeminiApiKeyStoreDpapiRoundTrip() => WithTestRoot(root =>

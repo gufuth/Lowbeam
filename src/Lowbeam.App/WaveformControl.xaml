@@ -8,7 +8,8 @@
               SizeChanged="WaveGrid_SizeChanged"
               MouseLeftButtonDown="WaveGrid_MouseLeftButtonDown"
               MouseMove="WaveGrid_MouseMove"
-              MouseLeftButtonUp="WaveGrid_MouseLeftButtonUp">
+              MouseLeftButtonUp="WaveGrid_MouseLeftButtonUp"
+              LostMouseCapture="WaveGrid_LostMouseCapture">
             <Canvas x:Name="WaveCanvas" Background="Transparent" />
         </Grid>
     </Border>
