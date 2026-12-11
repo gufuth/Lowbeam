@@ -369,6 +369,7 @@ public partial class MainWindow
             {
                 LoadTranscriptDocument(subtitlePath, mediaPath, announce: false);
             }
+            RefreshLockedSubtitlesUi();
             _ = StartAutoTranscriptAsync(mediaPath, subtitlePath);
             return true;
         }

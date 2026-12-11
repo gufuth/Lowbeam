@@ -64,6 +64,27 @@
             <Setter Property="MaxWidth" Value="300" />
         </Style>
 
+        <!-- Layman info badge: subtle (i) circle with immediate, long-readable tooltip -->
+        <Style x:Key="InfoBadge" TargetType="Border">
+            <Setter Property="Width" Value="15" />
+            <Setter Property="Height" Value="15" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Background" Value="#1A1E26" />
+            <Setter Property="BorderBrush" Value="#323A46" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Margin" Value="6,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Help" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="120" />
+            <Setter Property="ToolTipService.ShowDuration" Value="30000" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#252B36" />
+                    <Setter Property="BorderBrush" Value="#E6BC6A" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <Style x:Key="LowbeamScrollBar" TargetType="ScrollBar">
             <Setter Property="Width" Value="8" />
             <Setter Property="Margin" Value="8,0,0,0" />
@@ -1828,12 +1849,22 @@
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Auto Subtitles" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Auto Subtitles" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Writes captions automatically when you open a video that has none.&#x0a;Tip: Leave ON for hands-free subtitles. Everything stays on your PC unless you pick Gemini Transcribe 1.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchAutoSubsToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchAutoSubsToggle_Click" ToolTip="Automatically write subtitles locally when a video has none." />
                                             <Button x:Name="WatchRedoSubsButton" Grid.Column="2" Style="{StaticResource ToolButton}" Width="26" Height="26" Margin="6,0,0,0" Content="&#xE72C;" FontSize="11" Click="SoundSubs_Click" ToolTip="Rewrite subtitles from scratch." />
                                         </Grid>
                                         <StackPanel Margin="0,0,0,10">
-                                            <TextBlock Text="Spoken language" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Spoken language" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one to pick:&#x0a;• Auto-detect: best default when you aren't sure.&#x0a;• Bilingual (EN / ES): best when speakers switch between English and Spanish in the same video.&#x0a;• Spanish / French / Portuguese: locks to that language so short words aren't guessed wrong.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <ComboBox x:Name="WatchSpokenLangCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the video.">
                                                 <ComboBoxItem Content="Auto-detect" Tag="Auto" IsSelected="True" />
                                                 <ComboBoxItem Content="Bilingual (EN / ES)" Tag="BilingualEnEs" />
@@ -1845,7 +1876,12 @@
                                         </StackPanel>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language subtitles into natural English using your local Gemma 4 AI model.&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchTranslateToggle_Click" ToolTip="Translate spoken foreign-language subtitles into natural English locally using Gemma." />
                                             
                                         </Grid>
@@ -1857,24 +1893,59 @@
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips background music before listening for speech so loud songs don't drown out dialogue.&#x0a;Tip: Turn ON for music videos, vlogs, or scenes with loud soundtracks.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchIgnoreMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundIgnore_Click" />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lowers the speech threshold and gently boosts whispers so soft voices aren't skipped.&#x0a;Tip: Great for phone clips or quiet dialogue; turn OFF if room hiss causes stray captions.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchCatchQuietToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundQuiet_Click" />
                                             
                                         </Grid>
                                         <StackPanel Margin="0,0,0,10">
-                                            <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
-                                            <ComboBox x:Name="WatchSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Whisper Large-v3: best for Spanish, bilingual &amp; quiet speech. Whisper Turbo: fast balanced. Parakeet v3: fastest for clean English/European.">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <ComboBox x:Name="WatchSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Choose which speech engine writes subtitles." >
                                                 <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
                                                 <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
                                                 <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
+                                                <ComboBoxItem Content="Gemini Transcribe 1 (Cloud · Ultra)" Tag="gemini_transcribe_1" />
                                             </ComboBox>
                                         </StackPanel>
+                                        <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="Lock transcription" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Saves a protected copy of the current subtitles for this video so switching engines or reopening never overwrites or re-bills them.&#x0a;Tip: Use the switch below to flip locked subtitles ON or OFF anytime.">
+                                                            <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <Button x:Name="WatchLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Lock current" Click="WatchLockSubsButton_Click" />
+                                                </Grid>
+                                                <Grid x:Name="WatchUseLockedRow" Margin="0,7,0,0" Visibility="Collapsed">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="WatchLockedLabelText" Text="Use locked subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <CheckBox x:Name="WatchUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchUseLockedToggle_Click" ToolTip="ON uses your locked subtitles; OFF lets the active engine generate fresh ones without deleting your lock." />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
                                         <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
                                     </StackPanel>
                                 </Border>
@@ -1884,20 +1955,35 @@
                                         <TextBlock Text="VOICE &amp; NOISE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Remove music &amp; singing" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Remove music &amp; singing" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Splits the audio into a voice track and a music track so you can mute background songs live—and also gives subtitles cleaner speech.&#x0a;Tip: First click takes a few seconds to split; after that, toggling is instant.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Separates vocals/speech from backing music using your selected stem engine so you can toggle music off." />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                            <TextBlock Text="Remove background noise" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Remove background noise" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Cuts hiss, fan hum, and room rumble live while playing, and runs MossFormer2 cleanup before writing subtitles.&#x0a;Tip: Best for noisy outdoor clips or echoey rooms.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Reduces hiss, hum, and room noise live and feeds cleaner voices into subtitles." />
                                             
                                         </Grid>
                                         <StackPanel Margin="0,2,0,10">
                                             <Grid>
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <TextBlock Text="Make voices clearer" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <TextBlock Text="Make voices clearer" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lifts speech clarity, trims low rumble, and levels quiet vs loud dialogue on the fly.&#x0a;Tip: Double-click the slider anytime to reset to 0.">
+                                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
                                                 <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
                                                     <TextBlock x:Name="PicVoicesValue" Text="0" Foreground="{StaticResource TextBrush}" FontSize="11" Typography.NumeralAlignment="Tabular" />
                                                 </Border>
@@ -1906,7 +1992,12 @@
                                             <Slider x:Name="PicVoices" Margin="0,4,0,0" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="PicVoices_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,10">
-                                            <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,5" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Studio (SubRoformer): Highest quality separation for music-heavy clips.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos with very good voice/music separation.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
                                                 <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
@@ -2229,7 +2320,12 @@
                 <!-- PICTURES MODE INSPECTOR -->
                 <ScrollViewer x:Name="PicturesInspectorPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
                     <StackPanel>
-                        <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                            <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;Tip: Use the Restored ↔ Original slider after running to blend natural texture back in.">
+                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
                         </Button>
@@ -2308,7 +2404,12 @@
                                 </Grid>
                             </StackPanel>
                         </Border>
-                        <TextBlock Text="CLEANUP &amp; EXPORT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                        <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                            <TextBlock Text="CLEANUP &amp; EXPORT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool is better at what:&#x0a;• Resemble AI: Studio-quality voice warmth &amp; clarity (blend Dry ↔ Studio at 75%).&#x0a;• MossFormer2: Best for heavy room echo, reverb, or old noisy recordings.&#x0a;Tip: Turn on 'Clean noise first' before Resemble on echoey rooms.">
+                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </StackPanel>
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
                         </Button>
@@ -3361,6 +3462,7 @@
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,18">
                     <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource LowbeamScrollBar}" /></ScrollViewer.Resources>
+                    <StackPanel>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" MinWidth="280" />
@@ -3449,6 +3551,38 @@
 </StackPanel>
 </Border>
                     </Grid>
+
+                    <Border Margin="0,18,0,0" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="CLOUD SUBTITLES (ULTRA CREDITS)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="How it works: Paste an API key from Google AI Studio (where your $99 Ultra plan gives $40/mo in free credits).&#x0a;Lowbeam stays 100% offline unless you explicitly choose 'Gemini Transcribe 1' in Subtitle engine.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="Gemini Transcribe 1 (Optional 4th Engine)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SettingsGeminiKeyStatusText" Margin="0,8,0,12" Text="Not set — paste your Google AI Studio key below to use your Ultra $40/mo credits." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
+                                <Grid MaxWidth="520" HorizontalAlignment="Left">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="300" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <PasswordBox x:Name="SettingsGeminiKeyBox" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Encrypted locally with Windows DPAPI. Never shared unless you pick Gemini Transcribe 1." />
+                                    <Button x:Name="SettingsSaveGeminiKeyButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="32" Margin="8,0,0,0" Padding="13,0" Content="Save Key" Click="SettingsSaveGeminiKey_Click" />
+                                    <Button x:Name="SettingsClearGeminiKeyButton" Grid.Column="2" Style="{StaticResource SoftButton}" Height="32" Margin="6,0,0,0" Padding="13,0" Content="Clear" Click="SettingsClearGeminiKey_Click" />
+                                    <Button x:Name="SettingsOpenAiStudioButton" Grid.Column="3" Style="{StaticResource SoftButton}" Height="32" Margin="6,0,0,0" Padding="13,0" Content="Open AI Studio…" Click="SettingsOpenAiStudio_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    </StackPanel>
                 </ScrollViewer>
 
                 <Border Grid.Row="2" Padding="24,12" Background="{StaticResource RaisedSurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
@@ -3483,7 +3617,7 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <TextBlock x:Name="CurrentTimeText" Typography.NumeralAlignment="Tabular" Text="00:00" Foreground="{StaticResource ContinuityBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Canvas x:Name="TimelineHeatmapCanvas" Grid.Column="1" Margin="16,0" Height="18" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.85" SizeChanged="TimelineHeatmapCanvas_SizeChanged" />
-                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
+                    <Slider x:Name="TimelineSlider" Grid.Column="1" Margin="12,0" Minimum="0" Maximum="1" Value="0" IsMoveToPointEnabled="True" Style="{StaticResource TimelineSlider}" IsEnabled="False" PreviewMouseLeftButtonDown="TimelineSlider_PreviewMouseDown" PreviewMouseMove="TimelineSlider_PreviewMouseMove" ValueChanged="TimelineSlider_ValueChanged" PreviewMouseLeftButtonUp="TimelineSlider_PreviewMouseUp" LostMouseCapture="TimelineSlider_LostMouseCapture" KeyUp="TimelineSlider_KeyUp" AutomationProperties.Name="Playback position" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to seek." />
                     <Canvas x:Name="ClipMarks" Grid.Column="1" Margin="12,0" IsHitTestVisible="False" Visibility="Collapsed" ClipToBounds="False">
                         <Border x:Name="ClipBand" Canvas.Top="8" Height="8" Background="#e0a458" Opacity="0.55" CornerRadius="2" />
                         <Grid x:Name="ClipInFlag" Canvas.Top="0" Width="11" Height="24">

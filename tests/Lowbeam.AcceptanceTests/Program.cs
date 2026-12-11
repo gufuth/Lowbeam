@@ -284,7 +284,9 @@ internal static class Program
             ("SingleInstanceBridge batches multi-select paths over named pipe", SingleInstanceBridgeBatchesMultiSelectOverPipe),
             ("App.xaml ComboBox template uses PART_Popup", AppXamlComboBoxTemplateUsesPartPopup),
             ("MusicOffCacheFolder separates stem engines", MusicOffCacheFolderSeparatesStemEngines),
-            ("SingleInstanceBridge rapid cancel and dispose has no ObjectDisposedException", SingleInstanceBridgeRapidCancelDisposeHasNoExceptions)
+            ("SingleInstanceBridge rapid cancel and dispose has no ObjectDisposedException", SingleInstanceBridgeRapidCancelDisposeHasNoExceptions),
+            ("LockedTranscriptStore locks toggles and unlocks subtitles", LockedTranscriptStoreRoundTripAndToggle),
+            ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2547,11 +2549,16 @@ internal static class Program
         string cleanTurboKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
             Engine: LocalTranscriptionEngine.WhisperCppTurbo,
             CleanAudio: true));
+        string geminiKey = service.CreateCacheKey(media, new LocalTranscriptionOptions(
+            Engine: LocalTranscriptionEngine.GeminiTranscribe1,
+            CleanAudio: false));
 
         Require(fwKey != turboKey, "FasterWhisperLargeV3 and WhisperCppTurbo must not share cache keys");
         Require(turboKey != parakeetKey, "WhisperCppTurbo and ParakeetV3 must not share cache keys");
         Require(fwKey != parakeetKey, "FasterWhisperLargeV3 and ParakeetV3 must not share cache keys");
         Require(turboKey != cleanTurboKey, "CleanAudio=true and CleanAudio=false must not share cache keys");
+        Require(geminiKey != fwKey && geminiKey != turboKey && geminiKey != parakeetKey,
+            "GeminiTranscribe1 must have its own distinct cache key");
     });
 
     private static void SingleInstanceBridgeBatchesMultiSelectOverPipe()
@@ -2661,4 +2668,39 @@ internal static class Program
             TaskScheduler.UnobservedTaskException -= handler;
         }
     }
+
+    private static void LockedTranscriptStoreRoundTripAndToggle() => WithTestRoot(root =>
+    {
+        string media = CreateMedia(root, "movie.mp4", [1, 2, 3, 4]);
+        string srcSrt = Path.Combine(root, "src.srt");
+        File.WriteAllText(srcSrt, "1\r\n00:00:00,500 --> 00:00:02,000\r\nLocked line\r\n\r\n");
+        string lockRoot = Path.Combine(root, "locked");
+
+        Require(!LockedTranscriptStore.TryGetState(media, lockRoot).Exists, "Unlocked file should report Exists=false");
+        LockedTranscriptState locked = LockedTranscriptStore.Lock(media, srcSrt, "Gemini Transcribe 1", lockRoot);
+        Require(locked.Exists && locked.UseLocked && File.Exists(locked.SrtPath), "Locked state did not persist");
+        Require(File.ReadAllText(locked.SrtPath).Contains("Locked line", StringComparison.Ordinal), "Locked SRT content mismatch");
+
+        LockedTranscriptState paused = LockedTranscriptStore.SetUseLocked(media, false, lockRoot);
+        Require(paused.Exists && !paused.UseLocked, "SetUseLocked(false) did not persist");
+        LockedTranscriptState resumed = LockedTranscriptStore.SetUseLocked(media, true, lockRoot);
+        Require(resumed.Exists && resumed.UseLocked, "SetUseLocked(true) did not persist");
+
+        LockedTranscriptStore.Unlock(media, lockRoot);
+        Require(!LockedTranscriptStore.TryGetState(media, lockRoot).Exists, "Unlock did not remove locked state");
+    });
+
+    private static void GeminiApiKeyStoreDpapiRoundTrip() => WithTestRoot(root =>
+    {
+        string keyPath = Path.Combine(root, "gemini-key.dpapi");
+        Require(string.IsNullOrEmpty(GeminiApiKeyStore.Load(keyPath)) || !GeminiApiKeyStore.HasSavedKey(keyPath),
+            "New DPAPI path should not report saved key");
+        GeminiApiKeyStore.Save("AIzaTestKey1234567890", keyPath);
+        Require(GeminiApiKeyStore.HasSavedKey(keyPath), "Saved DPAPI file missing");
+        string rawBytesAsText = File.ReadAllText(keyPath);
+        Require(!rawBytesAsText.Contains("AIzaTestKey", StringComparison.Ordinal), "API key must be DPAPI-encrypted on disk");
+        Require(GeminiApiKeyStore.Load(keyPath) == "AIzaTestKey1234567890", "DPAPI round trip failed");
+        GeminiApiKeyStore.Clear(keyPath);
+        Require(!GeminiApiKeyStore.HasSavedKey(keyPath), "Clear did not delete DPAPI file");
+    });
 }

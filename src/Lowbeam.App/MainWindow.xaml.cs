@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private bool _timelineDragging;
     private long _lastScrubSeekTickMs;
     private long _seekGraceUntilMs;
+    private long _pendingSeekTargetMs = -1;
     private long _lastPlayheadDisplaySec = -1;
     private double[] _timelineHeatmapPeaks = [];
     private readonly List<System.Windows.Shapes.Rectangle> _heatmapBars = [];
@@ -488,17 +489,25 @@ public partial class MainWindow : Window
 
     private void PlayheadTimer_Tick(object? sender, EventArgs e)
     {
-        if (!_embedded || _engine is null || _timelineDragging || _operationInProgress || _closing)
-        {
-            return;
-        }
-        if (Environment.TickCount64 < _seekGraceUntilMs)
+        if (!_embedded || _engine is null || _timelineDragging || TimelineSlider.IsMouseCaptured || _operationInProgress || _closing)
         {
             return;
         }
         if (!_engine.TryReadPlayhead(out long posMs, out long lenMs) || lenMs <= 0)
         {
             return;
+        }
+        if (Environment.TickCount64 < _seekGraceUntilMs)
+        {
+            if (_pendingSeekTargetMs >= 0 && Math.Abs(posMs - _pendingSeekTargetMs) <= 2000)
+            {
+                _seekGraceUntilMs = 0;
+                _pendingSeekTargetMs = -1;
+            }
+            else
+            {
+                return;
+            }
         }
 
         _syncingControls = true;
@@ -640,9 +649,19 @@ public partial class MainWindow : Window
             TimelineSlider.Maximum = Math.Max(1, state?.TotalTimeMilliseconds ?? 1);
             TimelineSlider.SmallChange = 5000;
             TimelineSlider.LargeChange = 30000;
-            if (!_timelineDragging && !TimelineSlider.IsMouseCaptureWithin && Environment.TickCount64 >= _seekGraceUntilMs)
+            if (!_timelineDragging && !TimelineSlider.IsMouseCaptured && !TimelineSlider.IsMouseCaptureWithin)
             {
-                TimelineSlider.Value = Math.Clamp(state?.PositionMilliseconds ?? 0, 0, TimelineSlider.Maximum);
+                long pos = state?.PositionMilliseconds ?? 0;
+                bool inGrace = Environment.TickCount64 < _seekGraceUntilMs;
+                if (!inGrace || (_pendingSeekTargetMs >= 0 && Math.Abs(pos - _pendingSeekTargetMs) <= 2000))
+                {
+                    if (inGrace)
+                    {
+                        _seekGraceUntilMs = 0;
+                        _pendingSeekTargetMs = -1;
+                    }
+                    TimelineSlider.Value = Math.Clamp(pos, 0, TimelineSlider.Maximum);
+                }
             }
             if (!_volumeDragging)
             {
@@ -1089,6 +1108,7 @@ public partial class MainWindow : Window
         NowPlayingRailButton.Tag = null;
         UpdateFileAssociationUi();
         RefreshToolStatus();
+        RefreshGeminiKeySettingsUi();
         await UpdateGpuSettingsStatusAsync();
         RegisterFileAssociationButton.Focus();
     }
@@ -1100,6 +1120,7 @@ public partial class MainWindow : Window
         NowPlayingRailButton.Tag = null;
         UpdateFileAssociationUi();
         RefreshToolStatus();
+        RefreshGeminiKeySettingsUi();
         await UpdateGpuSettingsStatusAsync();
     }
 
@@ -1732,6 +1753,7 @@ public partial class MainWindow : Window
             RefreshTranscriptResults();
             LoadSiblingNativeOrTranslatedTranscript(path);
             RefreshTranscriptViews();
+            RefreshLockedSubtitlesUi();
             if (announce)
             {
                 ActionStatusText.Text = "Local timed text indexed; playback was not changed";
@@ -4578,19 +4600,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private void TimelineSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    private long ComputeTimelineMsFromPointer(MouseEventArgs e)
     {
-        _timelineDragging = true;
+        double width = Math.Max(1.0, TimelineSlider.ActualWidth);
+        double frac = Math.Clamp(e.GetPosition(TimelineSlider).X / width, 0.0, 1.0);
+        return Math.Clamp((long)Math.Round(frac * TimelineSlider.Maximum), 0, (long)Math.Max(0, TimelineSlider.Maximum));
     }
 
-    private void TimelineSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void UpdateTimelineScrubVisualsAndFastSeek(long targetMs, bool forceSeek)
     {
-        if (!_timelineDragging || _syncingControls)
-        {
-            return;
-        }
-
-        long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
         long totalMs = (long)Math.Max(0, TimelineSlider.Maximum);
         _lastPlayheadDisplaySec = -1;
         CurrentTimeText.Text = FormatTime(targetMs);
@@ -4603,11 +4621,70 @@ public partial class MainWindow : Window
         }
 
         long now = Environment.TickCount64;
-        if (now - _lastScrubSeekTickMs >= 33)
+        if (forceSeek || now - _lastScrubSeekTickMs >= 40)
         {
             _lastScrubSeekTickMs = now;
             _engine?.SeekFast(targetMs);
         }
+    }
+
+    private void TimelineSlider_PreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (!TimelineSlider.IsEnabled || TimelineSlider.Maximum <= 0)
+        {
+            return;
+        }
+        e.Handled = true;
+        _timelineDragging = true;
+        TimelineSlider.Focus();
+        TimelineSlider.CaptureMouse();
+        long targetMs = ComputeTimelineMsFromPointer(e);
+        _syncingControls = true;
+        try
+        {
+            TimelineSlider.Value = targetMs;
+        }
+        finally
+        {
+            _syncingControls = false;
+        }
+        UpdateTimelineScrubVisualsAndFastSeek(targetMs, forceSeek: true);
+    }
+
+    private void TimelineSlider_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_timelineDragging)
+        {
+            return;
+        }
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            CommitTimelineScrub();
+            return;
+        }
+        e.Handled = true;
+        long targetMs = ComputeTimelineMsFromPointer(e);
+        _syncingControls = true;
+        try
+        {
+            TimelineSlider.Value = targetMs;
+        }
+        finally
+        {
+            _syncingControls = false;
+        }
+        UpdateTimelineScrubVisualsAndFastSeek(targetMs, forceSeek: false);
+    }
+
+    private void TimelineSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_timelineDragging || _syncingControls)
+        {
+            return;
+        }
+
+        long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
+        UpdateTimelineScrubVisualsAndFastSeek(targetMs, forceSeek: false);
     }
 
     private void CommitTimelineScrub()
@@ -4620,13 +4697,31 @@ public partial class MainWindow : Window
         _timelineDragging = false;
         _lastPlayheadDisplaySec = -1;
         long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
-        _seekGraceUntilMs = Environment.TickCount64 + 350;
+        _pendingSeekTargetMs = targetMs;
+        _seekGraceUntilMs = Environment.TickCount64 + 1200;
+        if (TimelineSlider.IsMouseCaptured)
+        {
+            TimelineSlider.ReleaseMouseCapture();
+        }
         _engine?.Seek(targetMs);
+        long totalMs = (long)Math.Max(0, TimelineSlider.Maximum);
         CurrentTimeText.Text = FormatTime(targetMs);
+        PositionText.Text = $"{FormatTime(targetMs)} / {FormatTime(totalMs)}";
         UpdateShelfPlayhead(targetMs);
+        if (totalMs > 0)
+        {
+            UpdateTimelineHeatmapProgress(targetMs, totalMs);
+        }
     }
 
-    private void TimelineSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e) => CommitTimelineScrub();
+    private void TimelineSlider_PreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_timelineDragging)
+        {
+            e.Handled = true;
+            CommitTimelineScrub();
+        }
+    }
 
     private void TimelineSlider_LostMouseCapture(object sender, MouseEventArgs e) => CommitTimelineScrub();
 
@@ -4636,7 +4731,8 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
-            _seekGraceUntilMs = Environment.TickCount64 + 350;
+            _pendingSeekTargetMs = targetMs;
+            _seekGraceUntilMs = Environment.TickCount64 + 1200;
             _engine?.Seek(targetMs);
             CurrentTimeText.Text = FormatTime(targetMs);
             UpdateShelfPlayhead(targetMs);

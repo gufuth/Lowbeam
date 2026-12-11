@@ -49,7 +49,8 @@ internal enum LocalTranscriptionEngine
 {
     FasterWhisperLargeV3,
     WhisperCppTurbo,
-    ParakeetV3
+    ParakeetV3,
+    GeminiTranscribe1
 }
 
 internal sealed record LocalTranscriptionOptions(
@@ -607,7 +608,29 @@ internal sealed class LocalTranscriptionService
             int failedStretches = 0;
             bool transcribed = false;
             bool usedParakeet = false;
-            if (ShouldUseFasterWhisper(options))
+            if (options.EffectiveEngine == LocalTranscriptionEngine.GeminiTranscribe1)
+            {
+                string apiKey = GeminiApiKeyStore.Load();
+                if (string.IsNullOrWhiteSpace(apiKey))
+                {
+                    throw new InvalidOperationException("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.");
+                }
+                if (!File.Exists(LowbeamPaths.AudioPython) || !File.Exists(LowbeamPaths.GeminiTranscribeScript))
+                {
+                    throw new InvalidOperationException("Gemini Transcribe 1 worker script is missing.");
+                }
+                progress?.Report(new("transcribing", 0.25, "Uploading cleaned audio to Gemini Transcribe 1 (Ultra credits)…"));
+                (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
+                    wavePath, workerOutputPath, options, apiKey, progress, cancellationToken);
+                if (!ok)
+                {
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
+                        ? "Gemini Transcribe 1 could not transcribe this audio."
+                        : err);
+                }
+                transcribed = true;
+            }
+            else if (ShouldUseFasterWhisper(options))
             {
                 transcribed = await TryRunFasterWhisperBilingualAsync(
                     wavePath, workerOutputPath, livePath, options, startMilliseconds,
@@ -832,6 +855,98 @@ internal sealed class LocalTranscriptionService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return null;
+        }
+    }
+
+    private static async Task<(bool Ok, string? Error)> TryRunGeminiTranscribeAsync(
+        string wavePath,
+        string outputSrtPath,
+        LocalTranscriptionOptions options,
+        string apiKey,
+        IProgress<LocalTranscriptionProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            string languageArg = options.Language switch
+            {
+                LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
+                LocalTranscriptionLanguage.English => "en",
+                LocalTranscriptionLanguage.Spanish => "es",
+                LocalTranscriptionLanguage.French => "fr",
+                LocalTranscriptionLanguage.Portuguese => "pt",
+                _ => "auto"
+            };
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.GeminiTranscribeScript) ?? LowbeamPaths.RepoRoot
+            };
+            psi.Environment["GEMINI_API_KEY"] = apiKey;
+            psi.ArgumentList.Add(LowbeamPaths.GeminiTranscribeScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(wavePath);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(outputSrtPath);
+            psi.ArgumentList.Add("--language");
+            psi.ArgumentList.Add(languageArg);
+
+            using Process p = new() { StartInfo = psi };
+            if (!p.Start())
+            {
+                return (false, "Could not start Gemini Transcribe 1 worker.");
+            }
+            WhisperCppTranscriptionWorker.LowerPriority(p);
+            try
+            {
+                Task<string> errTask = p.StandardError.ReadToEndAsync(cancellationToken);
+                while (true)
+                {
+                    string? line = await p.StandardOutput.ReadLineAsync(cancellationToken);
+                    if (line is null)
+                    {
+                        break;
+                    }
+                    if (line.StartsWith("PROGRESS=", StringComparison.Ordinal) &&
+                        int.TryParse(line.AsSpan("PROGRESS=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
+                    {
+                        double frac = 0.25 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.50;
+                        progress?.Report(new("transcribing", frac, $"Gemini Transcribe 1 ({pct}%)"));
+                    }
+                }
+                await p.WaitForExitAsync(cancellationToken);
+                string err = (await errTask).Trim();
+                if (p.ExitCode == 0 && File.Exists(outputSrtPath) && new FileInfo(outputSrtPath).Length > 0)
+                {
+                    string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                    if (!string.IsNullOrWhiteSpace(cleaned))
+                    {
+                        WriteTextAtomically(outputSrtPath, cleaned);
+                        return (true, null);
+                    }
+                    return (false, "Gemini Transcribe 1 returned an empty transcript.");
+                }
+                return (false, string.IsNullOrWhiteSpace(err) ? $"Gemini Transcribe 1 exited with code {p.ExitCode}." : err);
+            }
+            finally
+            {
+                if (!p.HasExited)
+                {
+                    TryKill(p);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (false, ex.Message);
         }
     }
 
@@ -1720,6 +1835,7 @@ internal sealed class LocalTranscriptionService
         }
         parts.Add(options.EffectiveEngine switch
         {
+            LocalTranscriptionEngine.GeminiTranscribe1 => "gemini-transcribe-1-v1",
             LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3",
             LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => "fw-large-v3-v1",
             _ => "whisper-cpp-turbo-v1",

@@ -269,6 +269,17 @@ public partial class MainWindow
             return;
         }
 
+        if (!refresh && LockedTranscriptStore.TryGetState(mediaPath) is { Exists: true, UseLocked: true } locked)
+        {
+            _ownedSubtitlePath = locked.SrtPath;
+            _subsGenerated = true;
+            _engine?.ReloadSubtitle(locked.SrtPath);
+            LoadTranscriptDocument(locked.SrtPath, mediaPath, announce: false);
+            RefreshLockedSubtitlesUi();
+            ActionStatusText.Text = $"Using locked subtitles ({locked.Label})";
+            return;
+        }
+
         CancellationTokenSource cancellation = new();
         _autoTranscriptCancellation = cancellation;
         try

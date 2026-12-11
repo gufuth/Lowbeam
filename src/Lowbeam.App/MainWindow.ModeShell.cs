@@ -297,6 +297,7 @@ public partial class MainWindow
         {
             "whisper_turbo" => LocalTranscriptionEngine.WhisperCppTurbo,
             "parakeet_v3" => LocalTranscriptionEngine.ParakeetV3,
+            "gemini_transcribe_1" => LocalTranscriptionEngine.GeminiTranscribe1,
             _ => LocalTranscriptionEngine.FasterWhisperLargeV3
         };
         if (_subEngine == picked)
@@ -307,13 +308,167 @@ public partial class MainWindow
         _subEngine = picked;
         if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
         {
+            if (_ownedMediaPath is { } media && LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
+            {
+                ActionStatusText.Text = "Subtitles are locked for this video — turn off 'Use locked' to re-run.";
+                return;
+            }
             string label = picked switch
             {
                 LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
                 LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
+                LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
                 _ => "Whisper Large-v3"
             };
             RegenerateSubtitles($"Subtitle engine switched to {label}: updating subtitles…");
+        }
+    }
+
+    private void RefreshLockedSubtitlesUi()
+    {
+        if (WatchLockSubsButton is null || WatchUseLockedRow is null || WatchUseLockedToggle is null)
+        {
+            return;
+        }
+        if (_ownedMediaPath is not { } media)
+        {
+            WatchLockSubsButton.Content = "Lock current";
+            WatchLockSubsButton.IsEnabled = false;
+            WatchUseLockedRow.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        LockedTranscriptState state = LockedTranscriptStore.TryGetState(media);
+        bool hasActiveSubs = !string.IsNullOrWhiteSpace(_ownedSubtitlePath) && File.Exists(_ownedSubtitlePath);
+        WatchLockSubsButton.IsEnabled = state.Exists || hasActiveSubs;
+        WatchLockSubsButton.Content = state.Exists ? "Unlock" : "Lock current";
+        WatchUseLockedRow.Visibility = state.Exists ? Visibility.Visible : Visibility.Collapsed;
+        WatchUseLockedToggle.IsChecked = state.UseLocked;
+        if (WatchLockedLabelText is not null)
+        {
+            WatchLockedLabelText.Text = state.Exists ? $"Use locked ({state.Label})" : "Use locked subtitles";
+        }
+    }
+
+    private void WatchLockSubsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media)
+        {
+            ShowToast("Open a video or audio file first.", null);
+            return;
+        }
+
+        LockedTranscriptState existing = LockedTranscriptStore.TryGetState(media);
+        if (existing.Exists)
+        {
+            LockedTranscriptStore.Unlock(media);
+            RefreshLockedSubtitlesUi();
+            ShowToast("Unlocked subtitles for this video.", null);
+            return;
+        }
+
+        string? activeSrt = _showingEnglishTranslation && _translatedTranscriptDoc is { SourcePath: { } eng } && File.Exists(eng)
+            ? eng
+            : (_ownedSubtitlePath is { } own && File.Exists(own) ? own : _transcriptDocument?.SourcePath);
+        if (string.IsNullOrWhiteSpace(activeSrt) || !File.Exists(activeSrt))
+        {
+            ShowToast("Generate or load subtitles first before locking them.", null);
+            return;
+        }
+
+        string engineLabel = _subEngine switch
+        {
+            LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
+            LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
+            LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
+            _ => "Whisper Large-v3"
+        };
+        if (_showingEnglishTranslation)
+        {
+            engineLabel += " · EN";
+        }
+        LockedTranscriptStore.Lock(media, activeSrt, engineLabel);
+        RefreshLockedSubtitlesUi();
+        ShowToast("Subtitles locked in! They won't be overwritten or re-billed.", null);
+    }
+
+    private void WatchUseLockedToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media)
+        {
+            return;
+        }
+        bool useLocked = WatchUseLockedToggle.IsChecked == true;
+        LockedTranscriptState state = LockedTranscriptStore.SetUseLocked(media, useLocked);
+        RefreshLockedSubtitlesUi();
+        if (!state.Exists)
+        {
+            return;
+        }
+
+        if (useLocked)
+        {
+            _ownedSubtitlePath = state.SrtPath;
+            _subsGenerated = true;
+            _engine?.ReloadSubtitle(state.SrtPath);
+            LoadTranscriptDocument(state.SrtPath, media, announce: false);
+            ActionStatusText.Text = "Using locked subtitles.";
+        }
+        else
+        {
+            RegenerateSubtitles("Locked subtitles paused — using active subtitle engine…");
+        }
+    }
+
+    private void RefreshGeminiKeySettingsUi()
+    {
+        if (SettingsGeminiKeyStatusText is not null)
+        {
+            SettingsGeminiKeyStatusText.Text = GeminiApiKeyStore.GetMaskedStatus();
+        }
+    }
+
+    private void SettingsSaveGeminiKey_Click(object sender, RoutedEventArgs e)
+    {
+        string entered = SettingsGeminiKeyBox?.Password?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(entered))
+        {
+            ShowToast("Paste a Google AI Studio API key first.", null);
+            return;
+        }
+        GeminiApiKeyStore.Save(entered);
+        if (SettingsGeminiKeyBox is not null)
+        {
+            SettingsGeminiKeyBox.Password = string.Empty;
+        }
+        RefreshGeminiKeySettingsUi();
+        SettingsStatusText.Text = "Saved Google AI Studio API key (encrypted locally with Windows DPAPI).";
+        ShowToast("Gemini API key saved securely.", null);
+    }
+
+    private void SettingsClearGeminiKey_Click(object sender, RoutedEventArgs e)
+    {
+        GeminiApiKeyStore.Clear();
+        if (SettingsGeminiKeyBox is not null)
+        {
+            SettingsGeminiKeyBox.Password = string.Empty;
+        }
+        RefreshGeminiKeySettingsUi();
+        SettingsStatusText.Text = "Cleared saved Google AI Studio API key.";
+    }
+
+    private void SettingsOpenAiStudio_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://aistudio.google.com/apikey")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not open browser: {ex.Message}", null);
         }
     }
 

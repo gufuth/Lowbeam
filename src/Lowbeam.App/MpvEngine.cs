@@ -724,7 +724,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         positionMs = 0;
         durationMs = 0;
-        if (_h == nint.Zero || !_hasMedia || !_loaded || _failed)
+        if (_h == nint.Zero || !_hasMedia || !_loaded || _failed || Flag("seeking"))
         {
             return false;
         }
