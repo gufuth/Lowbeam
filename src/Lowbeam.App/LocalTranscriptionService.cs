@@ -613,24 +613,9 @@ internal sealed class LocalTranscriptionService
             bool usedParakeet = false;
             if (options.EffectiveEngine == LocalTranscriptionEngine.GeminiTranscribe1)
             {
-                string apiKey = GeminiApiKeyStore.Load();
-                if (string.IsNullOrWhiteSpace(apiKey))
-                {
-                    throw new InvalidOperationException("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.");
-                }
-                if (!File.Exists(LowbeamPaths.AudioPython) || !File.Exists(LowbeamPaths.GeminiTranscribeScript))
-                {
-                    throw new InvalidOperationException("Gemini Transcribe 1 worker script is missing.");
-                }
-                progress?.Report(new("transcribing", 0.25, "Uploading cleaned audio to Gemini Transcribe 1 (Ultra credits)…"));
-                (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
-                    wavePath, workerOutputPath, options, apiKey, _ffmpeg.FfmpegPath, progress, cancellationToken);
-                if (!ok)
-                {
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
-                        ? "Gemini Transcribe 1 could not transcribe this audio."
-                        : err);
-                }
+                failedStretches = await TranscribeWithGeminiInChunksAsync(
+                    wavePath, jobDirectory, workerOutputPath, options, _ffmpeg.FfmpegPath,
+                    progress, cancellationToken, onPartial, livePath, startMilliseconds);
                 transcribed = true;
             }
             else if (ShouldUseFasterWhisper(options))
@@ -861,6 +846,220 @@ internal sealed class LocalTranscriptionService
         }
     }
 
+    private async Task<int> TranscribeWithGeminiInChunksAsync(
+        string wavePath,
+        string jobDirectory,
+        string finalSrtPath,
+        LocalTranscriptionOptions options,
+        string? ffmpegPath,
+        IProgress<LocalTranscriptionProgress>? progress,
+        CancellationToken cancellationToken,
+        Action<string>? onPartial,
+        string livePath,
+        long startMilliseconds)
+    {
+        string apiKey = GeminiApiKeyStore.Load();
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new InvalidOperationException("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.");
+        }
+        if (!File.Exists(LowbeamPaths.AudioPython) || !File.Exists(LowbeamPaths.GeminiTranscribeScript))
+        {
+            throw new InvalidOperationException("Gemini Transcribe 1 worker script is missing.");
+        }
+
+        double total = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
+        if (total <= 120.0)
+        {
+            progress?.Report(new("transcribing", 0.25, "Uploading audio to Gemini Transcribe 1…"));
+            (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
+                wavePath, finalSrtPath, options, apiKey, ffmpegPath, progress, cancellationToken, allowEmpty: false);
+            if (!ok)
+            {
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
+                    ? "Gemini Transcribe 1 could not transcribe this audio."
+                    : err);
+            }
+            if (onPartial is not null && File.Exists(finalSrtPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
+                File.Copy(finalSrtPath, livePath, overwrite: true);
+                onPartial(livePath);
+            }
+            return 0;
+        }
+
+        double from = Math.Clamp(startMilliseconds / 1_000d, 0, Math.Max(0, total - 1));
+        if (total - from < 5)
+        {
+            from = 0;
+        }
+
+        List<(double Start, double Length)> plan = [];
+        double position = from;
+        double size = 60;
+        while (position < total - 0.5)
+        {
+            double length = Math.Min(size, total - position);
+            if (total - (position + length) < 30)
+            {
+                length = total - position;
+            }
+            plan.Add((position, length));
+            position += length;
+            size = 240;
+        }
+
+        position = 0;
+        while (position < from - 0.5)
+        {
+            double length = Math.Min(240, from - position);
+            if (from - (position + length) < 30)
+            {
+                length = from - position;
+            }
+            plan.Add((position, length));
+            position += length;
+        }
+
+        if (plan.Count == 0)
+        {
+            plan.Add((0, Math.Max(total, 1)));
+        }
+
+        List<(string Srt, double Offset)> done = [];
+        string? lastFailure = null;
+        double covered = 0;
+        List<int> pending = Enumerable.Range(0, plan.Count).ToList();
+        int failedStretches = 0;
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            int pick = 0;
+            long? viewerMs = ViewerPositionMilliseconds?.Invoke();
+            if (viewerMs is long viewer && viewer >= 0)
+            {
+                double viewerSeconds = viewer / 1_000d;
+                int ahead = pending.FindIndex(index => plan[index].Start + plan[index].Length > viewerSeconds);
+                pick = ahead >= 0 ? ahead : 0;
+            }
+
+            int i = pending[pick];
+            pending.RemoveAt(pick);
+            (double start, double length) = plan[i];
+            string chunkWave = Path.Combine(jobDirectory, $"gemini_chunk{i}.wav");
+            string chunkSrt = Path.Combine(jobDirectory, $"gemini_chunk{i}.srt");
+            bool heardThisStretch = false;
+
+            for (int attempt = 0; attempt < 2 && !heardThisStretch; attempt++)
+            {
+                try
+                {
+                    const double overlapPadSeconds = 2.0;
+                    double padLeft = Math.Min(overlapPadSeconds, start);
+                    double paddedStart = start - padLeft;
+                    double paddedLength = Math.Min(total - paddedStart, length + padLeft + overlapPadSeconds);
+                    await CutWaveAsync(wavePath, chunkWave, paddedStart, paddedLength, cancellationToken);
+
+                    progress?.Report(new(
+                        "transcribing",
+                        0.25 + (0.50 * covered / Math.Max(total, 1)),
+                        $"Gemini Transcribe 1 · listening to {FormatClock(start)}–{FormatClock(start + length)}…"));
+
+                    (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
+                        chunkWave, chunkSrt, options, apiKey, ffmpegPath, progress: null, cancellationToken, allowEmpty: true);
+                    if (!ok)
+                    {
+                        string msg = string.IsNullOrWhiteSpace(err) ? "Gemini Transcribe 1 chunk failed." : err;
+                        if (msg.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+                            msg.Contains("403", StringComparison.OrdinalIgnoreCase) ||
+                            msg.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+                            msg.Contains("rejected", StringComparison.OrdinalIgnoreCase) ||
+                            msg.Contains("quota", StringComparison.OrdinalIgnoreCase))
+                        {
+                            throw new InvalidOperationException(msg);
+                        }
+                        lastFailure = msg;
+                        continue;
+                    }
+
+                    if (File.Exists(chunkSrt))
+                    {
+                        string rawChunk = File.ReadAllText(chunkSrt);
+                        if (!string.IsNullOrWhiteSpace(rawChunk))
+                        {
+                            double winStart = start <= 0.01 ? 0 : padLeft;
+                            double winEnd = (start + length >= total - 0.1) ? double.PositiveInfinity : padLeft + length;
+                            string trimmedSrt = FilterCuesToWindow(rawChunk, winStart, winEnd);
+                            string cleaned = SubtitleCleaner.Clean(trimmedSrt);
+                            if (!string.IsNullOrWhiteSpace(cleaned))
+                            {
+                                done.Add((cleaned, paddedStart));
+                            }
+                        }
+                    }
+                    heardThisStretch = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (InvalidOperationException ex) when (
+                    ex.Message.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+                    ex.Message.Contains("403", StringComparison.OrdinalIgnoreCase) ||
+                    ex.Message.Contains("429", StringComparison.OrdinalIgnoreCase) ||
+                    ex.Message.Contains("rejected", StringComparison.OrdinalIgnoreCase) ||
+                    ex.Message.Contains("quota", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    lastFailure = ex.Message;
+                }
+                finally
+                {
+                    TryDeleteFile(chunkWave);
+                    TryDeleteFile(chunkSrt);
+                }
+            }
+
+            if (!heardThisStretch)
+            {
+                failedStretches++;
+            }
+
+            covered += length;
+            if (done.Count > 0)
+            {
+                string joined = SubtitleCleaner.Join(done);
+                if (!string.IsNullOrWhiteSpace(joined))
+                {
+                    WriteTextAtomically(finalSrtPath, joined);
+                    if (onPartial is not null)
+                    {
+                        Directory.CreateDirectory(Path.GetDirectoryName(livePath)!);
+                        WriteTextAtomically(livePath, joined);
+                        onPartial(livePath);
+                    }
+                }
+            }
+
+            progress?.Report(new(
+                "transcribing",
+                0.25 + (0.50 * covered / Math.Max(total, 1)),
+                $"Gemini Transcribe 1 · {FormatClock(covered)} of {FormatClock(total)}"));
+        }
+
+        if (done.Count == 0 || !File.Exists(finalSrtPath))
+        {
+            throw new InvalidOperationException(lastFailure ?? "Gemini Transcribe 1 heard no speech in this audio.");
+        }
+
+        return failedStretches;
+    }
+
     private static async Task<(bool Ok, string? Error)> TryRunGeminiTranscribeAsync(
         string wavePath,
         string outputSrtPath,
@@ -868,7 +1067,8 @@ internal sealed class LocalTranscriptionService
         string apiKey,
         string? ffmpegPath,
         IProgress<LocalTranscriptionProgress>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool allowEmpty = false)
     {
         try
         {
@@ -903,6 +1103,10 @@ internal sealed class LocalTranscriptionService
                 psi.ArgumentList.Add("--ffmpeg");
                 psi.ArgumentList.Add(ffmpegPath);
             }
+            if (allowEmpty)
+            {
+                psi.ArgumentList.Add("--allow-empty");
+            }
 
             using Process p = new() { StartInfo = psi };
             if (!p.Start())
@@ -929,12 +1133,23 @@ internal sealed class LocalTranscriptionService
                 }
                 await p.WaitForExitAsync(cancellationToken);
                 string err = (await errTask).Trim();
-                if (p.ExitCode == 0 && File.Exists(outputSrtPath) && new FileInfo(outputSrtPath).Length > 0)
+                if (p.ExitCode == 0 && File.Exists(outputSrtPath))
                 {
-                    string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                    string raw = File.ReadAllText(outputSrtPath);
+                    if (allowEmpty && string.IsNullOrWhiteSpace(raw))
+                    {
+                        WriteTextAtomically(outputSrtPath, string.Empty);
+                        return (true, null);
+                    }
+                    string cleaned = SubtitleCleaner.Clean(raw);
                     if (!string.IsNullOrWhiteSpace(cleaned))
                     {
                         WriteTextAtomically(outputSrtPath, cleaned);
+                        return (true, null);
+                    }
+                    if (allowEmpty)
+                    {
+                        WriteTextAtomically(outputSrtPath, string.Empty);
                         return (true, null);
                     }
                     return (false, "Gemini Transcribe 1 returned an empty transcript.");

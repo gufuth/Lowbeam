@@ -1338,14 +1338,17 @@ public partial class MainWindow : Window
         }
 
         LocalTranscriptionAdmission? admission = GetTranscriptionAdmission();
-        if (admission?.Ready != true)
+        if (admission?.Ready != true && _subEngine != LocalTranscriptionEngine.GeminiTranscribe1)
         {
             TranscriptStatusText.Text = admission?.Summary ??
                 "The private local speech model is not installed yet.";
             return;
         }
+        LocalTranscriptionWorkerManifest manifest = admission?.Manifest ?? new LocalTranscriptionWorkerManifest(
+            "gemini-transcribe-1", "1", string.Empty, 0, string.Empty, string.Empty, "Gemini Transcribe 1", 0, string.Empty, []);
 
-        _transcriptionCancellation = new CancellationTokenSource();
+        CancellationTokenSource transcriptionCts = new();
+        _transcriptionCancellation = transcriptionCts;
         GenerateTranscriptButtonText.Text = "Cancel";
         ChooseTranscriptButton.IsEnabled = false;
         TranscriptSearchTextBox.IsEnabled = false;
@@ -1353,6 +1356,10 @@ public partial class MainWindow : Window
         Progress<LocalTranscriptionProgress> progress = new(update =>
         {
             TranscriptStatusText.Text = update.Detail;
+            if (!_operationInProgress && !string.IsNullOrWhiteSpace(update.Detail))
+            {
+                ActionStatusText.Text = update.Detail;
+            }
         });
         try
         {
@@ -1362,8 +1369,12 @@ public partial class MainWindow : Window
                     "Lowbeam",
                     "Transcription"),
                 FfmpegRuntimeValidator.Validate(),
-                admission.Manifest,
-                new WhisperCppTranscriptionWorker());
+                manifest,
+                new WhisperCppTranscriptionWorker())
+            {
+                ViewerPositionMilliseconds = () => _engine?.Read()?.PositionMilliseconds ?? 0
+            };
+            long startAt = _engine?.Read()?.PositionMilliseconds ?? 0;
             LocalTranscriptionResult result = await service.GenerateAsync(
                 mediaPath,
                 new LocalTranscriptionOptions(
@@ -1375,7 +1386,23 @@ public partial class MainWindow : Window
                     TranslateToEnglishFlag: _translateToEnglish,
                     Engine: _subEngine),
                 progress,
-                _transcriptionCancellation.Token);
+                transcriptionCts.Token,
+                onPartial: path =>
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (!transcriptionCts.IsCancellationRequested &&
+                            _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) == true)
+                        {
+                            _ownedSubtitlePath = path;
+                            _subsGenerated = true;
+                            _engine?.ReloadSubtitle(path);
+                            LoadTranscriptDocument(path, mediaPath, announce: false);
+                            RefreshLockedSubtitlesUi();
+                        }
+                    });
+                },
+                startMilliseconds: startAt);
             if (_ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true)
             {
                 TranscriptStatusText.Text = "Transcript finished, but the active video changed, so it was not attached.";
@@ -1386,9 +1413,13 @@ public partial class MainWindow : Window
             _subsGenerated = true;
             LoadTranscriptDocument(result.Document.SourcePath, mediaPath, announce: true);
             _engine?.ReloadSubtitle(result.Document.SourcePath);
+            RefreshLockedSubtitlesUi();
+            bool usedGemini = _subEngine == LocalTranscriptionEngine.GeminiTranscribe1;
             TranscriptStatusText.Text = result.FromCache
-                ? $"Verified cached transcript loaded · {result.ModelName} · local only"
-                : $"Generated locally · {result.ModelName} · original media unchanged";
+                ? $"Verified cached transcript loaded · {(usedGemini ? "Gemini Transcribe 1" : result.ModelName)}"
+                : usedGemini
+                    ? "Generated via Gemini Transcribe 1 · original media unchanged"
+                    : $"Generated locally · {result.ModelName} · original media unchanged";
             TranscriptSearchTextBox.Focus();
         }
         catch (OperationCanceledException)
@@ -1427,10 +1458,15 @@ public partial class MainWindow : Window
         }
 
         LocalTranscriptionAdmission? admission = verifiedMedia ? GetTranscriptionAdmission() : null;
-        GenerateTranscriptButton.IsEnabled = verifiedMedia && admission?.Ready == true && !_operationInProgress;
-        GenerateTranscriptButton.ToolTip = admission?.Ready == true
-            ? $"Create searchable timed text on this PC with {admission.Manifest.ModelName}. The original video is not changed."
-            : admission?.Summary ?? "The private local speech model needs setup before transcript generation.";
+        bool geminiReady = _subEngine == LocalTranscriptionEngine.GeminiTranscribe1 && GeminiApiKeyStore.HasKey();
+        GenerateTranscriptButton.IsEnabled = verifiedMedia && (admission?.Ready == true || geminiReady) && !_operationInProgress;
+        GenerateTranscriptButton.ToolTip = _subEngine == LocalTranscriptionEngine.GeminiTranscribe1
+            ? (geminiReady
+                ? "Create searchable timed text using Gemini Transcribe 1 (Ultra credits). The original video is not changed."
+                : "Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.")
+            : admission?.Ready == true
+                ? $"Create searchable timed text on this PC with {admission.Manifest.ModelName}. The original video is not changed."
+                : admission?.Summary ?? "The private local speech model needs setup before transcript generation.";
     }
 
     private void TranscriptLanguageButton_Click(object sender, RoutedEventArgs e)

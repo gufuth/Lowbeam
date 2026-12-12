@@ -33,6 +33,7 @@ public partial class MainWindow
         WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
         WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
         SyncSpokenLangCombo();
+        SyncSubEngineCombo();
         SetDrawerOpen(_inspectorOpen);
         SyncToggleInspectorPill();
     }
@@ -284,11 +285,68 @@ public partial class MainWindow
         }
     }
 
-    private LocalTranscriptionEngine _subEngine = LocalTranscriptionEngine.FasterWhisperLargeV3;
+    private static readonly string SubtitleEngineFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "subtitle-engine.txt");
+
+    private static LocalTranscriptionEngine LoadSubtitleEngine()
+    {
+        try
+        {
+            if (File.Exists(SubtitleEngineFile) &&
+                Enum.TryParse(File.ReadAllText(SubtitleEngineFile).Trim(), out LocalTranscriptionEngine saved) &&
+                Enum.IsDefined(saved))
+            {
+                return saved;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+        return LocalTranscriptionEngine.FasterWhisperLargeV3;
+    }
+
+    private static void SaveSubtitleEngine(LocalTranscriptionEngine engine)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SubtitleEngineFile)!);
+            DurableFile.WriteAllText(SubtitleEngineFile, engine.ToString());
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private LocalTranscriptionEngine _subEngine = LoadSubtitleEngine();
+
+    private void SyncSubEngineCombo()
+    {
+        if (WatchSubEngineCombo is null)
+        {
+            return;
+        }
+        string targetTag = _subEngine switch
+        {
+            LocalTranscriptionEngine.WhisperCppTurbo => "whisper_turbo",
+            LocalTranscriptionEngine.ParakeetV3 => "parakeet_v3",
+            LocalTranscriptionEngine.GeminiTranscribe1 => "gemini_transcribe_1",
+            _ => "fw_large_v3"
+        };
+        foreach (ComboBoxItem item in WatchSubEngineCombo.Items.OfType<ComboBoxItem>())
+        {
+            if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+            {
+                WatchSubEngineCombo.SelectedItem = item;
+                break;
+            }
+        }
+    }
 
     private void WatchSubEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (WatchSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
+        if (!IsLoaded || WatchSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
         {
             return;
         }
@@ -306,12 +364,30 @@ public partial class MainWindow
         }
 
         _subEngine = picked;
-        if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        SaveSubtitleEngine(picked);
+        bool verifiedMedia = _lastReport?.Status == ProbeStatus.Ready &&
+            _ownedMediaPath is not null && File.Exists(_ownedMediaPath);
+        RefreshTranscriptGenerationUi(verifiedMedia);
+
+        if (picked == LocalTranscriptionEngine.GeminiTranscribe1 && !GeminiApiKeyStore.HasKey())
         {
-            if (_ownedMediaPath is { } media && LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
+            ShowToast("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.", null);
+            return;
+        }
+
+        if (_ownedMediaPath is { } media)
+        {
+            if (LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
             {
                 ActionStatusText.Text = "Subtitles are locked for this video — turn off 'Use locked' to re-run.";
+                ShowToast("Subtitles are locked for this video — turn off 'Use locked' first.", null);
                 return;
+            }
+            if (!_autoSubtitles)
+            {
+                _autoSubtitles = true;
+                SetFlag(AutoSubtitlesFlag, true);
+                RefreshAutoSubtitlesButton();
             }
             string label = picked switch
             {
@@ -320,7 +396,11 @@ public partial class MainWindow
                 LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
                 _ => "Whisper Large-v3"
             };
-            RegenerateSubtitles($"Subtitle engine switched to {label}: updating subtitles…");
+            RegenerateSubtitles($"Subtitle engine switched to {label}: updating subtitles…", allowOverrideExternal: true);
+            if (picked == LocalTranscriptionEngine.GeminiTranscribe1)
+            {
+                ShowToast("Gemini Transcribe 1 started — subtitles will appear shortly.", null);
+            }
         }
     }
 

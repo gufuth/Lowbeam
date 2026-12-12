@@ -249,7 +249,7 @@ public partial class MainWindow
         RegenerateSubtitles("Redoing the subtitles from scratch…", refresh: true);
     }
 
-    private void RegenerateSubtitles(string notice, bool refresh = false)
+    private void RegenerateSubtitles(string notice, bool refresh = false, bool allowOverrideExternal = false)
     {
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready)
         {
@@ -263,8 +263,9 @@ public partial class MainWindow
             return;
         }
 
-        if (_ownedSubtitlePath is not null && !_subsGenerated)
+        if (!allowOverrideExternal && _ownedSubtitlePath is not null && !_subsGenerated)
         {
+            ShowToast("This video has its own subtitles. Switch subtitle engine to replace them.", null);
             return;
         }
 
@@ -316,7 +317,7 @@ public partial class MainWindow
             {
                 if (!cancellation.IsCancellationRequested && !_operationInProgress)
                 {
-                    ActionStatusText.Text = update.Stage == "detected" ? update.Detail : "Writing subtitles…";
+                    ActionStatusText.Text = string.IsNullOrWhiteSpace(update.Detail) ? "Writing subtitles…" : update.Detail;
                     TranscriptStatusText.Text = update.Detail;
                 }
             });
@@ -353,7 +354,11 @@ public partial class MainWindow
                         if (!cancellation.IsCancellationRequested &&
                             _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) == true)
                         {
+                            _ownedSubtitlePath = path;
+                            _subsGenerated = true;
                             _engine?.ReloadSubtitle(path);
+                            LoadTranscriptDocument(path, mediaPath, announce: false);
+                            RefreshLockedSubtitlesUi();
                             livePath = path;
                         }
                     });
@@ -383,7 +388,18 @@ public partial class MainWindow
                 UpdateSoundLangBadge();
                 RefreshTranscriptViews();
             }
-            ActionStatusText.Text = result.Warning is null ? "Subtitles ready" : "Original subtitles ready";
+            if (result.Warning is null && _subEngine == LocalTranscriptionEngine.GeminiTranscribe1)
+            {
+                ActionStatusText.Text = "Gemini Transcribe 1 subtitles ready";
+                if (!result.FromCache)
+                {
+                    ShowToast("Gemini Transcribe 1 subtitles ready.", null);
+                }
+            }
+            else
+            {
+                ActionStatusText.Text = result.Warning is null ? "Subtitles ready" : "Original subtitles ready";
+            }
             if (!string.IsNullOrWhiteSpace(result.Warning))
             {
                 ShowToast(result.Warning, null);

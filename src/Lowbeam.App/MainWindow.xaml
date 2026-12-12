@@ -3634,7 +3634,7 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="OpenMediaButton" Style="{StaticResource FlatIconKey}" Content="&#xE838;" Click="OpenMediaButton_Click" ToolTip="Open a video" AutomationProperties.Name="Open media" />
                         <Button x:Name="ResumeSessionButton" Style="{StaticResource FlatIconKey}" Content="&#xE81C;" Click="ResumeSessionButton_Click" Visibility="Collapsed" ToolTip="Pick up where you left off" AutomationProperties.Name="Resume last session" />
-                        <TextBlock x:Name="ActionStatusText" Text="" Foreground="{StaticResource DimTextBrush}" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="130" AutomationProperties.LiveSetting="Polite" />
+                        <TextBlock x:Name="ActionStatusText" Text="" Foreground="{StaticResource DimTextBrush}" FontSize="10" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="280" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                     <Viewbox Grid.Column="1" StretchDirection="DownOnly" Stretch="Uniform" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

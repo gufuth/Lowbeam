@@ -8,6 +8,7 @@ import argparse
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -108,6 +109,15 @@ def extract_words_from_response(data: dict[str, Any]) -> tuple[list[dict[str, An
 def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04) -> str:
     if not words:
         return ""
+    distinct_speakers: set[str] = set()
+    for w in words:
+        spk = str(w.get("speaker", "") or "")
+        if spk and re.match(r"^(?:spk[:_ ]?)?\d+$", spk, re.IGNORECASE):
+            num = re.sub(r"\D+", "", spk)
+            if num:
+                distinct_speakers.add(str(int(num)))
+    include_speaker = len(distinct_speakers) >= 2
+
     cues: list[tuple[float, float, str]] = []
     buf: list[str] = []
     cue_start = 0.0
@@ -119,7 +129,7 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
         if not buf:
             return
         text = " ".join(buf).strip()
-        if cur_spk and re.match(r"^(?:spk[:_ ]?)?\d+$", cur_spk, re.IGNORECASE):
+        if include_speaker and cur_spk and re.match(r"^(?:spk[:_ ]?)?\d+$", cur_spk, re.IGNORECASE):
             num = re.sub(r"\D+", "", cur_spk)
             if num:
                 text = f"Speaker {int(num) + 1}: {text}"
@@ -262,7 +272,13 @@ def main() -> int:
     ap.add_argument("--language", default="auto")
     ap.add_argument("--terms", default="")
     ap.add_argument("--ffmpeg", default="")
+    ap.add_argument("--allow-empty", action="store_true")
     args = ap.parse_args()
+
+    try:
+        signal.signal(signal.SIGTERM, lambda _sig, _frame: sys.exit(143))
+    except (AttributeError, ValueError):
+        pass
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
@@ -335,6 +351,13 @@ def main() -> int:
             end_sec = max(2.0, dur_sec if dur_sec > 0 else 10.0)
             srt = f"1\r\n{_fmt_srt_time(0.0)} --> {_fmt_srt_time(end_sec)}\r\n{plain_text}\r\n"
         if not srt:
+            if args.allow_empty:
+                os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+                with open(args.output, "w", encoding="utf-8", newline="") as f:
+                    f.write("")
+                print("EMPTY=1", flush=True)
+                print("PROGRESS=100", flush=True)
+                return 0
             raise RuntimeError("Gemini Transcribe 1 returned an empty transcript.")
 
         os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
