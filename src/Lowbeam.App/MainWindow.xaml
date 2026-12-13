@@ -1945,7 +1945,7 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <CheckBox x:Name="WatchSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchSoundCuesToggle_Click" ToolTip="Include [Music], [Footsteps], [Laughter] sound event tags in generated subtitles." />
+                                            <CheckBox x:Name="WatchSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchSoundCuesToggle_Click" ToolTip="Include SDH sound cues like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], and [Slapping / smacking] locally on this PC." />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
@@ -2514,7 +2514,7 @@
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <CheckBox x:Name="SoundSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundSoundCuesToggle_Click" ToolTip="Include [Music], [Footsteps], [Laughter] sound event tags in generated transcripts." />
+                                            <CheckBox x:Name="SoundSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundSoundCuesToggle_Click" ToolTip="Include SDH sound cues like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], and [Slapping / smacking] locally on this PC." />
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

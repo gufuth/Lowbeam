@@ -26,18 +26,56 @@ internal static class SoundEventTagger
     private static readonly Rule[] Rules =
     [
         new("[Music]", ["Music", "Background music", "Theme music", "Soundtrack music"], 0.55, 4.0, false),
-        new("[Laughter]", ["Laughter", "Belly laugh", "Baby laughter"], 0.55, 0.9, true),
-        new("[Applause]", ["Applause", "Clapping"], 0.5, 1.5, false),
+        new("[Singing]", ["Singing"], 0.55, 2.0, false),
+        new("[Humming]", ["Humming"], 0.55, 1.5, false),
+        new("[Whistling]", ["Whistling"], 0.55, 0.9, true),
+        new("[Applause]", ["Applause"], 0.5, 1.5, false),
         new("[Cheering]", ["Cheering"], 0.5, 1.5, false),
-        new("[Footsteps]", ["Walk, footsteps"], 0.35, 0.9, true),
-        new("[Groaning]", ["Groan"], 0.35, 0.9, true),
-        new("[Moaning]", ["Wail, moan"], 0.35, 0.9, true),
-        new("[Grunting]", ["Grunt"], 0.4, 0.9, true),
-        new("[Sighing]", ["Sigh"], 0.55, 0.9, true),
-        new("[Gasping]", ["Gasp"], 0.55, 0.9, true),
-        new("[Coughing]", ["Cough"], 0.6, 0.9, true),
-        new("[Crying]", ["Crying, sobbing", "Baby cry, infant cry"], 0.45, 1.0, true),
-        new("[Screaming]", ["Screaming"], 0.6, 0.9, true),
+        new("[Laughter]", ["Laughter", "Belly laugh", "Baby laughter"], 0.50, 0.8, true),
+        new("[Giggling]", ["Giggle", "Snicker"], 0.48, 0.8, true),
+        new("[Chuckling]", ["Chuckle, chortle"], 0.48, 0.8, true),
+        new("[Moaning]", ["Wail, moan"], 0.32, 0.45, true),
+        new("[Groaning]", ["Groan"], 0.32, 0.45, true),
+        new("[Grunting]", ["Grunt"], 0.36, 0.45, true),
+        new("[Whimpering]", ["Whimper"], 0.35, 0.45, true),
+        new("[Panting]", ["Pant"], 0.35, 0.8, true),
+        new("[Heavy breathing]", ["Breathing"], 0.42, 0.9, true),
+        new("[Gasping]", ["Gasp"], 0.42, 0.45, true),
+        new("[Sighing]", ["Sigh"], 0.45, 0.45, true),
+        new("[Whispering]", ["Whispering"], 0.42, 0.9, true),
+        new("[Wheezing]", ["Wheeze"], 0.45, 0.9, true),
+        new("[Slapping / smacking]", ["Slap, smack"], 0.38, 0.45, true),
+        new("[Smacking]", ["Whack, thwack"], 0.42, 0.45, true),
+        new("[Clapping]", ["Clapping"], 0.45, 0.45, true),
+        new("[Finger snapping]", ["Finger snapping"], 0.50, 0.45, true),
+        new("[Thumping]", ["Thump, thud"], 0.48, 0.45, true),
+        new("[Rubbing]", ["Rub"], 0.45, 0.9, true),
+        new("[Scratching]", ["Scratch"], 0.50, 0.9, true),
+        new("[Squishing]", ["Squish"], 0.42, 0.45, true),
+        new("[Sloshing]", ["Slosh"], 0.48, 0.8, true),
+        new("[Splashing]", ["Splash, splatter"], 0.52, 0.8, true),
+        new("[Rustling]", ["Rustle"], 0.48, 0.9, true),
+        new("[Zipper]", ["Zipper (clothing)"], 0.45, 0.45, true),
+        new("[Creaking]", ["Creak"], 0.48, 0.8, true),
+        new("[Squeaking]", ["Squeak"], 0.50, 0.8, true),
+        new("[Coughing]", ["Cough"], 0.52, 0.45, true),
+        new("[Clearing throat]", ["Throat clearing"], 0.50, 0.45, true),
+        new("[Sneezing]", ["Sneeze"], 0.50, 0.45, true),
+        new("[Sniffing]", ["Sniff"], 0.50, 0.45, true),
+        new("[Snorting]", ["Snort"], 0.50, 0.45, true),
+        new("[Snoring]", ["Snoring"], 0.50, 1.0, true),
+        new("[Chewing]", ["Chewing, mastication", "Biting"], 0.52, 0.9, true),
+        new("[Gargling]", ["Gargling"], 0.52, 0.9, true),
+        new("[Hiccup]", ["Hiccup"], 0.50, 0.45, true),
+        new("[Burping]", ["Burping, eructation"], 0.52, 0.45, true),
+        new("[Stomach rumble]", ["Stomach rumble"], 0.52, 0.9, true),
+        new("[Fart]", ["Fart"], 0.55, 0.45, true),
+        new("[Heartbeat]", ["Heart sounds, heartbeat"], 0.52, 1.0, true),
+        new("[Crying]", ["Crying, sobbing", "Baby cry, infant cry"], 0.45, 0.9, true),
+        new("[Screaming]", ["Screaming"], 0.55, 0.45, true),
+        new("[Shouting]", ["Shout", "Yell", "Bellow"], 0.55, 0.8, true),
+        new("[Running]", ["Run"], 0.45, 0.9, true),
+        new("[Footsteps]", ["Walk, footsteps", "Shuffle"], 0.38, 0.8, true),
         new("[Gunshot]", ["Gunshot, gunfire", "Machine gun"], 0.75, 0.9, true),
         new("[Explosion]", ["Explosion"], 0.75, 0.9, true),
         new("[Door slams]", ["Slam"], 0.65, 0.9, true),
@@ -58,6 +96,27 @@ internal static class SoundEventTagger
         "Components",
         "SoundTags");
 
+    private static string? ResolveModelFolder()
+    {
+        string primary = ComponentFolder;
+        if (File.Exists(Path.Combine(primary, "yamnet.onnx")) &&
+            File.Exists(Path.Combine(primary, "yamnet_class_map.csv")))
+        {
+            return primary;
+        }
+        string legacy = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "PotPlayerStudio",
+            "Components",
+            "SoundTags");
+        if (File.Exists(Path.Combine(legacy, "yamnet.onnx")) &&
+            File.Exists(Path.Combine(legacy, "yamnet_class_map.csv")))
+        {
+            return legacy;
+        }
+        return null;
+    }
+
     internal static string CedFolder => Path.Combine(
         LowbeamPaths.AppDataRoot,
         "Components",
@@ -76,8 +135,7 @@ internal static class SoundEventTagger
             {
                 return true;
             }
-            string model = Path.Combine(ComponentFolder, "yamnet.onnx");
-            return File.Exists(model) && File.Exists(Path.Combine(ComponentFolder, "yamnet_class_map.csv"));
+            return ResolveModelFolder() is not null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -104,7 +162,7 @@ internal static class SoundEventTagger
         try
         {
             // Load our own copy of the engine first; an older one lives in the Windows system folder.
-            System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "onnxruntime.dll"));
+            System.Runtime.InteropServices.NativeLibrary.TryLoad(Path.Combine(AppContext.BaseDirectory, "onnxruntime.dll"), out _);
             return TagCore(wavePath, cancellationToken);
         }
         finally
@@ -175,18 +233,18 @@ internal static class SoundEventTagger
     private static List<SoundCue> TagCore(string wavePath, CancellationToken cancellationToken)
     {
         List<SoundCue> cues = [];
-        if (!IsInstalled())
+        if (ResolveModelFolder() is not { } modelFolder)
         {
             return cues;
         }
 
-        string modelPath = Path.Combine(ComponentFolder, "yamnet.onnx");
+        string modelPath = Path.Combine(modelFolder, "yamnet.onnx");
         if (!HashMatches(modelPath))
         {
             return cues;
         }
 
-        string[] names = ReadClassNames(Path.Combine(ComponentFolder, "yamnet_class_map.csv"));
+        string[] names = ReadClassNames(Path.Combine(modelFolder, "yamnet_class_map.csv"));
         if (names.Length != 521)
         {
             return cues;
@@ -317,11 +375,17 @@ internal static class SoundEventTagger
             cues.Add((start, Math.Min(end, start + 4.0), caption));
         }
 
+        Dictionary<string, double> lastHumanAnnounced = new(StringComparer.Ordinal);
         foreach (SoundCue sound in sounds.OrderBy(s => s.Start))
         {
             if (sound.OverSpeech)
             {
-                cues.Add((sound.Start, sound.End, sound.Caption));
+                if (lastHumanAnnounced.TryGetValue(sound.Caption, out double lastHuman) && sound.Start - lastHuman < 5.0)
+                {
+                    continue;
+                }
+                lastHumanAnnounced[sound.Caption] = sound.Start;
+                cues.Add((sound.Start, Math.Min(sound.End, sound.Start + 4.0), sound.Caption));
                 continue;
             }
 

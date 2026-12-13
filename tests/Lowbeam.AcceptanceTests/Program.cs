@@ -287,7 +287,8 @@ internal static class Program
             ("SingleInstanceBridge rapid cancel and dispose has no ObjectDisposedException", SingleInstanceBridgeRapidCancelDisposeHasNoExceptions),
             ("LockedTranscriptStore locks toggles and unlocks subtitles", LockedTranscriptStoreRoundTripAndToggle),
             ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip),
-            ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork)
+            ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork),
+            ("SoundEventTagger detects and paces human SDH sound cues", SoundEventTaggerSdhPacingWorks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2771,4 +2772,25 @@ internal static class Program
             throw new InvalidOperationException(failure.Message, failure);
         }
     });
+
+    private static void SoundEventTaggerSdhPacingWorks()
+    {
+        Require(SoundEventTagger.IsInstalled(), "SoundEventTagger.IsInstalled() should be true once YAMNet is installed");
+
+        string speechSrt = "1\r\n00:00:01,000 --> 00:00:03,000\r\nHold on.\r\n";
+        List<SoundEventTagger.SoundCue> cues =
+        [
+            new(0.5, 1.5, "[Heavy breathing]", true),
+            new(2.0, 3.0, "[Heavy breathing]", true),
+            new(2.2, 2.8, "[Slapping / smacking]", true),
+            new(6.2, 7.2, "[Heavy breathing]", true),
+            new(6.5, 7.5, "[Moaning]", true)
+        ];
+        string merged = SoundEventTagger.MergeIntoSrt(speechSrt, cues);
+        TimedTextDocument doc = TimedTextService.ParseSubRipText(merged);
+        int breathingCount = doc.Cues.Count(c => c.Text == "[Heavy breathing]");
+        Require(breathingCount == 2, $"Expected 2 [Heavy breathing] cues after 5s SDH cooldown, got {breathingCount}");
+        Require(doc.Cues.Any(c => c.Text == "[Slapping / smacking]"), "Distinct [Slapping / smacking] cue should not be blocked by [Heavy breathing] cooldown");
+        Require(doc.Cues.Any(c => c.Text == "[Moaning]"), "Distinct [Moaning] cue should be preserved");
+    }
 }

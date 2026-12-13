@@ -2043,6 +2043,10 @@ internal sealed class LocalTranscriptionService
             "raw-v6-chunked",
             (options.SoundCaptions && SoundEventTagger.IsInstalled()).ToString(CultureInfo.InvariantCulture)
         ];
+        if (options.SoundCaptions && SoundEventTagger.IsInstalled())
+        {
+            parts.Add("sound-cues-sdh-v2");
+        }
         if (options.RemoveMusic)
         {
             parts.Add("voices-only-stem-v3");
