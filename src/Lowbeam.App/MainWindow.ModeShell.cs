@@ -24,18 +24,35 @@ public partial class MainWindow
         "Lowbeam",
         "subtitles-sound-cues.off");
 
+    private bool _syncingSubtitleUi;
+
     private void InitModeShell()
     {
-        WatchAutoSubsToggle.IsChecked = _autoSubtitles;
-        WatchTranslateToggle.IsChecked = _translateToEnglish;
-        WatchSoundCuesToggle.IsChecked = _soundCuesEnabled;
-        WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
-        WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
-        WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
-        SyncSpokenLangCombo();
-        SyncSubEngineCombo();
-        SetDrawerOpen(_inspectorOpen);
-        SyncToggleInspectorPill();
+        _syncingSubtitleUi = true;
+        try
+        {
+            WatchAutoSubsToggle.IsChecked = _autoSubtitles;
+            SoundAutoSubsToggle.IsChecked = _autoSubtitles;
+            WatchTranslateToggle.IsChecked = _translateToEnglish;
+            SoundTranslateToggle.IsChecked = _translateToEnglish;
+            WatchSoundCuesToggle.IsChecked = _soundCuesEnabled;
+            SoundSoundCuesToggle.IsChecked = _soundCuesEnabled;
+            WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+            SoundIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+            WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
+            SoundCatchQuietToggle.IsChecked = _subsCatchQuiet;
+            WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+            EnhanceCopyService.StemEngine = LoadStemEngine();
+            SyncSpokenLangCombo();
+            SyncSubEngineCombo();
+            SyncStemEngineCombos();
+            SetDrawerOpen(_inspectorOpen);
+            SyncToggleInspectorPill();
+        }
+        finally
+        {
+            _syncingSubtitleUi = false;
+        }
     }
 
     private void SyncToggleInspectorPill()
@@ -49,20 +66,32 @@ public partial class MainWindow
 
     private void SyncSpokenLangCombo()
     {
-        if (WatchSpokenLangCombo is null)
-        {
-            return;
-        }
         string targetTag = _transcriptionLanguage == LocalTranscriptionLanguage.Translate
             ? "Auto"
             : _transcriptionLanguage.ToString();
-        foreach (ComboBoxItem item in WatchSpokenLangCombo.Items.OfType<ComboBoxItem>())
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
         {
-            if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+            foreach (ComboBox? combo in new[] { WatchSpokenLangCombo, SoundSpokenLangCombo })
             {
-                WatchSpokenLangCombo.SelectedItem = item;
-                break;
+                if (combo is null)
+                {
+                    continue;
+                }
+                foreach (ComboBoxItem item in combo.Items.OfType<ComboBoxItem>())
+                {
+                    if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+                    {
+                        combo.SelectedItem = item;
+                        break;
+                    }
+                }
             }
+        }
+        finally
+        {
+            _syncingSubtitleUi = prev;
         }
     }
 
@@ -211,6 +240,10 @@ public partial class MainWindow
 
     private void WatchAutoSubsToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
         bool want = WatchAutoSubsToggle.IsChecked == true;
         if (want != _autoSubtitles)
         {
@@ -218,12 +251,56 @@ public partial class MainWindow
         }
     }
 
-    private void WatchSpokenLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void SoundAutoSubsToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (!IsLoaded || WatchSpokenLangCombo.SelectedItem is not ComboBoxItem { Tag: string tag })
+        if (_syncingSubtitleUi)
         {
             return;
         }
+        bool want = SoundAutoSubsToggle.IsChecked == true;
+        if (want != _autoSubtitles)
+        {
+            AutoSubtitlesButton_Click(AutoSubtitlesButton, new RoutedEventArgs());
+        }
+    }
+
+    private void SoundInspectorTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (SoundTranscribeTabContent is null || SoundRestoreTabContent is null)
+        {
+            return;
+        }
+        bool transcribe = SoundTabTranscribe.IsChecked == true;
+        SoundTranscribeTabContent.Visibility = transcribe ? Visibility.Visible : Visibility.Collapsed;
+        SoundRestoreTabContent.Visibility = transcribe ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void SoundLangBadge_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        SwitchMode(AppMode.Sound);
+        SoundTabTranscribe.IsChecked = true;
+    }
+
+    private void WatchSpokenLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSubtitleUi || !IsLoaded || WatchSpokenLangCombo.SelectedItem is not ComboBoxItem { Tag: string tag })
+        {
+            return;
+        }
+        ApplySpokenLangChoice(tag);
+    }
+
+    private void SoundSpokenLangCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSubtitleUi || !IsLoaded || SoundSpokenLangCombo.SelectedItem is not ComboBoxItem { Tag: string tag })
+        {
+            return;
+        }
+        ApplySpokenLangChoice(tag);
+    }
+
+    private void ApplySpokenLangChoice(string tag)
+    {
         if (Enum.TryParse(tag, out LocalTranscriptionLanguage lang) && lang != _transcriptionLanguage)
         {
             _transcriptionLanguage = lang;
@@ -238,8 +315,38 @@ public partial class MainWindow
 
     private async void WatchTranslateToggle_Click(object sender, RoutedEventArgs e)
     {
-        _translateToEnglish = WatchTranslateToggle.IsChecked == true;
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        await ApplyTranslateToggleAsync(WatchTranslateToggle.IsChecked == true, sender, e);
+    }
+
+    private async void SoundTranslateToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        await ApplyTranslateToggleAsync(SoundTranslateToggle.IsChecked == true, sender, e);
+    }
+
+    private async Task ApplyTranslateToggleAsync(bool wantTranslate, object sender, RoutedEventArgs e)
+    {
+        _translateToEnglish = wantTranslate;
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
+        {
+            WatchTranslateToggle.IsChecked = wantTranslate;
+            SoundTranslateToggle.IsChecked = wantTranslate;
+        }
+        finally
+        {
+            _syncingSubtitleUi = prev;
+        }
         SetFlag(TranslateToEnglishFlag, _translateToEnglish);
+        UpdateSoundLangBadge();
         if (_translateToEnglish)
         {
             if (_transcriptionLanguage == LocalTranscriptionLanguage.English)
@@ -251,7 +358,7 @@ public partial class MainWindow
             if (!_autoSubtitles)
             {
                 _autoSubtitles = true;
-                WatchAutoSubsToggle.IsChecked = true;
+                RefreshAutoSubtitlesButton();
                 SetFlag(AutoSubtitlesFlag, true);
             }
             if (_ownedMediaPath is not null &&
@@ -321,12 +428,76 @@ public partial class MainWindow
 
     private LocalTranscriptionEngine _subEngine = LoadSubtitleEngine();
 
+    private static readonly string StemEngineFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "stem-engine.txt");
+
+    internal static string LoadStemEngine(string? customPath = null)
+    {
+        string path = customPath ?? StemEngineFile;
+        try
+        {
+            if (File.Exists(path))
+            {
+                string raw = File.ReadAllText(path).Trim();
+                if (raw is "sub_roformer" or "sc_former")
+                {
+                    return raw;
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+        return "sub_roformer";
+    }
+
+    internal static void SaveStemEngine(string engine, string? customPath = null)
+    {
+        string normalized = engine == "sc_former" ? "sc_former" : "sub_roformer";
+        string path = customPath ?? StemEngineFile;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            DurableFile.WriteAllText(path, normalized);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void SyncStemEngineCombos()
+    {
+        string targetTag = EnhanceCopyService.StemEngine == "sc_former" ? "sc_former" : "sub_roformer";
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
+        {
+            foreach (ComboBox? combo in new[] { WatchStemEngineCombo, SoundStemEngineCombo })
+            {
+                if (combo is null)
+                {
+                    continue;
+                }
+                foreach (ComboBoxItem item in combo.Items.OfType<ComboBoxItem>())
+                {
+                    if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+                    {
+                        combo.SelectedItem = item;
+                        break;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _syncingSubtitleUi = prev;
+        }
+    }
+
     private void SyncSubEngineCombo()
     {
-        if (WatchSubEngineCombo is null)
-        {
-            return;
-        }
         string targetTag = _subEngine switch
         {
             LocalTranscriptionEngine.WhisperCppTurbo => "whisper_turbo",
@@ -334,23 +505,53 @@ public partial class MainWindow
             LocalTranscriptionEngine.GeminiTranscribe1 => "gemini_transcribe_1",
             _ => "fw_large_v3"
         };
-        foreach (ComboBoxItem item in WatchSubEngineCombo.Items.OfType<ComboBoxItem>())
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
         {
-            if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+            foreach (ComboBox? combo in new[] { WatchSubEngineCombo, SoundSubEngineCombo })
             {
-                WatchSubEngineCombo.SelectedItem = item;
-                break;
+                if (combo is null)
+                {
+                    continue;
+                }
+                foreach (ComboBoxItem item in combo.Items.OfType<ComboBoxItem>())
+                {
+                    if (string.Equals(item.Tag as string, targetTag, StringComparison.OrdinalIgnoreCase))
+                    {
+                        combo.SelectedItem = item;
+                        break;
+                    }
+                }
             }
         }
+        finally
+        {
+            _syncingSubtitleUi = prev;
+        }
+        UpdateSoundLangBadge();
     }
 
     private void WatchSubEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || WatchSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
+        if (_syncingSubtitleUi || !IsLoaded || WatchSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
         {
             return;
         }
+        ApplySubEngineChoice(tag);
+    }
 
+    private void SoundSubEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSubtitleUi || !IsLoaded || SoundSubEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string tag })
+        {
+            return;
+        }
+        ApplySubEngineChoice(tag);
+    }
+
+    private void ApplySubEngineChoice(string tag)
+    {
         LocalTranscriptionEngine picked = tag switch
         {
             "whisper_turbo" => LocalTranscriptionEngine.WhisperCppTurbo,
@@ -365,6 +566,7 @@ public partial class MainWindow
 
         _subEngine = picked;
         SaveSubtitleEngine(picked);
+        SyncSubEngineCombo();
         bool verifiedMedia = _lastReport?.Status == ProbeStatus.Ready &&
             _ownedMediaPath is not null && File.Exists(_ownedMediaPath);
         RefreshTranscriptGenerationUi(verifiedMedia);
@@ -406,27 +608,50 @@ public partial class MainWindow
 
     private void RefreshLockedSubtitlesUi()
     {
-        if (WatchLockSubsButton is null || WatchUseLockedRow is null || WatchUseLockedToggle is null)
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
         {
-            return;
-        }
-        if (_ownedMediaPath is not { } media)
-        {
-            WatchLockSubsButton.Content = "Lock current";
-            WatchLockSubsButton.IsEnabled = false;
-            WatchUseLockedRow.Visibility = Visibility.Collapsed;
-            return;
-        }
+            if (_ownedMediaPath is not { } media)
+            {
+                foreach (Button? btn in new[] { WatchLockSubsButton, SoundLockSubsButton })
+                {
+                    if (btn is not null) { btn.Content = "Lock current"; btn.IsEnabled = false; }
+                }
+                foreach (Grid? row in new[] { WatchUseLockedRow, SoundUseLockedRow })
+                {
+                    if (row is not null) { row.Visibility = Visibility.Collapsed; }
+                }
+                return;
+            }
 
-        LockedTranscriptState state = LockedTranscriptStore.TryGetState(media);
-        bool hasActiveSubs = !string.IsNullOrWhiteSpace(_ownedSubtitlePath) && File.Exists(_ownedSubtitlePath);
-        WatchLockSubsButton.IsEnabled = state.Exists || hasActiveSubs;
-        WatchLockSubsButton.Content = state.Exists ? "Unlock" : "Lock current";
-        WatchUseLockedRow.Visibility = state.Exists ? Visibility.Visible : Visibility.Collapsed;
-        WatchUseLockedToggle.IsChecked = state.UseLocked;
-        if (WatchLockedLabelText is not null)
+            LockedTranscriptState state = LockedTranscriptStore.TryGetState(media);
+            bool hasActiveSubs = !string.IsNullOrWhiteSpace(_ownedSubtitlePath) && File.Exists(_ownedSubtitlePath);
+            foreach (Button? btn in new[] { WatchLockSubsButton, SoundLockSubsButton })
+            {
+                if (btn is not null)
+                {
+                    btn.IsEnabled = state.Exists || hasActiveSubs;
+                    btn.Content = state.Exists ? "Unlock" : "Lock current";
+                }
+            }
+            foreach (Grid? row in new[] { WatchUseLockedRow, SoundUseLockedRow })
+            {
+                if (row is not null) { row.Visibility = state.Exists ? Visibility.Visible : Visibility.Collapsed; }
+            }
+            foreach (CheckBox? toggle in new[] { WatchUseLockedToggle, SoundUseLockedToggle })
+            {
+                if (toggle is not null) { toggle.IsChecked = state.UseLocked; }
+            }
+            string labelText = state.Exists ? $"Use locked ({state.Label})" : "Use locked subtitles";
+            foreach (TextBlock? lbl in new[] { WatchLockedLabelText, SoundLockedLabelText })
+            {
+                if (lbl is not null) { lbl.Text = labelText; }
+            }
+        }
+        finally
         {
-            WatchLockedLabelText.Text = state.Exists ? $"Use locked ({state.Label})" : "Use locked subtitles";
+            _syncingSubtitleUi = prev;
         }
     }
 
@@ -474,11 +699,28 @@ public partial class MainWindow
 
     private void WatchUseLockedToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        ApplyUseLockedToggle(WatchUseLockedToggle.IsChecked == true);
+    }
+
+    private void SoundUseLockedToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        ApplyUseLockedToggle(SoundUseLockedToggle.IsChecked == true);
+    }
+
+    private void ApplyUseLockedToggle(bool useLocked)
+    {
         if (_ownedMediaPath is not { } media)
         {
             return;
         }
-        bool useLocked = WatchUseLockedToggle.IsChecked == true;
         LockedTranscriptState state = LockedTranscriptStore.SetUseLocked(media, useLocked);
         RefreshLockedSubtitlesUi();
         if (!state.Exists)
@@ -556,7 +798,36 @@ public partial class MainWindow
 
     private void WatchSoundCuesToggle_Click(object sender, RoutedEventArgs e)
     {
-        _soundCuesEnabled = WatchSoundCuesToggle.IsChecked == true;
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        ApplySoundCuesToggle(WatchSoundCuesToggle.IsChecked == true);
+    }
+
+    private void SoundSoundCuesToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingSubtitleUi)
+        {
+            return;
+        }
+        ApplySoundCuesToggle(SoundSoundCuesToggle.IsChecked == true);
+    }
+
+    private void ApplySoundCuesToggle(bool on)
+    {
+        _soundCuesEnabled = on;
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
+        {
+            WatchSoundCuesToggle.IsChecked = on;
+            SoundSoundCuesToggle.IsChecked = on;
+        }
+        finally
+        {
+            _syncingSubtitleUi = prev;
+        }
         SetFlag(SoundCuesOffFlag, !_soundCuesEnabled);
         if (_ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
         {

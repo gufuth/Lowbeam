@@ -80,9 +80,22 @@ public partial class MainWindow
         AutoSubtitlesButton.Foreground = _autoSubtitles
             ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58))
             : (System.Windows.Media.Brush)FindResource("MutedTextBrush");
-        if (WatchAutoSubsToggle is not null)
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
         {
-            WatchAutoSubsToggle.IsChecked = _autoSubtitles;
+            if (WatchAutoSubsToggle is not null)
+            {
+                WatchAutoSubsToggle.IsChecked = _autoSubtitles;
+            }
+            if (SoundAutoSubsToggle is not null)
+            {
+                SoundAutoSubsToggle.IsChecked = _autoSubtitles;
+            }
+        }
+        finally
+        {
+            _syncingSubtitleUi = prev;
         }
     }
 
@@ -143,14 +156,31 @@ public partial class MainWindow
         SoundIgnoreButton.Content = _subsIgnoreMusic ? "Ignore music · on" : "Ignore music · off";
         SoundQuietButton.Foreground = (System.Windows.Media.Brush)FindResource(_subsCatchQuiet ? "PrimaryBrush" : "TextBrush");
         SoundIgnoreButton.Foreground = (System.Windows.Media.Brush)FindResource(_subsIgnoreMusic ? "PrimaryBrush" : "TextBrush");
-        IgnoreMusicBox.IsChecked = _subsIgnoreMusic;
-        if (WatchIgnoreMusicToggle is not null)
+        bool prev = _syncingSubtitleUi;
+        _syncingSubtitleUi = true;
+        try
         {
-            WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+            IgnoreMusicBox.IsChecked = _subsIgnoreMusic;
+            if (WatchIgnoreMusicToggle is not null)
+            {
+                WatchIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+            }
+            if (SoundIgnoreMusicToggle is not null)
+            {
+                SoundIgnoreMusicToggle.IsChecked = _subsIgnoreMusic;
+            }
+            if (WatchCatchQuietToggle is not null)
+            {
+                WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
+            }
+            if (SoundCatchQuietToggle is not null)
+            {
+                SoundCatchQuietToggle.IsChecked = _subsCatchQuiet;
+            }
         }
-        if (WatchCatchQuietToggle is not null)
+        finally
         {
-            WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
+            _syncingSubtitleUi = prev;
         }
     }
 
@@ -313,12 +343,14 @@ public partial class MainWindow
             LocalTranscriptionWorkerManifest manifest = admission?.Manifest ?? new LocalTranscriptionWorkerManifest(
                 "gemini-transcribe-1", "1", string.Empty, 0, string.Empty, string.Empty, "Gemini Transcribe 1", 0, string.Empty, []);
 
+            SetSoundTranscriptionProgress(true, "Preparing transcription…");
             Progress<LocalTranscriptionProgress> progress = new(update =>
             {
                 if (!cancellation.IsCancellationRequested && !_operationInProgress)
                 {
                     ActionStatusText.Text = string.IsNullOrWhiteSpace(update.Detail) ? "Writing subtitles…" : update.Detail;
                     TranscriptStatusText.Text = update.Detail;
+                    SetSoundTranscriptionProgress(true, update.Detail);
                 }
             });
             LocalTranscriptionService service = new(
@@ -425,6 +457,7 @@ public partial class MainWindow
             if (ReferenceEquals(_autoTranscriptCancellation, cancellation))
             {
                 _autoTranscriptCancellation = null;
+                SetSoundTranscriptionProgress(false);
             }
 
             cancellation.Dispose();

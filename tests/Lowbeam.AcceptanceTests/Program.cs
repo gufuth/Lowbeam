@@ -286,7 +286,8 @@ internal static class Program
             ("MusicOffCacheFolder separates stem engines", MusicOffCacheFolderSeparatesStemEngines),
             ("SingleInstanceBridge rapid cancel and dispose has no ObjectDisposedException", SingleInstanceBridgeRapidCancelDisposeHasNoExceptions),
             ("LockedTranscriptStore locks toggles and unlocks subtitles", LockedTranscriptStoreRoundTripAndToggle),
-            ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip)
+            ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip),
+            ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2709,5 +2710,65 @@ internal static class Program
         Require(GeminiApiKeyStore.Load(keyPath) == "AIzaTestKey1234567890", "DPAPI round trip failed");
         GeminiApiKeyStore.Clear(keyPath);
         Require(!GeminiApiKeyStore.HasSavedKey(keyPath), "Clear did not delete DPAPI file");
+    });
+
+    private static void SoundModeSubtitleParityAndHelpersWork() => WithTestRoot(root =>
+    {
+        Require(MainWindow.ResolveNonDuplicateSpeakerBadge("Speaker 1", "Speaker 1: Hola") == string.Empty,
+            "Should suppress duplicate speaker badge when cue already starts with Speaker 1:");
+        Require(MainWindow.ResolveNonDuplicateSpeakerBadge("Speaker 2", "Hello there") == "[Speaker 2] ",
+            "Should keep speaker badge when cue text has no Speaker N: prefix");
+
+        string stemPath = Path.Combine(root, "stem-engine.txt");
+        Require(MainWindow.LoadStemEngine(stemPath) == "sub_roformer", "Default stem engine should be sub_roformer");
+        MainWindow.SaveStemEngine("sc_former", stemPath);
+        Require(MainWindow.LoadStemEngine(stemPath) == "sc_former", "Stem engine round trip failed for sc_former");
+        MainWindow.SaveStemEngine("unknown_value", stemPath);
+        Require(MainWindow.LoadStemEngine(stemPath) == "sub_roformer", "Invalid stem engine should normalize to sub_roformer");
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new();
+                try
+                {
+                    string[] requiredControls =
+                    [
+                        "SoundTabTranscribe", "SoundTabRestore",
+                        "SoundTranscribeTabContent", "SoundRestoreTabContent",
+                        "SoundAutoSubsToggle", "SoundRedoSubsButton",
+                        "SoundSubEngineCombo", "SoundSpokenLangCombo",
+                        "SoundTranslateToggle", "SoundSoundCuesToggle",
+                        "SoundIgnoreMusicToggle", "SoundCatchQuietToggle",
+                        "SoundLockSubsButton", "SoundUseLockedToggle",
+                        "SoundStemEngineCombo", "SoundInspectorVoicesValueText",
+                        "SoundTextFilterBox", "SoundTextFilterClearBtn",
+                        "SoundTranscribeProgressBar", "SoundInlineEditBar",
+                        "SoundTranscriptEmptyPanel"
+                    ];
+                    foreach (string name in requiredControls)
+                    {
+                        Require(window.FindName(name) is not null, $"Sound Mode control missing: {name}");
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
     });
 }

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -10,13 +12,40 @@ public partial class MainWindow
 {
     private enum TranscriptViewMode { Original, English, Both }
 
-    private sealed record SoundCueRow(
-        long StartMilliseconds,
-        long EndMilliseconds,
-        string TimeText,
-        string SpeakerBadge,
-        string Text,
-        string SecondaryText);
+    private sealed class SoundCueRow(
+        long startMilliseconds,
+        long endMilliseconds,
+        string timeText,
+        string speakerBadge,
+        string text,
+        string secondaryText) : INotifyPropertyChanged
+    {
+        private bool _isCurrent;
+
+        public long StartMilliseconds { get; } = startMilliseconds;
+        public long EndMilliseconds { get; } = endMilliseconds;
+        public string TimeText { get; } = timeText;
+        public string SpeakerBadge { get; } = speakerBadge;
+        public string Text { get; } = text;
+        public string SecondaryText { get; } = secondaryText;
+
+        public bool IsCurrent
+        {
+            get => _isCurrent;
+            set
+            {
+                if (_isCurrent != value)
+                {
+                    _isCurrent = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsCurrent)));
+                }
+            }
+        }
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+    }
+
+    private int _activeSoundCueIndex = -1;
 
     private readonly ObservableCollection<SoundCueRow> _soundCueRows = [];
     private readonly ObservableCollection<SoundCueRow> _watchTextRows = [];
@@ -155,10 +184,34 @@ public partial class MainWindow
 
     private void UpdateSoundLangBadge()
     {
+        string engineName = _subEngine switch
+        {
+            LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
+            LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
+            LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
+            _ => "Whisper Large-v3"
+        };
         string baseLang = new LocalTranscriptionOptions(_transcriptionLanguage).LanguageLabel;
-        SoundLangBadgeText.Text = _showingEnglishTranslation || _translateToEnglish
+        string langPart = _showingEnglishTranslation || _translateToEnglish
             ? $"{baseLang} → English"
             : baseLang;
+        SoundLangBadgeText.Text = $"{engineName} · {langPart}";
+    }
+
+    private void SetSoundTranscriptionProgress(bool active, string? detail = null)
+    {
+        if (SoundTranscribeProgressBar is not null)
+        {
+            SoundTranscribeProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (SoundTranscribeProgressText is not null && !string.IsNullOrWhiteSpace(detail))
+        {
+            SoundTranscribeProgressText.Text = detail;
+        }
+        if (SoundTranscribeNowBtn is not null)
+        {
+            SoundTranscribeNowBtn.Content = active ? "Cancel" : "Transcribe Audio";
+        }
     }
 
     private void RefreshSoundModeButtons()
@@ -171,7 +224,35 @@ public partial class MainWindow
 
     private void UpdateSoundWaveformProgress(long posMs, long lenMs)
     {
-        if (_activeMode != AppMode.Sound || lenMs <= 0 || SoundWaveform.IsDragging)
+        if (_activeMode != AppMode.Sound || lenMs <= 0)
+        {
+            return;
+        }
+
+        int nextCueIdx = -1;
+        for (int i = 0; i < _soundCueRows.Count; i++)
+        {
+            SoundCueRow row = _soundCueRows[i];
+            if (posMs >= row.StartMilliseconds && posMs <= row.EndMilliseconds)
+            {
+                nextCueIdx = i;
+                break;
+            }
+        }
+        if (nextCueIdx != _activeSoundCueIndex)
+        {
+            if (_activeSoundCueIndex >= 0 && _activeSoundCueIndex < _soundCueRows.Count)
+            {
+                _soundCueRows[_activeSoundCueIndex].IsCurrent = false;
+            }
+            if (nextCueIdx >= 0 && nextCueIdx < _soundCueRows.Count)
+            {
+                _soundCueRows[nextCueIdx].IsCurrent = true;
+            }
+            _activeSoundCueIndex = nextCueIdx;
+        }
+
+        if (SoundWaveform.IsDragging)
         {
             return;
         }
@@ -253,8 +334,22 @@ public partial class MainWindow
 
     private void RefreshSoundTranscriptList() => RefreshTranscriptViews();
 
+    internal static string ResolveNonDuplicateSpeakerBadge(string? detectedSpeaker, string cueText)
+    {
+        if (string.IsNullOrWhiteSpace(detectedSpeaker))
+        {
+            return string.Empty;
+        }
+        if (Regex.IsMatch(cueText.TrimStart(), @"^Speaker\s+\d+\s*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+        {
+            return string.Empty;
+        }
+        return $"[{detectedSpeaker}] ";
+    }
+
     private void RefreshTranscriptViews()
     {
+        _activeSoundCueIndex = -1;
         _soundCueRows.Clear();
         _watchTextRows.Clear();
         SoundTranscriptList.ItemsSource = _soundCueRows;
@@ -274,8 +369,16 @@ public partial class MainWindow
         bool hasCues = primary is { Cues.Count: > 0 };
         WatchTextEmptyPanel.Visibility = hasCues ? Visibility.Collapsed : Visibility.Visible;
         WatchTranscriptTabList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed;
+        SoundTranscriptEmptyPanel.Visibility = hasCues ? Visibility.Collapsed : Visibility.Visible;
+        SoundTranscriptList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed;
         WatchTextCopyAllBtn.IsEnabled = hasCues;
         SoundCopyAllBtn.IsEnabled = hasCues;
+
+        string soundFilter = SoundTextFilterBox?.Text?.Trim() ?? string.Empty;
+        if (SoundTextFilterClearBtn is not null)
+        {
+            SoundTextFilterClearBtn.Visibility = string.IsNullOrEmpty(soundFilter) ? Visibility.Collapsed : Visibility.Visible;
+        }
 
         UpdateTranscriptViewModeButtons(englishDoc is not null);
 
@@ -290,7 +393,7 @@ public partial class MainWindow
             _speakerSegmentsByMedia.TryGetValue(media, out speakers);
         }
 
-        string filter = WatchTextFilterBox?.Text?.Trim() ?? string.Empty;
+        string watchFilter = WatchTextFilterBox?.Text?.Trim() ?? string.Empty;
         bool showBoth = _transcriptViewMode == TranscriptViewMode.Both && nativeDoc is not null && englishDoc is not null;
 
         for (int i = 0; i < primary.Cues.Count; i++)
@@ -299,8 +402,8 @@ public partial class MainWindow
             string? spk = _speakerLabelsEnabled
                 ? SpeakerDiarizationService.ResolveSpeakerForCue(speakers, cue.StartMilliseconds, cue.EndMilliseconds)
                 : null;
-            string badge = string.IsNullOrWhiteSpace(spk) ? string.Empty : $"[{spk}] ";
             string mainText = cue.Text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+            string badge = ResolveNonDuplicateSpeakerBadge(spk, mainText);
             string secondary = string.Empty;
             if (showBoth && nativeDoc is not null)
             {
@@ -316,12 +419,18 @@ public partial class MainWindow
             }
 
             SoundCueRow row = new(cue.StartMilliseconds, cue.EndMilliseconds, FormatTime(cue.StartMilliseconds), badge, mainText, secondary);
-            _soundCueRows.Add(row);
+            if (string.IsNullOrEmpty(soundFilter) ||
+                mainText.Contains(soundFilter, StringComparison.OrdinalIgnoreCase) ||
+                secondary.Contains(soundFilter, StringComparison.OrdinalIgnoreCase) ||
+                badge.Contains(soundFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                _soundCueRows.Add(row);
+            }
 
-            if (string.IsNullOrEmpty(filter) ||
-                mainText.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                secondary.Contains(filter, StringComparison.OrdinalIgnoreCase) ||
-                badge.Contains(filter, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(watchFilter) ||
+                mainText.Contains(watchFilter, StringComparison.OrdinalIgnoreCase) ||
+                secondary.Contains(watchFilter, StringComparison.OrdinalIgnoreCase) ||
+                badge.Contains(watchFilter, StringComparison.OrdinalIgnoreCase))
             {
                 _watchTextRows.Add(row);
             }
@@ -372,10 +481,32 @@ public partial class MainWindow
 
     private void WatchStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (WatchStemEngineCombo.SelectedItem is ComboBoxItem { Tag: string eng })
+        if (_syncingSubtitleUi || !IsLoaded || WatchStemEngineCombo.SelectedItem is not ComboBoxItem { Tag: string eng })
         {
-            EnhanceCopyService.StemEngine = eng;
+            return;
         }
+        ApplyStemEngineChoice(eng);
+    }
+
+    private void SoundStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingSubtitleUi || !IsLoaded || SoundStemEngineCombo?.SelectedItem is not ComboBoxItem { Tag: string eng })
+        {
+            return;
+        }
+        ApplyStemEngineChoice(eng);
+    }
+
+    private void ApplyStemEngineChoice(string eng)
+    {
+        string normalized = eng == "sc_former" ? "sc_former" : "sub_roformer";
+        if (string.Equals(EnhanceCopyService.StemEngine, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        EnhanceCopyService.StemEngine = normalized;
+        SaveStemEngine(normalized);
+        SyncStemEngineCombos();
     }
 
     private void SoundRestoreMixSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -656,6 +787,10 @@ public partial class MainWindow
 
     private void SoundInspectorVoicesSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        if (SoundInspectorVoicesValueText is not null)
+        {
+            SoundInspectorVoicesValueText.Text = Math.Round(SoundInspectorVoicesSlider.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         if (!IsLoaded || _picLoading)
         {
             return;
@@ -828,6 +963,16 @@ public partial class MainWindow
 
     private void WatchTextFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshTranscriptViews();
 
+    private void SoundTextFilterBox_TextChanged(object sender, TextChangedEventArgs e) => RefreshTranscriptViews();
+
+    private void SoundTextFilterClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (SoundTextFilterBox is not null)
+        {
+            SoundTextFilterBox.Text = string.Empty;
+        }
+    }
+
     private void WatchTextCopyAll_Click(object sender, RoutedEventArgs e)
     {
         if (_soundCueRows.Count == 0)
@@ -877,10 +1022,35 @@ public partial class MainWindow
 
     private void TranscriptEditMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (WatchTranscriptTabList.SelectedItem is not SoundCueRow row)
+        if (WatchTranscriptTabList.SelectedItem is SoundCueRow row)
         {
-            return;
+            BeginInlineCueEdit(row, inSoundStage: false);
         }
+    }
+
+    private void SoundTranscriptList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        DependencyObject? dep = e.OriginalSource as DependencyObject;
+        while (dep is not null && dep is not ListBoxItem)
+        {
+            dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
+        }
+        if (dep is ListBoxItem item)
+        {
+            item.IsSelected = true;
+        }
+    }
+
+    private void SoundTranscriptEditMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (SoundTranscriptList.SelectedItem is SoundCueRow row)
+        {
+            BeginInlineCueEdit(row, inSoundStage: true);
+        }
+    }
+
+    private void BeginInlineCueEdit(SoundCueRow row, bool inSoundStage)
+    {
         bool isEnglishView = _transcriptViewMode is TranscriptViewMode.English or TranscriptViewMode.Both &&
             _translatedTranscriptDoc is not null;
         TimedTextDocument? doc = isEnglishView
@@ -904,11 +1074,22 @@ public partial class MainWindow
             return;
         }
         _editingCueIndex = idx;
-        TranscriptInlineEditTimeText.Text = row.TimeText;
-        TranscriptInlineEditBox.Text = doc.Cues[idx].Text;
-        TranscriptInlineEditBar.Visibility = Visibility.Visible;
-        TranscriptInlineEditBox.Focus();
-        TranscriptInlineEditBox.SelectAll();
+        if (inSoundStage)
+        {
+            SoundInlineEditTimeText.Text = row.TimeText;
+            SoundInlineEditBox.Text = doc.Cues[idx].Text;
+            SoundInlineEditBar.Visibility = Visibility.Visible;
+            SoundInlineEditBox.Focus();
+            SoundInlineEditBox.SelectAll();
+        }
+        else
+        {
+            TranscriptInlineEditTimeText.Text = row.TimeText;
+            TranscriptInlineEditBox.Text = doc.Cues[idx].Text;
+            TranscriptInlineEditBar.Visibility = Visibility.Visible;
+            TranscriptInlineEditBox.Focus();
+            TranscriptInlineEditBox.SelectAll();
+        }
     }
 
     private void TranscriptInlineEditBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -916,7 +1097,7 @@ public partial class MainWindow
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            CommitTranscriptInlineEdit();
+            CommitTranscriptInlineEdit(TranscriptInlineEditBox.Text);
         }
         else if (e.Key == Key.Escape)
         {
@@ -925,22 +1106,42 @@ public partial class MainWindow
         }
     }
 
-    private void TranscriptInlineEditSave_Click(object sender, RoutedEventArgs e) => CommitTranscriptInlineEdit();
+    private void SoundInlineEditBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitTranscriptInlineEdit(SoundInlineEditBox.Text);
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelTranscriptInlineEdit();
+        }
+    }
+
+    private void TranscriptInlineEditSave_Click(object sender, RoutedEventArgs e) => CommitTranscriptInlineEdit(TranscriptInlineEditBox.Text);
+
+    private void SoundInlineEditSave_Click(object sender, RoutedEventArgs e) => CommitTranscriptInlineEdit(SoundInlineEditBox.Text);
 
     private void TranscriptInlineEditCancel_Click(object sender, RoutedEventArgs e) => CancelTranscriptInlineEdit();
+
+    private void SoundInlineEditCancel_Click(object sender, RoutedEventArgs e) => CancelTranscriptInlineEdit();
 
     private void CancelTranscriptInlineEdit()
     {
         _editingCueIndex = -1;
         TranscriptInlineEditBar.Visibility = Visibility.Collapsed;
+        SoundInlineEditBar.Visibility = Visibility.Collapsed;
     }
 
-    private void CommitTranscriptInlineEdit()
+    private void CommitTranscriptInlineEdit(string rawUpdated)
     {
-        string updated = TranscriptInlineEditBox.Text.Trim();
+        string updated = rawUpdated.Trim();
         int idx = _editingCueIndex;
         _editingCueIndex = -1;
         TranscriptInlineEditBar.Visibility = Visibility.Collapsed;
+        SoundInlineEditBar.Visibility = Visibility.Collapsed;
         if (idx < 0 || string.IsNullOrEmpty(updated))
         {
             return;
@@ -1030,12 +1231,25 @@ public partial class MainWindow
 
     private void SoundTranscribeNow_Click(object sender, RoutedEventArgs e)
     {
-        if (_ownedMediaPath is not { } media)
+        if (_autoTranscriptCancellation is not null)
         {
-            ShowToast("Open an audio file first.", null);
+            _autoTranscriptCancellation.Cancel();
+            ActionStatusText.Text = "Cancelling transcription…";
+            SetSoundTranscriptionProgress(false);
             return;
         }
-        _ = StartAutoTranscriptAsync(media, null, force: true, refresh: true);
+        if (_ownedMediaPath is not { } media)
+        {
+            ShowToast("Open an audio or video file first.", null);
+            return;
+        }
+        if (LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true })
+        {
+            ActionStatusText.Text = "Subtitles are locked — turn off 'Use locked' first to re-transcribe.";
+            ShowToast("Subtitles are locked for this file — turn off 'Use locked' first.", null);
+            return;
+        }
+        RegenerateSubtitles("Transcribing audio…", refresh: true, allowOverrideExternal: true);
     }
 
     private void SoundTranscriptList_SelectionChanged(object sender, SelectionChangedEventArgs e)

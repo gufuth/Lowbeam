@@ -92,6 +92,10 @@ public partial class MainWindow
                 label.Text = Math.Round(slider.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
             }
         }
+        if (SoundInspectorVoicesValueText is not null)
+        {
+            SoundInspectorVoicesValueText.Text = Math.Round(PicVoices.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
     }
 
     private System.Windows.Threading.DispatcherTimer? _picApplyTimer;

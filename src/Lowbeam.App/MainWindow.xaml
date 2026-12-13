@@ -1324,8 +1324,10 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="SoundHeaderTitleText" Text="No audio open" Foreground="{StaticResource TextBrush}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                <Border Grid.Column="1" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="6" Padding="12,5" VerticalAlignment="Center">
-                                    <TextBlock x:Name="SoundLangBadgeText" Text="Auto-detect" Foreground="#5EA8DC" FontSize="12" FontWeight="SemiBold" />
+                                <Border Grid.Column="1" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="6" Padding="12,5" VerticalAlignment="Center"
+                                        Cursor="Hand" MouseLeftButtonUp="SoundLangBadge_Click"
+                                        ToolTip="Active subtitle engine and language — click to open Transcribe &amp; Subs settings.">
+                                    <TextBlock x:Name="SoundLangBadgeText" Text="Whisper Large-v3 · Auto-detect" Foreground="#5EA8DC" FontSize="12" FontWeight="SemiBold" />
                                 </Border>
                             </Grid>
                             <local:WaveformControl x:Name="SoundWaveform" Grid.Row="1" />
@@ -1337,6 +1339,9 @@
                             <Border Grid.Row="3" Background="#181B20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                                 <Grid>
                                     <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
@@ -1359,63 +1364,115 @@
                                             <Button x:Name="SoundCutHighlightedBtn" Style="{StaticResource QuickActionRectButton}" Height="28" Padding="10,0" Margin="0,0,0,4" IsEnabled="False" Content="Cut Clip From Highlighted Text" Click="SoundCutHighlighted_Click" ToolTip="Select one or more transcript lines (Shift+click for a range) to save that exact segment as a new clip." />
                                         </WrapPanel>
                                     </Grid>
-                                    <ListBox x:Name="SoundTranscriptList" Grid.Row="1" SelectionMode="Extended" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
-                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                             SelectionChanged="SoundTranscriptList_SelectionChanged"
-                                             MouseDoubleClick="SoundTranscriptList_DoubleClick">
-                                        <ListBox.ItemContainerStyle>
-                                            <Style TargetType="ListBoxItem">
-                                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                                <Setter Property="Padding" Value="8,6" />
-                                                <Setter Property="Margin" Value="0,0,0,4" />
-                                                <Setter Property="Background" Value="Transparent" />
-                                                <Setter Property="Template">
-                                                    <Setter.Value>
-                                                        <ControlTemplate TargetType="ListBoxItem">
-                                                            <Border x:Name="RowBg" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                                                                <ContentPresenter />
-                                                            </Border>
-                                                            <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
-                                                                </Trigger>
-                                                                <Trigger Property="IsSelected" Value="True">
-                                                                    <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
-                                                                    <Setter TargetName="RowBg" Property="BorderBrush" Value="#E6BC6A" />
-                                                                </Trigger>
-                                                            </ControlTemplate.Triggers>
-                                                        </ControlTemplate>
-                                                    </Setter.Value>
-                                                </Setter>
-                                            </Style>
-                                        </ListBox.ItemContainerStyle>
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="58" />
-                                                        <ColumnDefinition Width="*" />
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Text="{Binding TimeText}" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Top" />
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap">
-                                                            <Run Text="{Binding SpeakerBadge}" Foreground="#5EA8DC" FontWeight="SemiBold" />
-                                                            <Run Text="{Binding Text}" />
-                                                        </TextBlock>
-                                                        <TextBlock Text="{Binding SecondaryText}" Foreground="#B8A89A" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0">
-                                                            <TextBlock.Style>
-                                                                <Style TargetType="TextBlock">
-                                                                    <Style.Triggers>
-                                                                        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </TextBlock.Style>
-                                                        </TextBlock>
-                                                    </StackPanel>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
+                                    <Border Grid.Row="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="11" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBox x:Name="SoundTextFilterBox" Grid.Column="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" CaretBrush="{StaticResource PrimaryBrush}" FontSize="12" VerticalAlignment="Center"
+                                                     TextChanged="SoundTextFilterBox_TextChanged" ToolTip="Filter transcript lines by text or speaker…" />
+                                            <Button x:Name="SoundTextFilterClearBtn" Grid.Column="2" Style="{StaticResource ToolButton}" Width="20" Height="20" FontSize="10" Content="&#xE711;" Visibility="Collapsed" Click="SoundTextFilterClear_Click" ToolTip="Clear filter" />
+                                        </Grid>
+                                    </Border>
+                                    <Border x:Name="SoundTranscribeProgressBar" Grid.Row="2" Visibility="Collapsed" Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,6" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="SoundTranscribeProgressText" Text="Transcribing audio…" Foreground="#5EA8DC" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,4" />
+                                            <ProgressBar IsIndeterminate="True" Height="3" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="SoundInlineEditBar" Grid.Row="3" Visibility="Collapsed" Background="#14161A" BorderBrush="#E6BC6A" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,8">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="SoundInlineEditTimeText" Text="00:00" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" />
+                                                <TextBlock Grid.Column="1" Text="Enter saves · Esc cancels" Foreground="{StaticResource DimTextBrush}" FontSize="10" />
+                                            </Grid>
+                                            <TextBox x:Name="SoundInlineEditBox" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#262B33" BorderThickness="1" Padding="6,4" FontSize="12" CaretBrush="{StaticResource PrimaryBrush}" AcceptsReturn="False" PreviewKeyDown="SoundInlineEditBox_PreviewKeyDown" />
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                                                <Button Style="{StaticResource SoftButton}" Height="24" Padding="10,0" Margin="0,0,6,0" Content="Cancel" Click="SoundInlineEditCancel_Click" />
+                                                <Button Style="{StaticResource PrimaryButton}" Height="24" Padding="10,0" Content="Save Line" Click="SoundInlineEditSave_Click" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <Grid Grid.Row="4">
+                                        <ListBox x:Name="SoundTranscriptList" SelectionMode="Extended" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 PreviewMouseRightButtonDown="SoundTranscriptList_PreviewMouseRightButtonDown"
+                                                 SelectionChanged="SoundTranscriptList_SelectionChanged"
+                                                 MouseDoubleClick="SoundTranscriptList_DoubleClick">
+                                            <ListBox.ContextMenu>
+                                                <ContextMenu Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}">
+                                                    <MenuItem Header="Edit this line…" Click="SoundTranscriptEditMenuItem_Click" />
+                                                </ContextMenu>
+                                            </ListBox.ContextMenu>
+                                            <ListBox.ItemContainerStyle>
+                                                <Style TargetType="ListBoxItem">
+                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                                    <Setter Property="Padding" Value="8,6" />
+                                                    <Setter Property="Margin" Value="0,0,0,4" />
+                                                    <Setter Property="Background" Value="Transparent" />
+                                                    <Setter Property="Template">
+                                                        <Setter.Value>
+                                                            <ControlTemplate TargetType="ListBoxItem">
+                                                                <Border x:Name="RowBg" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                                                    <ContentPresenter />
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsCurrent}" Value="True">
+                                                                        <Setter TargetName="RowBg" Property="Background" Value="#1E242D" />
+                                                                        <Setter TargetName="RowBg" Property="BorderBrush" Value="#5EA8DC" />
+                                                                    </DataTrigger>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsSelected" Value="True">
+                                                                        <Setter TargetName="RowBg" Property="Background" Value="#21252C" />
+                                                                        <Setter TargetName="RowBg" Property="BorderBrush" Value="#E6BC6A" />
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </Style>
+                                            </ListBox.ItemContainerStyle>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="58" />
+                                                            <ColumnDefinition Width="*" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="{Binding TimeText}" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Top" />
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap">
+                                                                <Run Text="{Binding SpeakerBadge}" Foreground="#5EA8DC" FontWeight="SemiBold" />
+                                                                <Run Text="{Binding Text}" />
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding SecondaryText}" Foreground="#B8A89A" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Style.Triggers>
+                                                                            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                        <Border x:Name="SoundTranscriptEmptyPanel" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="16" VerticalAlignment="Top" Margin="0,4,0,0">
+                                            <StackPanel MaxWidth="480" HorizontalAlignment="Left">
+                                                <TextBlock Text="No transcript yet" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                                <TextBlock Text="Pick a subtitle engine on the right (Whisper, Parakeet, or Gemini Transcribe 1) and click Transcribe Audio — captions stream live as they arrive." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                                <Button Style="{StaticResource QuickActionRectButton}" Height="30" HorizontalAlignment="Left" Padding="14,0" Content="Transcribe Audio Now" Click="SoundTranscribeNow_Click" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
                                 </Grid>
                             </Border>
                         </Grid>
@@ -2385,65 +2442,219 @@
                 </ScrollViewer>
 
                 <!-- SOUND MODE INSPECTOR -->
-                <ScrollViewer x:Name="SoundInspectorPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
-                    <StackPanel>
-                        <TextBlock Text="LIVE CLARITY" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
-                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
-                            <StackPanel>
-                                <TextBlock Text="Make Voices Clearer" Foreground="{StaticResource TextBrush}" FontSize="12" Margin="0,0,0,6" ToolTip="Boosts speech clarity and reduces steady background hum live." />
-                                <Slider x:Name="SoundInspectorVoicesSlider" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="SoundInspectorVoicesSlider_Changed" Margin="0,0,0,12" />
-                                <Grid Margin="0,0,0,10" ToolTip="Balances quiet and loud moments dynamically while listening.">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Auto-Level Volume" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                    <CheckBox x:Name="SoundAutoLevelToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundAutoLevelToggle_Click" />
-                                </Grid>
-                                <Grid ToolTip="Automatically jumps over long silent pauses while listening in Sound Mode.">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Skip Silence" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                    <CheckBox x:Name="SoundSkipSilenceToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundSkipSilenceToggle_Click" />
-                                </Grid>
+                <Grid x:Name="SoundInspectorPanel" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,0">
+                        <UniformGrid Rows="1" Columns="2">
+                            <RadioButton x:Name="SoundTabTranscribe" GroupName="SoundInspectorTabs" IsChecked="True" Style="{StaticResource InspectorTabButton}" Content="Transcribe &amp; Subs" Checked="SoundInspectorTab_Changed" />
+                            <RadioButton x:Name="SoundTabRestore" GroupName="SoundInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Sound &amp; Restore" Checked="SoundInspectorTab_Changed" />
+                        </UniformGrid>
+                    </Border>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
+                        <StackPanel>
+                            <!-- TAB 1: TRANSCRIBE & SUBS (Full parity with Watch Mode) -->
+                            <StackPanel x:Name="SoundTranscribeTabContent" Visibility="Visible">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="SUBTITLES &amp; TRANSCRIPTION" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Auto Subtitles" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Writes captions automatically when you open an audio or video file that has none.&#x0a;Tip: Leave ON for hands-free transcripts. Everything stays on your PC unless you pick Gemini Transcribe 1.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundAutoSubsToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundAutoSubsToggle_Click" ToolTip="Automatically write transcripts locally when audio has none." />
+                                            <Button x:Name="SoundRedoSubsButton" Grid.Column="2" Style="{StaticResource ToolButton}" Width="26" Height="26" Margin="6,0,0,0" Content="&#xE72C;" FontSize="11" Click="SoundSubs_Click" ToolTip="Rewrite transcript from scratch." />
+                                        </Grid>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <ComboBox x:Name="SoundSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Choose which speech engine writes transcripts &amp; subtitles.">
+                                                <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
+                                                <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
+                                                <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
+                                                <ComboBoxItem Content="Gemini Transcribe 1 (Cloud · Ultra)" Tag="gemini_transcribe_1" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Spoken language" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one to pick:&#x0a;• Auto-detect: best default when you aren't sure.&#x0a;• Bilingual (EN / ES): best when speakers switch between English and Spanish in the same recording.&#x0a;• Spanish / French / Portuguese: locks to that language so short words aren't guessed wrong.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <ComboBox x:Name="SoundSpokenLangCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundSpokenLangCombo_SelectionChanged" ToolTip="Language spoken in the audio.">
+                                                <ComboBoxItem Content="Auto-detect" Tag="Auto" IsSelected="True" />
+                                                <ComboBoxItem Content="Bilingual (EN / ES)" Tag="BilingualEnEs" />
+                                                <ComboBoxItem Content="English" Tag="English" />
+                                                <ComboBoxItem Content="Spanish" Tag="Spanish" />
+                                                <ComboBoxItem Content="French" Tag="French" />
+                                                <ComboBoxItem Content="Portuguese" Tag="Portuguese" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language transcripts into natural English using your local Gemma 4 AI model.&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundTranslateToggle_Click" ToolTip="Translate spoken foreign-language transcripts into natural English locally using Gemma." />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <CheckBox x:Name="SoundSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundSoundCuesToggle_Click" ToolTip="Include [Music], [Footsteps], [Laughter] sound event tags in generated transcripts." />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips background music before listening for speech so loud songs don't drown out dialogue.&#x0a;Tip: Turn ON for music clips or recordings with loud background tracks.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundIgnoreMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundIgnore_Click" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lowers the speech threshold and gently boosts whispers so soft voices aren't skipped.&#x0a;Tip: Great for phone memos or quiet dialogue; turn OFF if room hiss causes stray lines.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundCatchQuietToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundQuiet_Click" />
+                                        </Grid>
+                                        <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="Lock transcription" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Saves a protected copy of the current transcript for this file so switching engines or reopening never overwrites or re-bills it.&#x0a;Tip: Use the switch below to flip locked subtitles ON or OFF anytime.">
+                                                            <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <Button x:Name="SoundLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Lock current" Click="WatchLockSubsButton_Click" />
+                                                </Grid>
+                                                <Grid x:Name="SoundUseLockedRow" Margin="0,7,0,0" Visibility="Collapsed">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock x:Name="SoundLockedLabelText" Text="Use locked subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <CheckBox x:Name="SoundUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundUseLockedToggle_Click" ToolTip="ON uses your locked transcript; OFF lets the active engine generate fresh ones without deleting your lock." />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                        <Button x:Name="SoundInspectorExportBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Border>
-                        <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
-                            <TextBlock Text="CLEANUP &amp; EXPORT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool is better at what:&#x0a;• Resemble AI: Studio-quality voice warmth &amp; clarity (blend Dry ↔ Studio at 75%).&#x0a;• MossFormer2: Best for heavy room echo, reverb, or old noisy recordings.&#x0a;Tip: Turn on 'Clean noise first' before Resemble on echoey rooms.">
-                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
+
+                            <!-- TAB 2: SOUND & RESTORE -->
+                            <StackPanel x:Name="SoundRestoreTabContent" Visibility="Collapsed">
+                                <TextBlock Text="LIVE CLARITY" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Make Voices Clearer" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" ToolTip="Boosts speech clarity and reduces steady background hum live." />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lifts speech clarity, trims low rumble, and levels quiet vs loud dialogue on the fly.&#x0a;Tip: Double-click the slider anytime to reset to 0.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="6,2">
+                                                <TextBlock x:Name="SoundInspectorVoicesValueText" Text="0" Foreground="{StaticResource TextBrush}" FontSize="11" Typography.NumeralAlignment="Tabular" />
+                                            </Border>
+                                        </Grid>
+                                        <Slider x:Name="SoundInspectorVoicesSlider" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AiAccentBrush}" Style="{StaticResource StudioSlider}" ValueChanged="SoundInspectorVoicesSlider_Changed" Margin="0,4,0,12" />
+                                        <Grid Margin="0,0,0,10" ToolTip="Balances quiet and loud moments dynamically while listening.">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Auto-Level Volume" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Smooths out big volume jumps so quiet voices stay audible and sudden loud peaks don't blast.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundAutoLevelToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundAutoLevelToggle_Click" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,10" ToolTip="Automatically jumps over long silent pauses while listening in Sound Mode.">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Skip Silence" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Automatically skips past silent pauses (&gt;0.6s) during playback without modifying your file.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <CheckBox x:Name="SoundSkipSilenceToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundSkipSilenceToggle_Click" />
+                                        </Grid>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                                                <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Studio (SubRoformer): Highest quality separation for music-heavy clips.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings with very good voice/music separation.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
+                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
+                                                <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
+                                    </StackPanel>
+                                </Border>
+                                <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                                    <TextBlock Text="CLEANUP &amp; EXPORT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool is better at what:&#x0a;• Resemble AI: Studio-quality voice warmth &amp; clarity (blend Dry ↔ Studio at 75%).&#x0a;• MossFormer2: Best for heavy room echo, reverb, or old noisy recordings.&#x0a;Tip: Turn on 'Clean noise first' before Resemble on echoey rooms.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Exports a tighter copy with silent gaps (&gt;0.6s) removed, leaving the original untouched.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Studio Voice Restore (Resemble)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                            <TextBlock x:Name="SoundRestoreMixValueText" Grid.Column="1" Text="75%" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="SoundRestoreMixSlider" Minimum="0" Maximum="100" Value="75" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,2,0,4" ToolTip="Blend original dry voice with Resemble studio output (double-click resets to 75%)." />
+                                        <CheckBox x:Name="SoundResembleChainToggle" Content="Clean noise first (MossFormer2 → Resemble)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SoundResembleChainToggle_Click" ToolTip="Strips room echo and noise first before light Resemble restoration." />
+                                    </StackPanel>
+                                </Border>
+                                <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Archival De-Reverb (MossFormer2)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Summarize Recording (Local AI)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="AI SUMMARY (LOCAL)" Foreground="{StaticResource AiAccentBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <TextBox x:Name="SoundSummaryText" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" FontSize="12" MaxHeight="220" VerticalScrollBarVisibility="Auto" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
                         </StackPanel>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Exports a tighter copy with silent gaps (&gt;0.6s) removed, leaving the original untouched.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Studio Voice Restore (Resemble)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
-                            <StackPanel>
-                                <Grid>
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
-                                    <TextBlock x:Name="SoundRestoreMixValueText" Grid.Column="1" Text="75%" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                                </Grid>
-                                <Slider x:Name="SoundRestoreMixSlider" Minimum="0" Maximum="100" Value="75" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,2,0,4" ToolTip="Blend original dry voice with Resemble studio output (double-click resets to 75%)." />
-                                <CheckBox x:Name="SoundResembleChainToggle" Content="Clean noise first (MossFormer2 → Resemble)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SoundResembleChainToggle_Click" ToolTip="Strips room echo and noise first before light Resemble restoration." />
-                            </StackPanel>
-                        </Border>
-                        <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Archival De-Reverb (MossFormer2)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Summarize Recording (Local AI)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
-                            <StackPanel>
-                                <TextBlock Text="AI SUMMARY (LOCAL)" Foreground="{StaticResource AiAccentBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
-                                <TextBox x:Name="SoundSummaryText" IsReadOnly="True" TextWrapping="Wrap" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" FontSize="12" MaxHeight="220" VerticalScrollBarVisibility="Auto" />
-                            </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                    </ScrollViewer>
+                </Grid>
 
                 <!-- UP NEXT QUEUE CARD (shown when Up Next rail button is active) -->
                 <Border x:Name="QueueCard" Grid.Row="0" Visibility="Collapsed" Background="#14161A" Padding="14,12">
