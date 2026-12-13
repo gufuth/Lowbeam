@@ -2792,5 +2792,27 @@ internal static class Program
         Require(breathingCount == 2, $"Expected 2 [Heavy breathing] cues after 5s SDH cooldown, got {breathingCount}");
         Require(doc.Cues.Any(c => c.Text == "[Slapping / smacking]"), "Distinct [Slapping / smacking] cue should not be blocked by [Heavy breathing] cooldown");
         Require(doc.Cues.Any(c => c.Text == "[Moaning]"), "Distinct [Moaning] cue should be preserved");
+
+        WithTestRoot(root =>
+        {
+            string wavPath = Path.Combine(root, "yamnet_smoke.wav");
+            byte[] wav = new byte[44 + (32000 * 2)];
+            System.Text.Encoding.ASCII.GetBytes("RIFF").CopyTo(wav, 0);
+            BitConverter.TryWriteBytes(wav.AsSpan(4), wav.Length - 8);
+            System.Text.Encoding.ASCII.GetBytes("WAVEfmt ").CopyTo(wav, 8);
+            BitConverter.TryWriteBytes(wav.AsSpan(16), 16);
+            BitConverter.TryWriteBytes(wav.AsSpan(20), (short)1);
+            BitConverter.TryWriteBytes(wav.AsSpan(22), (short)1);
+            BitConverter.TryWriteBytes(wav.AsSpan(24), 16000);
+            BitConverter.TryWriteBytes(wav.AsSpan(28), 32000);
+            BitConverter.TryWriteBytes(wav.AsSpan(32), (short)2);
+            BitConverter.TryWriteBytes(wav.AsSpan(34), (short)16);
+            System.Text.Encoding.ASCII.GetBytes("data").CopyTo(wav, 36);
+            BitConverter.TryWriteBytes(wav.AsSpan(40), 32000 * 2);
+            File.WriteAllBytes(wavPath, wav);
+
+            List<SoundEventTagger.SoundCue> tagged = SoundEventTagger.Tag(wavPath, CancellationToken.None);
+            Require(tagged is not null, "SoundEventTagger.Tag must execute cleanly on 16 kHz mono WAV");
+        });
     }
 }
