@@ -2379,7 +2379,7 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
                             <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;Tip: Use the Restored ↔ Original slider after running to blend natural texture back in.">
+                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos—faithful likeness.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, blurry, or ruined photos when real detail is missing (~20–30s on GPU).&#x0a;Tip: Use the Restored ↔ Original slider at the bottom after running to blend natural texture back in.">
                                 <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                         </StackPanel>
@@ -2389,10 +2389,39 @@
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Local AI super-resolution without waxy artifacts.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Upscale &amp; Sharpen" VerticalAlignment="Center" /></StackPanel>
                         </Button>
-                        <UniformGrid Rows="1" Columns="2" Margin="0,0,0,8">
+                        <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
                             <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="2xNomosUni: crisp photo detail." />
                             <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="PULSE Photo M ONNX: ultra-fast 4× upscale." />
                         </UniformGrid>
+                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <TextBlock Text="HEAVY AI RESCUE · KANDINSKY 2.0" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Rebuilds tiny, badly blurred, or heavily compressed photos locally on your GPU using Kandinsky ImageSR 2.0 (Q8_0) — zero cloud upload.&#x0a;&#x0a;When to use it vs. NomosUni / PULSE / PMRF:&#x0a;• Use NomosUni, PULSE, or PMRF for fast, faithful upscales and portraits.&#x0a;• Use Kandinsky 2.0 (~20–30s) when a photo is too small or blurry and needs AI to reconstruct hair, fabric, and skin texture.&#x0a;&#x0a;Creativity tip: Keep at 0–2 for real people/faces so it doesn't invent blemishes; use 4–8 for tiny thumbnails. Use the Original ↔ Restored slider afterward to dial it back.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                                <UniformGrid Rows="1" Columns="3" Margin="0,0,0,10">
+                                    <RadioButton x:Name="PictureKandinskyScale1Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="1× Clean" ToolTip="Cleans &amp; sharpens at original resolution without enlarging." />
+                                    <RadioButton x:Name="PictureKandinskyScale2Radio" GroupName="PictureKandinskyScale" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,2,0" Content="2× Rescue" ToolTip="Doubles photo size with AI detail reconstruction (recommended)." />
+                                    <RadioButton x:Name="PictureKandinskyScale4Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="4× Extreme" ToolTip="Quadruples photo size — great for tiny thumbnails." />
+                                </UniformGrid>
+                                <Grid Margin="0,0,0,2">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Creativity" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                        <Border Style="{StaticResource InfoBadge}" ToolTip="How much new detail Kandinsky invents:&#x0a;• 0–2 (Safe Faces): Best for portraits—keeps real likeness without fake blemishes or lipstick.&#x0a;• 3–4 (Balanced): Great for landscapes, fabrics, and everyday shots.&#x0a;• 5–8 (Rich / Extreme): Strong reconstruction for tiny, heavily ruined crops.">
+                                            <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </StackPanel>
+                                    <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="7,2">
+                                        <TextBlock x:Name="PictureKandinskyCreativityText" Text="2 · Safe Faces" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                    </Border>
+                                </Grid>
+                                <Slider x:Name="PictureKandinskyCreativitySlider" Minimum="0" Maximum="8" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" Style="{StaticResource StudioSlider}" ValueChanged="PictureKandinskyCreativity_Changed" Margin="0,2,0,10" />
+                                <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds fine detail locally on GPU (~20–30s). Original photo is never changed." />
+                            </StackPanel>
+                        </Border>
                         <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
                         </Button>

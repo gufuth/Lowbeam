@@ -751,11 +751,17 @@ public partial class MainWindow
         string realEsrganExe = Path.Combine(LowbeamPaths.ToolsRoot, "realesrgan", "realesrgan-ncnn-vulkan.exe");
         bool useRealEsrganFallback = tag == "upscale" && !useFastPulse && upscaleModel is null && File.Exists(realEsrganExe);
 
+        int kandinskyScale = PictureKandinskyScale4Radio?.IsChecked == true ? 4 : (PictureKandinskyScale1Radio?.IsChecked == true ? 1 : 2);
+        int kandinskyCreativity = (int)Math.Round(PictureKandinskyCreativitySlider?.Value ?? 2);
+        string kandinskyModelDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "KandinskySR");
+        string kandinskyWeights = Path.Combine(kandinskyModelDir, "Kandinsky-ImageSR-2.0-x1-Q8_0.gguf");
+
         (string label, string suffix, string scriptPath, string[] extraArgs) = tag switch
         {
             "cutout" => ("Remove Background (BiRefNet)", "no background", LowbeamPaths.BiRefNetScript, Array.Empty<string>()),
             "upscale" when useFastPulse => ("Fast 4× Upscale (PULSE)", "upscaled 4x", LowbeamPaths.PulseUpscaleScript, ["--variant", "m"]),
             "upscale" => ("Make Bigger & Sharper", "upscaled", LowbeamPaths.SpandrelUpscaleScript, upscaleModel is not null ? ["--model", upscaleModel] : Array.Empty<string>()),
+            "kandinsky" => ($"Kandinsky {kandinskyScale}× Rescue (C{kandinskyCreativity})", $"kandinsky {kandinskyScale}x", LowbeamPaths.KandinskySrScript, ["--scale", kandinskyScale.ToString(System.Globalization.CultureInfo.InvariantCulture), "--creativity", kandinskyCreativity.ToString(System.Globalization.CultureInfo.InvariantCulture), "--model-dir", kandinskyModelDir]),
             "erase" => ("Erase Object (LaMa)", "erased", LowbeamPaths.LamaInpaintScript, ["--mask", maskPath ?? ""]),
             "faces" => ("Fix Blurry Faces", "faces", LowbeamPaths.PmrfFacesScript, Array.Empty<string>()),
             "clean" => ("Clean Grain & Blur (Restormer)", "clean", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "restormer.py"), ["--task", "Real_Denoising"]),
@@ -767,6 +773,11 @@ public partial class MainWindow
         if (!useRealEsrganFallback && !File.Exists(scriptPath))
         {
             ShowToast($"Missing script: {Path.GetFileName(scriptPath)}", null);
+            return;
+        }
+        if (tag == "kandinsky" && !File.Exists(kandinskyWeights))
+        {
+            ShowToast("Kandinsky ImageSR 2.0 weights are not installed in Components\\Models\\KandinskySR.", null);
             return;
         }
         if (tag == "upscale" && !useFastPulse && upscaleModel is null && !useRealEsrganFallback)
@@ -833,8 +844,25 @@ public partial class MainWindow
                     }
                     ctx.TrackProcess(p);
                     Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
-                    _ = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                    Task outTask = Task.Run(async () =>
+                    {
+                        while (await p.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
+                        {
+                            if (line.StartsWith("PROGRESS=", StringComparison.Ordinal))
+                            {
+                                string rest = line["PROGRESS=".Length..];
+                                int bar = rest.IndexOf('|');
+                                string numPart = bar >= 0 ? rest[..bar] : rest;
+                                string detail = bar >= 0 ? rest[(bar + 1)..] : "Running on GPU…";
+                                if (double.TryParse(numPart, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pct))
+                                {
+                                    ctx.ReportProgress(pct, detail);
+                                }
+                            }
+                        }
+                    }, CancellationToken.None);
                     await p.WaitForExitAsync(ct);
+                    await outTask;
                     string err = await errTask;
                     ctx.UntrackProcess(p);
                     if (p.ExitCode != 0 || !File.Exists(outPath))
@@ -864,7 +892,9 @@ public partial class MainWindow
                 PictureBeforeAfter.OriginalSource = PictureBlendService.AlignToSize(
                     _originalPictureBitmap, _enhancedPictureBitmap.PixelWidth, _enhancedPictureBitmap.PixelHeight);
                 PictureBeforeAfter.EnhancedSource = _enhancedPictureBitmap;
-                PictureBeforeAfter.EnhancedLabel = "Restored";
+                PictureBeforeAfter.EnhancedLabel = tag == "kandinsky"
+                    ? $"Kandinsky {kandinskyScale}× (C{kandinskyCreativity})"
+                    : "Restored";
                 PictureRestoreBar.Visibility = Visibility.Visible;
                 PictureCompareToggleBtn.Visibility = Visibility.Visible;
                 _pictureCompareMode = true;
@@ -888,6 +918,23 @@ public partial class MainWindow
         finally
         {
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
+        }
+    }
+
+    internal static string FormatKandinskyCreativityLabel(int level) => level switch
+    {
+        <= 0 => "0 · Strict",
+        <= 2 => $"{level} · Safe Faces",
+        <= 4 => $"{level} · Balanced",
+        <= 6 => $"{level} · Rich",
+        _ => $"{level} · Extreme"
+    };
+
+    private void PictureKandinskyCreativity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (PictureKandinskyCreativityText is not null)
+        {
+            PictureKandinskyCreativityText.Text = FormatKandinskyCreativityLabel((int)Math.Round(e.NewValue));
         }
     }
 }

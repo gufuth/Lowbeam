@@ -288,7 +288,8 @@ internal static class Program
             ("LockedTranscriptStore locks toggles and unlocks subtitles", LockedTranscriptStoreRoundTripAndToggle),
             ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip),
             ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork),
-            ("SoundEventTagger detects and paces human SDH sound cues", SoundEventTaggerSdhPacingWorks)
+            ("SoundEventTagger detects and paces human SDH sound cues", SoundEventTaggerSdhPacingWorks),
+            ("Kandinsky ImageSR 2.0 Pictures Mode wiring and helpers work", KandinskyImageSrPicturesWiringWorks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2814,5 +2815,57 @@ internal static class Program
             List<SoundEventTagger.SoundCue> tagged = SoundEventTagger.Tag(wavPath, CancellationToken.None);
             Require(tagged is not null, "SoundEventTagger.Tag must execute cleanly on 16 kHz mono WAV");
         });
+    }
+
+    private static void KandinskyImageSrPicturesWiringWorks()
+    {
+        Require(File.Exists(LowbeamPaths.KandinskySrScript), $"Missing Kandinsky script: {LowbeamPaths.KandinskySrScript}");
+        string gguf = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "KandinskySR", "Kandinsky-ImageSR-2.0-x1-Q8_0.gguf");
+        Require(File.Exists(gguf), $"Missing Kandinsky Q8_0 weights: {gguf}");
+
+        Require(MainWindow.FormatKandinskyCreativityLabel(0) == "0 · Strict", "Level 0 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(2) == "2 · Safe Faces", "Level 2 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(4) == "4 · Balanced", "Level 4 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(6) == "6 · Rich", "Level 6 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(8) == "8 · Extreme", "Level 8 label mismatch");
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new();
+                try
+                {
+                    foreach (string name in new[]
+                    {
+                        "PictureKandinskyScale1Radio",
+                        "PictureKandinskyScale2Radio",
+                        "PictureKandinskyScale4Radio",
+                        "PictureKandinskyCreativitySlider",
+                        "PictureKandinskyCreativityText",
+                        "PictureKandinskyRunBtn"
+                    })
+                    {
+                        Require(window.FindName(name) is not null, $"Missing Kandinsky UI control: {name}");
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
     }
 }
