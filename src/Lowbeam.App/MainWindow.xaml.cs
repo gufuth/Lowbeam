@@ -788,13 +788,8 @@ public partial class MainWindow : Window
         return Task.CompletedTask;
     }
 
-    private async void PlayNextButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (NextQueueEntry() is { } next)
-        {
-            await PlayQueueEntryAsync(next);
-        }
-    }
+    private async void PlayNextButton_Click(object sender, RoutedEventArgs e) =>
+        await NavigateNextMediaAsync(preferQueue: true);
 
     private async void QueueList_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
@@ -3882,9 +3877,140 @@ public partial class MainWindow : Window
         // Played items stay in the list (dimmed with a check); only Remove/Clear delete them.
         entry.IsPlayed = true;
         TryPersistQueue();
+        QueueList.SelectedItem = entry;
+        QueueList.ScrollIntoView(entry);
         UpdateQueueUi();
         int position = _queue.IndexOf(entry) + 1;
         ActionStatusText.Text = $"Playing {position} of {_queue.Count} in Up Next";
+    }
+
+    private int FindCurrentQueueIndex()
+    {
+        if (string.IsNullOrWhiteSpace(_ownedMediaPath) || _queue.Count == 0)
+        {
+            return -1;
+        }
+
+        string fullCurrent = Path.GetFullPath(_ownedMediaPath);
+        for (int i = 0; i < _queue.Count; i++)
+        {
+            if (string.Equals(_queue[i].MediaPath, fullCurrent, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private async Task NavigateNextMediaAsync(bool preferQueue = false)
+    {
+        if (_operationInProgress)
+        {
+            return;
+        }
+
+        if (_activeMode == AppMode.Pictures)
+        {
+            StepPicture(+1);
+            return;
+        }
+
+        int curQueueIdx = FindCurrentQueueIndex();
+        if (curQueueIdx >= 0 && _queue.Count > 1)
+        {
+            int nextIdx = (curQueueIdx + 1) % _queue.Count;
+            if (nextIdx == 0)
+            {
+                foreach (StudioQueueEntry entry in _queue)
+                {
+                    entry.IsPlayed = false;
+                }
+            }
+            await PlayQueueEntryAsync(_queue[nextIdx]);
+            return;
+        }
+
+        if (preferQueue && NextQueueEntry() is { } queuedNext)
+        {
+            await PlayQueueEntryAsync(queuedNext);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_ownedMediaPath) && File.Exists(_ownedMediaPath))
+        {
+            Func<string, bool> predicate = MediaFolderNavigator.GetMatchingCategoryPredicate(_ownedMediaPath);
+            MediaFolderNavigator.AdjacentMediaResult? adjacent = MediaFolderNavigator.FindAdjacent(_ownedMediaPath, +1, predicate);
+            if (adjacent is not null)
+            {
+                bool opened = await LaunchMediaAsync(adjacent.TargetPath, FindSidecarSubtitle(adjacent.TargetPath), resumeState: null);
+                if (opened)
+                {
+                    ActionStatusText.Text = $"Next in folder ({adjacent.TargetIndexZeroBased + 1} of {adjacent.TotalCount}): {Path.GetFileName(adjacent.TargetPath)}";
+                }
+                return;
+            }
+        }
+
+        if (_queue.Count > 0 && NextQueueEntry() is { } fallback)
+        {
+            await PlayQueueEntryAsync(fallback);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_ownedMediaPath))
+        {
+            ActionStatusText.Text = "No other matching media files in this folder.";
+        }
+    }
+
+    private async Task NavigatePreviousMediaAsync(bool alwaysStepPrevious)
+    {
+        if (_operationInProgress)
+        {
+            return;
+        }
+
+        if (_activeMode == AppMode.Pictures)
+        {
+            StepPicture(-1);
+            return;
+        }
+
+        if (!alwaysStepPrevious)
+        {
+            long posMs = _engine?.Read()?.PositionMilliseconds ?? (long)TimelineSlider.Value;
+            if (posMs > 3000)
+            {
+                await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, 0));
+                ActionStatusText.Text = "Back to start (press again for previous file)";
+                return;
+            }
+        }
+
+        int curQueueIdx = FindCurrentQueueIndex();
+        if (curQueueIdx >= 0 && _queue.Count > 1)
+        {
+            int prevIdx = (curQueueIdx - 1 + _queue.Count) % _queue.Count;
+            await PlayQueueEntryAsync(_queue[prevIdx]);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_ownedMediaPath) && File.Exists(_ownedMediaPath))
+        {
+            Func<string, bool> predicate = MediaFolderNavigator.GetMatchingCategoryPredicate(_ownedMediaPath);
+            MediaFolderNavigator.AdjacentMediaResult? adjacent = MediaFolderNavigator.FindAdjacent(_ownedMediaPath, -1, predicate);
+            if (adjacent is not null)
+            {
+                bool opened = await LaunchMediaAsync(adjacent.TargetPath, FindSidecarSubtitle(adjacent.TargetPath), resumeState: null);
+                if (opened)
+                {
+                    ActionStatusText.Text = $"Previous in folder ({adjacent.TargetIndexZeroBased + 1} of {adjacent.TotalCount}): {Path.GetFileName(adjacent.TargetPath)}";
+                }
+                return;
+            }
+        }
+
+        await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, 0));
     }
 
     /// <summary>First item not yet played; if everything has played, start the list over.</summary>
@@ -4027,48 +4153,119 @@ public partial class MainWindow : Window
             e.Data.GetData(DataFormats.FileDrop) is string[] paths &&
             paths.Length > 0)
         {
-            if (paths.Length == 1 && File.Exists(paths[0]))
-            {
-                string single = paths[0];
-                if (MediaRegistry.IsImage(single))
-                {
-                    OpenPictureInPicturesMode(single);
-                    e.Handled = true;
-                    return;
-                }
-                string ext = Path.GetExtension(single).ToLowerInvariant();
-                if (ext is ".srt" or ".vtt" or ".ass" or ".ssa")
-                {
-                    _ownedSubtitlePath = single;
-                    _subsGenerated = false;
-                    _engine?.ReloadSubtitle(single);
-                    LoadTranscriptDocument(single, _ownedMediaPath, announce: true);
-                    e.Handled = true;
-                    return;
-                }
-                if (MediaRegistry.IsVideo(single) || MediaRegistry.IsAudio(single))
-                {
-                    AddPathsToQueue([single], persist: true, announce: false);
-                    _ = LaunchEmbeddedAsync(single, FindSidecarSubtitle(single), null);
-                    e.Handled = true;
-                    return;
-                }
-            }
+            _ = HandleDroppedPathsAsync(paths);
+            e.Handled = true;
+        }
+    }
 
-            List<string> expanded = MediaRegistry.ExpandDroppedPaths(paths).ToList();
-            if (expanded.Count > 0 && expanded.All(MediaRegistry.IsImage))
+    private async Task HandleDroppedPathsAsync(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+        {
+            return;
+        }
+
+        if (paths.Count == 1 && File.Exists(paths[0]))
+        {
+            string single = paths[0];
+            if (MediaRegistry.IsImage(single))
             {
-                OpenPictureInPicturesMode(expanded[0], expanded.Count > 1 ? expanded : null);
-                e.Handled = true;
+                OpenPictureInPicturesMode(single);
                 return;
             }
-
-            AddPathsToQueue(paths);
-            if (_ownedMediaPath is null && expanded.FirstOrDefault(p => MediaRegistry.IsVideo(p) || MediaRegistry.IsAudio(p)) is { } firstPlayable)
+            if (MediaRegistry.IsSubtitle(single))
             {
-                _ = LaunchEmbeddedAsync(firstPlayable, FindSidecarSubtitle(firstPlayable), null);
+                _ownedSubtitlePath = single;
+                _subsGenerated = false;
+                _engine?.ReloadSubtitle(single);
+                LoadTranscriptDocument(single, _ownedMediaPath, announce: true);
+                return;
             }
-            e.Handled = true;
+            if (MediaRegistry.IsVideo(single) || MediaRegistry.IsAudio(single))
+            {
+                await LaunchMediaAsync(single, FindSidecarSubtitle(single), resumeState: null);
+                return;
+            }
+        }
+
+        List<string> expanded = MediaRegistry.ExpandDroppedPaths(paths)
+            .Where(File.Exists)
+            .ToList();
+        if (expanded.Count == 0)
+        {
+            ActionStatusText.Text = "No supported media files were found in that drop.";
+            return;
+        }
+
+        if (expanded.All(MediaRegistry.IsImage))
+        {
+            OpenPictureInPicturesMode(expanded[0], expanded.Count > 1 ? expanded : null);
+            if (expanded.Count > 1)
+            {
+                ShowToast($"Opened {expanded.Count} photos — use ← / → to browse", null);
+                ActionStatusText.Text = $"Opened {expanded.Count} dropped photos.";
+            }
+            return;
+        }
+
+        List<string> playable = expanded
+            .Where(p => MediaRegistry.IsVideo(p) || MediaRegistry.IsAudio(p))
+            .ToList();
+        if (playable.Count == 0)
+        {
+            return;
+        }
+
+        if (playable.Count == 1)
+        {
+            await LaunchMediaAsync(playable[0], FindSidecarSubtitle(playable[0]), resumeState: null);
+            return;
+        }
+
+        await FormPlaylistAndPlayAsync(playable, openDrawer: !_fullscreen);
+    }
+
+    private async Task FormPlaylistAndPlayAsync(IReadOnlyList<string> playablePaths, bool openDrawer)
+    {
+        _queue.Clear();
+        _queueUndo.Clear();
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in playablePaths)
+        {
+            if (!File.Exists(raw) || (!MediaRegistry.IsVideo(raw) && !MediaRegistry.IsAudio(raw)))
+            {
+                continue;
+            }
+            string fullPath = Path.GetFullPath(raw);
+            if (!seen.Add(fullPath))
+            {
+                continue;
+            }
+            _queue.Add(QueueStateStore.CreateEntry(fullPath, FindSidecarSubtitle(fullPath)));
+        }
+
+        TryPersistQueue();
+        UpdateQueueUi();
+
+        if (openDrawer && QueueCard.Visibility != Visibility.Visible)
+        {
+            CloseLibrary();
+            CloseHistory();
+            CloseScenes();
+            CloseTranscript();
+            CloseSettings();
+            WatchInspectorPanel.Visibility = Visibility.Collapsed;
+            PicturesInspectorPanel.Visibility = Visibility.Collapsed;
+            SoundInspectorPanel.Visibility = Visibility.Collapsed;
+            QueueCard.Visibility = Visibility.Visible;
+            SetDrawerOpen(true);
+        }
+
+        if (_queue.Count > 0)
+        {
+            await PlayQueueEntryAsync(_queue[0]);
+            ActionStatusText.Text = $"Playlist formed: playing 1 of {_queue.Count} (rest in Up Next)";
+            ShowToast($"Playlist ready: {_queue.Count} files in Up Next", null);
         }
     }
 
@@ -4127,10 +4324,22 @@ public partial class MainWindow : Window
             playable.Insert(0, _startupMediaPath!);
         }
 
+        if (playable.Count >= 2 && !(withinStartupBurst && string.Equals(_ownedMediaPath, _startupMediaPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            await FormPlaylistAndPlayAsync(playable, openDrawer: !_fullscreen);
+            return;
+        }
+
         AddPathsToQueue(playable, persist: true, announce: false);
         if (withinStartupBurst &&
             string.Equals(_ownedMediaPath, _startupMediaPath, StringComparison.OrdinalIgnoreCase))
         {
+            if (_queue.FirstOrDefault(entry => string.Equals(entry.MediaPath, _startupMediaPath, StringComparison.OrdinalIgnoreCase)) is { } first)
+            {
+                first.IsPlayed = true;
+                TryPersistQueue();
+                UpdateQueueUi();
+            }
             ActionStatusText.Text = playable.Count > 1
                 ? $"Playing 1 of {playable.Count} selected files (rest in Up Next)."
                 : $"Playing {Path.GetFileName(playable[0])}.";
@@ -4308,13 +4517,30 @@ public partial class MainWindow : Window
             e.Handled = true;
             await OpenMediaPickerAsync();
         }
-        else if (control && e.Key == Key.Enter && _queue.Count > 0)
+        else if (control && e.Key == Key.Enter)
         {
             e.Handled = true;
-            if (NextQueueEntry() is { } nextEntry)
-            {
-                await PlayQueueEntryAsync(nextEntry);
-            }
+            await NavigateNextMediaAsync(preferQueue: false);
+        }
+        else if (!control && !shift && e.Key == Key.PageDown &&
+            Keyboard.FocusedElement is not TextBox &&
+            CommandPaletteOverlay.Visibility != Visibility.Visible &&
+            LibraryOverlay.Visibility != Visibility.Visible &&
+            HistoryOverlay.Visibility != Visibility.Visible &&
+            SettingsOverlay.Visibility != Visibility.Visible)
+        {
+            e.Handled = true;
+            await NavigateNextMediaAsync(preferQueue: false);
+        }
+        else if (!control && !shift && e.Key == Key.PageUp &&
+            Keyboard.FocusedElement is not TextBox &&
+            CommandPaletteOverlay.Visibility != Visibility.Visible &&
+            LibraryOverlay.Visibility != Visibility.Visible &&
+            HistoryOverlay.Visibility != Visibility.Visible &&
+            SettingsOverlay.Visibility != Visibility.Visible)
+        {
+            e.Handled = true;
+            await NavigatePreviousMediaAsync(alwaysStepPrevious: true);
         }
         else if (!control && e.Key == Key.Enter &&
             QueueList.IsKeyboardFocusWithin &&

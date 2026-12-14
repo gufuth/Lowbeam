@@ -18,6 +18,7 @@ public partial class MainWindow
     private sealed record PictureFilmstripEntry(string FilePath, BitmapSource Thumbnail);
 
     private readonly ObservableCollection<PictureFilmstripEntry> _pictureFilmstrip = [];
+    private List<string> _pictureSequence = [];
     private string? _currentPicturePath;
     private string? _currentEnhancedPicturePath;
     private BitmapSource? _originalPictureBitmap;
@@ -44,7 +45,7 @@ public partial class MainWindow
     private bool _pictureFilmstripIsExplicit;
     private CancellationTokenSource? _pictureFilmstripCts;
 
-    private void OpenPictureInPicturesMode(string imagePath, IReadOnlyList<string>? explicitSelection = null)
+    private void OpenPictureInPicturesMode(string imagePath, IReadOnlyList<string>? explicitSelection = null, bool preserveCurrentSequence = false)
     {
         if (!File.Exists(imagePath))
         {
@@ -52,7 +53,7 @@ public partial class MainWindow
         }
 
         _engine?.Pause();
-        _currentPicturePath = imagePath;
+        _currentPicturePath = Path.GetFullPath(imagePath);
         _currentEnhancedPicturePath = null;
         _enhancedPictureBitmap = null;
         _pictureBlendCache = null;
@@ -73,7 +74,7 @@ public partial class MainWindow
 
         SwitchMode(AppMode.Pictures);
 
-        _originalPictureBitmap = LoadBitmapWithFfmpegFallback(imagePath, maxWidth: 0);
+        _originalPictureBitmap = LoadBitmapWithFfmpegFallback(_currentPicturePath, maxWidth: 0);
         if (_originalPictureBitmap is null)
         {
             PictureEmptyState.Visibility = Visibility.Visible;
@@ -90,7 +91,7 @@ public partial class MainWindow
         PictureWarmthSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
 
-        LoadPictureFilmstrip(imagePath, explicitSelection);
+        LoadPictureFilmstrip(_currentPicturePath, explicitSelection, forceReload: false, preserveCurrentSequence: preserveCurrentSequence);
         UpdatePictureMeta();
         RefreshPictureNavButtons();
     }
@@ -124,9 +125,9 @@ public partial class MainWindow
             return;
         }
         int idx = -1;
-        for (int i = 0; i < _pictureFilmstrip.Count; i++)
+        for (int i = 0; i < _pictureSequence.Count; i++)
         {
-            if (string.Equals(_pictureFilmstrip[i].FilePath, _currentPicturePath, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_pictureSequence[i], _currentPicturePath, StringComparison.OrdinalIgnoreCase))
             {
                 idx = i;
                 break;
@@ -136,7 +137,7 @@ public partial class MainWindow
         try { len = new FileInfo(_currentPicturePath).Length; } catch (IOException) { }
         PicturesMetaText.Text = FormatPictureMeta(
             idx,
-            _pictureFilmstrip.Count,
+            _pictureSequence.Count,
             _originalPictureBitmap.PixelWidth,
             _originalPictureBitmap.PixelHeight,
             _enhancedPictureBitmap?.PixelWidth,
@@ -148,49 +149,74 @@ public partial class MainWindow
 
     private void RefreshPictureNavButtons()
     {
-        bool show = _originalPictureBitmap is not null && _pictureFilmstrip.Count > 1;
+        bool show = _originalPictureBitmap is not null && _pictureSequence.Count > 1;
         if (PicturePrevBtn is not null) PicturePrevBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (PictureNextBtn is not null) PictureNextBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void LoadPictureFilmstrip(string currentPath, IReadOnlyList<string>? explicitSelection = null, bool forceReload = false)
+    private void LoadPictureFilmstrip(
+        string currentPath,
+        IReadOnlyList<string>? explicitSelection = null,
+        bool forceReload = false,
+        bool preserveCurrentSequence = false)
     {
-        string? dir = Path.GetDirectoryName(currentPath);
+        string normalizedCurrent = Path.GetFullPath(currentPath);
+        string? dir = Path.GetDirectoryName(normalizedCurrent);
         bool hasExplicit = explicitSelection is { Count: > 0 };
 
-        if (!forceReload && !hasExplicit && !_pictureFilmstripIsExplicit &&
-            !string.IsNullOrWhiteSpace(dir) &&
-            string.Equals(_pictureFilmstripDir, dir, StringComparison.OrdinalIgnoreCase) &&
-            _pictureFilmstrip.Count > 0)
+        if (!forceReload && preserveCurrentSequence && _pictureSequence.Count > 0 &&
+            _pictureSequence.Contains(normalizedCurrent, StringComparer.OrdinalIgnoreCase))
         {
-            _pictureFilmstripSyncing = true;
-            try
+            for (int i = 0; i < _pictureFilmstrip.Count; i++)
             {
-                for (int i = 0; i < _pictureFilmstrip.Count; i++)
+                if (string.Equals(_pictureFilmstrip[i].FilePath, normalizedCurrent, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (string.Equals(_pictureFilmstrip[i].FilePath, currentPath, StringComparison.OrdinalIgnoreCase))
+                    _pictureFilmstripSyncing = true;
+                    try
                     {
                         PicturesFilmstrip.SelectedIndex = i;
                         PicturesFilmstrip.ScrollIntoView(_pictureFilmstrip[i]);
-                        break;
                     }
+                    finally
+                    {
+                        _pictureFilmstripSyncing = false;
+                    }
+                    return;
                 }
             }
-            finally
-            {
-                _pictureFilmstripSyncing = false;
-            }
-            return;
         }
-
-        string[] files;
-        if (hasExplicit)
+        else if (!forceReload && !hasExplicit && !_pictureFilmstripIsExplicit &&
+                 !string.IsNullOrWhiteSpace(dir) &&
+                 string.Equals(_pictureFilmstripDir, dir, StringComparison.OrdinalIgnoreCase) &&
+                 _pictureSequence.Contains(normalizedCurrent, StringComparer.OrdinalIgnoreCase))
         {
-            files = explicitSelection!
+            for (int i = 0; i < _pictureFilmstrip.Count; i++)
+            {
+                if (string.Equals(_pictureFilmstrip[i].FilePath, normalizedCurrent, StringComparison.OrdinalIgnoreCase))
+                {
+                    _pictureFilmstripSyncing = true;
+                    try
+                    {
+                        PicturesFilmstrip.SelectedIndex = i;
+                        PicturesFilmstrip.ScrollIntoView(_pictureFilmstrip[i]);
+                    }
+                    finally
+                    {
+                        _pictureFilmstripSyncing = false;
+                    }
+                    return;
+                }
+            }
+        }
+        else if (hasExplicit)
+        {
+            _pictureSequence = explicitSelection!
                 .Where(f => File.Exists(f) && MediaRegistry.IsImage(f))
+                .Select(Path.GetFullPath)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(80)
-                .ToArray();
+                .ToList();
+            _pictureFilmstripIsExplicit = true;
+            _pictureFilmstripDir = dir;
         }
         else
         {
@@ -198,15 +224,28 @@ public partial class MainWindow
             {
                 return;
             }
-            files = Directory.EnumerateFiles(dir)
-                .Where(MediaRegistry.IsImage)
-                .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                .Take(80)
-                .ToArray();
+            _pictureSequence = MediaFolderNavigator.GetSiblingFiles(normalizedCurrent, MediaRegistry.IsImage).ToList();
+            _pictureFilmstripIsExplicit = false;
+            _pictureFilmstripDir = dir;
         }
 
-        _pictureFilmstripDir = dir;
-        _pictureFilmstripIsExplicit = hasExplicit;
+        if (_pictureSequence.Count == 0)
+        {
+            return;
+        }
+
+        const int maxThumbnails = 80;
+        string[] files;
+        if (_pictureSequence.Count <= maxThumbnails)
+        {
+            files = [.. _pictureSequence];
+        }
+        else
+        {
+            int curIdx = _pictureSequence.FindIndex(p => string.Equals(p, normalizedCurrent, StringComparison.OrdinalIgnoreCase));
+            int start = curIdx < 0 ? 0 : Math.Clamp(curIdx - (maxThumbnails / 2), 0, _pictureSequence.Count - maxThumbnails);
+            files = _pictureSequence.Skip(start).Take(maxThumbnails).ToArray();
+        }
         _pictureFilmstripCts?.Cancel();
         CancellationTokenSource cts = new();
         _pictureFilmstripCts = cts;
@@ -355,7 +394,7 @@ public partial class MainWindow
         }
         if (!string.Equals(entry.FilePath, _currentPicturePath, StringComparison.OrdinalIgnoreCase))
         {
-            OpenPictureInPicturesMode(entry.FilePath);
+            OpenPictureInPicturesMode(entry.FilePath, preserveCurrentSequence: true);
         }
     }
 
@@ -465,14 +504,16 @@ public partial class MainWindow
 
     private void StepPicture(int delta)
     {
-        if (_pictureFilmstrip.Count <= 1)
+        if (_pictureSequence.Count <= 1)
         {
             return;
         }
-        int cur = PicturesFilmstrip.SelectedIndex;
+        int cur = _currentPicturePath is null
+            ? -1
+            : _pictureSequence.FindIndex(p => string.Equals(p, _currentPicturePath, StringComparison.OrdinalIgnoreCase));
         if (cur < 0) cur = 0;
-        int next = (cur + delta + _pictureFilmstrip.Count) % _pictureFilmstrip.Count;
-        OpenPictureInPicturesMode(_pictureFilmstrip[next].FilePath);
+        int next = ((cur + delta) % _pictureSequence.Count + _pictureSequence.Count) % _pictureSequence.Count;
+        OpenPictureInPicturesMode(_pictureSequence[next], preserveCurrentSequence: true);
     }
 
     private void PicturePrev_Click(object sender, RoutedEventArgs e) => StepPicture(-1);

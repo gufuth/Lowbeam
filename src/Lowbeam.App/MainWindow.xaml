@@ -3954,13 +3954,13 @@
                     </StackPanel>
                     <Viewbox Grid.Column="1" StretchDirection="DownOnly" Stretch="Uniform" VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button x:Name="PreviousButton" Style="{StaticResource TactileKey}" Content="&#xE892;" Tag="Start" Click="PreviousButton_Click" ToolTip="Back to the start of this film" AutomationProperties.Name="Back to start" />
+                            <Button x:Name="PreviousButton" Style="{StaticResource TactileKey}" Content="&#xE892;" Tag="Prev" Click="PreviousButton_Click" ToolTip="Back to start — press again for previous file (Page Up)" AutomationProperties.Name="Back to start or previous file" />
                             <Button x:Name="Back10Button" Visibility="Collapsed" Style="{StaticResource TactileKey}" Content="&#xEB9E;" Tag="Back 10" Click="Back10Button_Click" ToolTip="Back 10 seconds (Left is 5)" AutomationProperties.Name="Back 10 seconds" />
                             <Button x:Name="FrameBackButton" Style="{StaticResource TactileKey}" Content="&#xE76B;" Tag="Frame" Click="FrameBackButton_Click" ToolTip="One frame back" AutomationProperties.Name="One frame back" />
                             <Button x:Name="PlayPauseButton" Style="{StaticResource TactilePlayKey}" Content="&#xE768;" Click="PlayPauseButton_Click" IsEnabled="False" ToolTip="Play" AutomationProperties.Name="Play or pause" />
                             <Button x:Name="FrameForwardButton" Style="{StaticResource TactileKey}" Content="&#xE76C;" Tag="Frame" Click="FrameForwardButton_Click" ToolTip="One frame forward" AutomationProperties.Name="One frame forward" />
                             <Button x:Name="Forward10Button" Visibility="Collapsed" Style="{StaticResource TactileKey}" Content="&#xEB9D;" Tag="Forward 10" Click="Forward10Button_Click" ToolTip="Forward 10 seconds (Right is 5)" AutomationProperties.Name="Forward 10 seconds" />
-                            <Button x:Name="TransportNextButton" Style="{StaticResource TactileKey}" Content="&#xE893;" Tag="Next" Click="TransportNextButton_Click" ToolTip="Play the next queued film" AutomationProperties.Name="Next" />
+                            <Button x:Name="TransportNextButton" Style="{StaticResource TactileKey}" Content="&#xE893;" Tag="Next" Click="TransportNextButton_Click" ToolTip="Play next video in playlist or folder (Page Down)" AutomationProperties.Name="Next" />
                         </StackPanel>
                     </Viewbox>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">

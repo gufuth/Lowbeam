@@ -55,6 +55,13 @@ internal static class MediaRegistry
         return $"All supported media|{all}|Video files|{video}|Audio files|{audio}|Image files|{image}|All files|*.*";
     }
 
+    private static readonly HashSet<string> SubtitleExtensionSet = new(
+        [".srt", ".vtt", ".ass", ".ssa"],
+        StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsSubtitle(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && SubtitleExtensionSet.Contains(Path.GetExtension(path));
+
     internal static bool HasAnySupportedDrop(IEnumerable<string> paths)
     {
         foreach (string path in paths)
@@ -63,7 +70,7 @@ internal static class MediaRegistry
             {
                 return true;
             }
-            if (File.Exists(path) && IsSupported(path))
+            if (File.Exists(path) && (IsSupported(path) || IsSubtitle(path)))
             {
                 return true;
             }
@@ -117,12 +124,12 @@ internal static class MediaRegistry
             string dir = pending.Pop();
             try
             {
-                foreach (string file in Directory.GetFiles(dir).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                foreach (string file in Directory.GetFiles(dir).OrderBy(f => f, MediaFolderNavigator.NaturalPathComparer))
                 {
                     if (shouldStop()) break;
                     onFile(file);
                 }
-                foreach (string sub in Directory.GetDirectories(dir).OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase))
+                foreach (string sub in Directory.GetDirectories(dir).OrderByDescending(d => d, MediaFolderNavigator.NaturalPathComparer))
                 {
                     pending.Push(sub);
                 }

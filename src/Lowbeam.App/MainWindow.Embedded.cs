@@ -96,6 +96,7 @@ public partial class MainWindow
         VideoStage.Child = _videoHost;
         _videoHost.VideoClicked += OnVideoClicked;
         _videoHost.VideoWheel += HandleVideoWheel;
+        _videoHost.FilesDropped += paths => Dispatcher.BeginInvoke(() => _ = HandleDroppedPathsAsync(paths));
         EnsureFullscreenTimer();
         Closing += (_, _) =>
         {
@@ -320,6 +321,8 @@ public partial class MainWindow
                 SyncEmbeddedReport();
                 return false;
             }
+
+            _videoHost.EnsureDropPassthrough();
 
             bool restoreMissed = false;
             if (startPaused)

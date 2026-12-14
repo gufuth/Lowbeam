@@ -47,12 +47,12 @@ public partial class MainWindow
     private async void FrameForwardButton_Click(object sender, RoutedEventArgs e) =>
         await ExecuteControlAsync(new ControlRequest(ControlKind.FrameStep, 1));
 
-    /// <summary>Back to the start of this film.</summary>
+    /// <summary>Back to start of this file, or previous file in playlist/folder when already near the start.</summary>
     private async void PreviousButton_Click(object sender, RoutedEventArgs e) =>
-        await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, 0));
+        await NavigatePreviousMediaAsync(alwaysStepPrevious: false);
 
-    private void TransportNextButton_Click(object sender, RoutedEventArgs e) =>
-        PlayNextButton_Click(PlayNextButton, e);
+    private async void TransportNextButton_Click(object sender, RoutedEventArgs e) =>
+        await NavigateNextMediaAsync(preferQueue: false);
 
     // Tapping the speed key opens a short list instead of cycling blind.
     private void SpeedButton_Click(object sender, RoutedEventArgs e)

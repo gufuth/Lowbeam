@@ -290,7 +290,9 @@ internal static class Program
             ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork),
             ("SoundEventTagger detects and paces human SDH sound cues", SoundEventTaggerSdhPacingWorks),
             ("Kandinsky ImageSR 2.0 Pictures Mode wiring and helpers work", KandinskyImageSrPicturesWiringWorks),
-            ("Pictures Mode UX upgrade controls and metadata formatter work", PicturesModeUxUpgradeWorks)
+            ("Pictures Mode UX upgrade controls and metadata formatter work", PicturesModeUxUpgradeWorks),
+            ("Folder navigation and Windows natural sort order work across videos, audio, and images", FolderNavigationAndNaturalSortWork),
+            ("Large photo folders, VideoSurfaceHost drop hook, and transport Next/Prev tooltips work", PicturesExplicitBatchAndLargeFolderNavigationWork)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2916,4 +2918,109 @@ internal static class Program
             throw new InvalidOperationException(failure.Message, failure);
         }
     }
+
+    private static void FolderNavigationAndNaturalSortWork() => WithTestRoot(root =>
+    {
+        string ep1 = CreateMedia(root, "ep1.mp4", [1]);
+        string ep2 = CreateMedia(root, "ep2.mp4", [1]);
+        string ep10 = CreateMedia(root, "ep10.mp4", [1]);
+        string song1 = CreateMedia(root, "song1.mp3", [1]);
+        string song2 = CreateMedia(root, "song2.mp3", [1]);
+        string img1 = CreateMedia(root, "img1.png", [1]);
+        string img2 = CreateMedia(root, "img2.png", [1]);
+        string img10 = CreateMedia(root, "img10.png", [1]);
+        string textFile = CreateMedia(root, "readme.txt", [1]);
+        string srtFile = CreateMedia(root, "ep1.srt", [1]);
+
+        MediaFolderNavigator.AdjacentMediaResult? v1Next = MediaFolderNavigator.FindAdjacent(ep1, +1, MediaRegistry.IsVideo);
+        Require(v1Next is not null && v1Next.TargetPath == ep2 && v1Next.TargetIndexZeroBased == 1 && v1Next.TotalCount == 3,
+            $"Unexpected video next from ep1: {v1Next?.TargetPath}");
+
+        MediaFolderNavigator.AdjacentMediaResult? v2Next = MediaFolderNavigator.FindAdjacent(ep2, +1, MediaRegistry.IsVideo);
+        Require(v2Next is not null && v2Next.TargetPath == ep10 && v2Next.TargetIndexZeroBased == 2 && v2Next.TotalCount == 3,
+            $"Unexpected video next from ep2: {v2Next?.TargetPath}");
+
+        MediaFolderNavigator.AdjacentMediaResult? v10Next = MediaFolderNavigator.FindAdjacent(ep10, +1, MediaRegistry.IsVideo);
+        Require(v10Next is not null && v10Next.TargetPath == ep1 && v10Next.TargetIndexZeroBased == 0 && v10Next.TotalCount == 3,
+            $"Unexpected video wrap from ep10: {v10Next?.TargetPath}");
+
+        MediaFolderNavigator.AdjacentMediaResult? v1Prev = MediaFolderNavigator.FindAdjacent(ep1, -1, MediaRegistry.IsVideo);
+        Require(v1Prev is not null && v1Prev.TargetPath == ep10 && v1Prev.TargetIndexZeroBased == 2 && v1Prev.TotalCount == 3,
+            $"Unexpected video prev wrap from ep1: {v1Prev?.TargetPath}");
+
+        MediaFolderNavigator.AdjacentMediaResult? i2Next = MediaFolderNavigator.FindAdjacent(img2, +1, MediaRegistry.IsImage);
+        Require(i2Next is not null && i2Next.TargetPath == img10 && i2Next.TargetIndexZeroBased == 2 && i2Next.TotalCount == 3,
+            $"Unexpected image natural next from img2: {i2Next?.TargetPath}");
+
+        IReadOnlyList<string> songs = MediaFolderNavigator.GetSiblingFiles(song1, MediaRegistry.IsAudio);
+        Require(songs.SequenceEqual([song1, song2]), "Audio sibling lookup included non-audio or wrong order");
+
+        IReadOnlyList<string> expandedVideos = MediaRegistry.ExpandDroppedPaths([root])
+            .Where(MediaRegistry.IsVideo)
+            .ToArray();
+        Require(expandedVideos.SequenceEqual([ep1, ep2, ep10]), "Folder expansion did not preserve natural sort order");
+        Require(MediaRegistry.HasAnySupportedDrop([srtFile]), "HasAnySupportedDrop rejected .srt file");
+        Require(!MediaRegistry.HasAnySupportedDrop([textFile]), "HasAnySupportedDrop accepted .txt file");
+    });
+
+    private static void PicturesExplicitBatchAndLargeFolderNavigationWork() => WithTestRoot(root =>
+    {
+        for (int i = 1; i <= 95; i++)
+        {
+            CreateMedia(root, $"photo_{i}.png", [1]);
+        }
+
+        string p9 = Path.Combine(root, "photo_9.png");
+        string p10 = Path.Combine(root, "photo_10.png");
+        string p85 = Path.Combine(root, "photo_85.png");
+        string p86 = Path.Combine(root, "photo_86.png");
+
+        IReadOnlyList<string> allPhotos = MediaFolderNavigator.GetSiblingFiles(p9, MediaRegistry.IsImage);
+        Require(allPhotos.Count == 95, $"Expected all 95 photos, got {allPhotos.Count}");
+        MediaFolderNavigator.AdjacentMediaResult? from9 = MediaFolderNavigator.FindAdjacent(p9, +1, MediaRegistry.IsImage);
+        Require(from9 is not null && from9.TargetPath == p10, $"Expected photo_10.png after photo_9.png, got {from9?.TargetPath}");
+        MediaFolderNavigator.AdjacentMediaResult? from85 = MediaFolderNavigator.FindAdjacent(p85, +1, MediaRegistry.IsImage);
+        Require(from85 is not null && from85.TargetPath == p86 && from85.TotalCount == 95,
+            $"Expected photo_86.png after photo_85.png in 95-file folder, got {from85?.TargetPath}");
+
+        Type hostType = typeof(MainWindow).Assembly.GetType("Lowbeam.App.VideoSurfaceHost")
+            ?? throw new InvalidOperationException("VideoSurfaceHost type not found");
+        Require(hostType.GetEvent("FilesDropped", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) is not null,
+            "VideoSurfaceHost.FilesDropped event missing");
+        Require(hostType.GetMethod("EnsureDropPassthrough", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) is not null,
+            "VideoSurfaceHost.EnsureDropPassthrough method missing");
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new();
+                try
+                {
+                    var prevBtn = (System.Windows.Controls.Button)GetWindowElement(window, "PreviousButton");
+                    var nextBtn = (System.Windows.Controls.Button)GetWindowElement(window, "TransportNextButton");
+                    Require((prevBtn.ToolTip?.ToString() ?? "").Contains("previous", StringComparison.OrdinalIgnoreCase),
+                        "PreviousButton tooltip did not mention previous file");
+                    Require((nextBtn.ToolTip?.ToString() ?? "").Contains("folder", StringComparison.OrdinalIgnoreCase),
+                        "TransportNextButton tooltip did not mention folder navigation");
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
+    });
 }

@@ -137,6 +137,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("hwdec", DefaultHwdec), ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
             ("osd-level", "0"), ("osc", "no"), ("terminal", "no"), ("idle", "yes"),
             ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"),
+            ("drag-and-drop", "no"),
             ("cursor-autohide", "no"), ("force-window", "yes"), ("config", "no"),
             ("sub-font-size", "42"), ("sub-color", "#F4E9D8"), ("sub-border-size", "2"),
             ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
