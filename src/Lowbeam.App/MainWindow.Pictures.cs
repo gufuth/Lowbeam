@@ -23,15 +23,26 @@ public partial class MainWindow
     private BitmapSource? _originalPictureBitmap;
     private BitmapSource? _enhancedPictureBitmap;
     private PictureBlendCache? _pictureBlendCache;
+    private string _activeEnhancedLabel = "Restored";
     private bool _pictureHoldingOriginal;
     private bool _syncingPictureStrength;
     private int _pictureRotationDeg;
-    private bool _pictureZoom100;
+    private double _pictureZoomFactor; // 0 = Fit to window, >0 = explicit scale factor
     private bool _pictureCompareMode;
+    private bool _picturePanning;
+    private Point _picturePanStartPt;
+    private double _picturePanStartH;
+    private double _picturePanStartV;
     private bool _erasePainting;
+    private double _eraseBrushSize = 24;
+    private readonly Stack<List<UIElement>> _eraseStrokeHistory = new();
+    private List<UIElement>? _activeEraseStroke;
     private Point _eraseLastPt;
     private DispatcherTimer? _pictureAdjustTimer;
     private bool _pictureFilmstripSyncing;
+    private string? _pictureFilmstripDir;
+    private bool _pictureFilmstripIsExplicit;
+    private CancellationTokenSource? _pictureFilmstripCts;
 
     private void OpenPictureInPicturesMode(string imagePath, IReadOnlyList<string>? explicitSelection = null)
     {
@@ -45,14 +56,17 @@ public partial class MainWindow
         _currentEnhancedPicturePath = null;
         _enhancedPictureBitmap = null;
         _pictureBlendCache = null;
+        _activeEnhancedLabel = "Restored";
         _pictureHoldingOriginal = false;
         _pictureRotationDeg = 0;
-        _pictureZoom100 = false;
+        _pictureZoomFactor = 0;
         _pictureCompareMode = false;
+        ApplyPictureTransform();
         PictureRestoreBar.Visibility = Visibility.Collapsed;
         PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
         PictureBeforeAfter.Visibility = Visibility.Collapsed;
         PictureScrollViewer.Visibility = Visibility.Visible;
+        _eraseStrokeHistory.Clear();
         EraseMaskCanvas.Children.Clear();
         EraseMaskCanvas.Visibility = Visibility.Collapsed;
         EraseToolbar.Visibility = Visibility.Collapsed;
@@ -62,19 +76,44 @@ public partial class MainWindow
         _originalPictureBitmap = LoadBitmapWithFfmpegFallback(imagePath, maxWidth: 0);
         if (_originalPictureBitmap is null)
         {
+            PictureEmptyState.Visibility = Visibility.Visible;
+            PictureCheckerBackdrop.Visibility = Visibility.Collapsed;
             PicturesMetaText.Text = "Could not decode image";
             ShowToast("Could not open that image format.", null);
             return;
         }
 
+        PictureEmptyState.Visibility = Visibility.Collapsed;
+        PictureCheckerBackdrop.Visibility = Visibility.Visible;
         PictureMainImage.Source = _originalPictureBitmap;
-        PictureMainImage.Stretch = Stretch.Uniform;
         PictureShadowsSlider.Value = 0;
         PictureWarmthSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
 
         LoadPictureFilmstrip(imagePath, explicitSelection);
         UpdatePictureMeta();
+        RefreshPictureNavButtons();
+    }
+
+    internal static string FormatPictureMeta(
+        int indexZeroBased,
+        int totalCount,
+        int origW,
+        int origH,
+        int? enhW,
+        int? enhH,
+        string ext,
+        long fileBytes)
+    {
+        string pos = indexZeroBased >= 0 && totalCount > 0 ? $"Photo {indexZeroBased + 1} of {totalCount} · " : string.Empty;
+        string dims = enhW is > 0 && enhH is > 0 && (enhW.Value != origW || enhH.Value != origH)
+            ? $"{origW}×{origH} → {enhW.Value}×{enhH.Value}"
+            : $"{origW}×{origH}";
+        string extPart = string.IsNullOrWhiteSpace(ext) ? string.Empty : $" · {ext.TrimStart('.').ToUpperInvariant()}";
+        string sizePart = fileBytes >= 1_048_576
+            ? $" · {fileBytes / 1_048_576.0:0.0} MB"
+            : fileBytes > 0 ? $" · {Math.Max(1, fileBytes / 1024)} KB" : string.Empty;
+        return $"{pos}{dims}{extPart}{sizePart}";
     }
 
     private void UpdatePictureMeta()
@@ -93,17 +132,61 @@ public partial class MainWindow
                 break;
             }
         }
-        string pos = idx >= 0 ? $"Photo {idx + 1} of {_pictureFilmstrip.Count} · " : string.Empty;
-        PicturesMetaText.Text = $"{pos}{_originalPictureBitmap.PixelWidth}×{_originalPictureBitmap.PixelHeight}";
+        long len = 0;
+        try { len = new FileInfo(_currentPicturePath).Length; } catch (IOException) { }
+        PicturesMetaText.Text = FormatPictureMeta(
+            idx,
+            _pictureFilmstrip.Count,
+            _originalPictureBitmap.PixelWidth,
+            _originalPictureBitmap.PixelHeight,
+            _enhancedPictureBitmap?.PixelWidth,
+            _enhancedPictureBitmap?.PixelHeight,
+            Path.GetExtension(_currentPicturePath),
+            len);
         TopBarFilenameText.Text = Path.GetFileName(_currentPicturePath);
     }
 
-    private void LoadPictureFilmstrip(string currentPath, IReadOnlyList<string>? explicitSelection = null)
+    private void RefreshPictureNavButtons()
     {
-        string[] files;
-        if (explicitSelection is { Count: > 0 })
+        bool show = _originalPictureBitmap is not null && _pictureFilmstrip.Count > 1;
+        if (PicturePrevBtn is not null) PicturePrevBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (PictureNextBtn is not null) PictureNextBtn.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void LoadPictureFilmstrip(string currentPath, IReadOnlyList<string>? explicitSelection = null, bool forceReload = false)
+    {
+        string? dir = Path.GetDirectoryName(currentPath);
+        bool hasExplicit = explicitSelection is { Count: > 0 };
+
+        if (!forceReload && !hasExplicit && !_pictureFilmstripIsExplicit &&
+            !string.IsNullOrWhiteSpace(dir) &&
+            string.Equals(_pictureFilmstripDir, dir, StringComparison.OrdinalIgnoreCase) &&
+            _pictureFilmstrip.Count > 0)
         {
-            files = explicitSelection
+            _pictureFilmstripSyncing = true;
+            try
+            {
+                for (int i = 0; i < _pictureFilmstrip.Count; i++)
+                {
+                    if (string.Equals(_pictureFilmstrip[i].FilePath, currentPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        PicturesFilmstrip.SelectedIndex = i;
+                        PicturesFilmstrip.ScrollIntoView(_pictureFilmstrip[i]);
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _pictureFilmstripSyncing = false;
+            }
+            return;
+        }
+
+        string[] files;
+        if (hasExplicit)
+        {
+            files = explicitSelection!
                 .Where(f => File.Exists(f) && MediaRegistry.IsImage(f))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Take(80)
@@ -111,7 +194,6 @@ public partial class MainWindow
         }
         else
         {
-            string? dir = Path.GetDirectoryName(currentPath);
             if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
             {
                 return;
@@ -123,36 +205,78 @@ public partial class MainWindow
                 .ToArray();
         }
 
+        _pictureFilmstripDir = dir;
+        _pictureFilmstripIsExplicit = hasExplicit;
+        _pictureFilmstripCts?.Cancel();
+        CancellationTokenSource cts = new();
+        _pictureFilmstripCts = cts;
+        CancellationToken ct = cts.Token;
+
         _pictureFilmstripSyncing = true;
         try
         {
             _pictureFilmstrip.Clear();
             PicturesFilmstrip.ItemsSource = _pictureFilmstrip;
+        }
+        finally
+        {
+            _pictureFilmstripSyncing = false;
+        }
 
-            int selectIndex = -1;
-            for (int i = 0; i < files.Length; i++)
+        _ = Task.Run(async () =>
+        {
+            const int batchSize = 8;
+            List<PictureFilmstripEntry> batch = new(batchSize);
+            foreach (string f in files)
             {
-                string f = files[i];
+                if (ct.IsCancellationRequested)
+                {
+                    return;
+                }
                 BitmapSource? thumb = LoadBitmapWithFfmpegFallback(f, maxWidth: 160);
                 if (thumb is not null)
                 {
-                    _pictureFilmstrip.Add(new PictureFilmstripEntry(f, thumb));
-                    if (string.Equals(f, currentPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        selectIndex = _pictureFilmstrip.Count - 1;
-                    }
+                    batch.Add(new PictureFilmstripEntry(f, thumb));
+                }
+                if (batch.Count >= batchSize)
+                {
+                    List<PictureFilmstripEntry> flush = [.. batch];
+                    batch.Clear();
+                    await Dispatcher.BeginInvoke(() => AppendFilmstripBatch(flush, currentPath, ct));
                 }
             }
-
-            if (selectIndex >= 0)
+            if (batch.Count > 0 && !ct.IsCancellationRequested)
             {
-                PicturesFilmstrip.SelectedIndex = selectIndex;
+                await Dispatcher.BeginInvoke(() => AppendFilmstripBatch(batch, currentPath, ct));
+            }
+        }, ct);
+    }
+
+    private void AppendFilmstripBatch(List<PictureFilmstripEntry> batch, string currentPath, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested)
+        {
+            return;
+        }
+        _pictureFilmstripSyncing = true;
+        try
+        {
+            foreach (PictureFilmstripEntry entry in batch)
+            {
+                _pictureFilmstrip.Add(entry);
+                if (string.Equals(entry.FilePath, currentPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    PicturesFilmstrip.SelectedItem = entry;
+                    PicturesFilmstrip.ScrollIntoView(entry);
+                }
             }
         }
         finally
         {
             _pictureFilmstripSyncing = false;
         }
+        UpdatePictureMeta();
+        RefreshPictureNavButtons();
     }
 
     private static BitmapSource? LoadBitmapWithFfmpegFallback(string path, int maxWidth)
@@ -235,6 +359,41 @@ public partial class MainWindow
         }
     }
 
+    private void ApplyPictureTransform()
+    {
+        if (PictureMainImage is null)
+        {
+            return;
+        }
+        if (_pictureZoomFactor <= 0.001)
+        {
+            PictureMainImage.Stretch = Stretch.Uniform;
+            PictureMainImage.LayoutTransform = _pictureRotationDeg == 0
+                ? Transform.Identity
+                : new RotateTransform(_pictureRotationDeg);
+            if (PictureZoomToggleBtn is not null)
+            {
+                PictureZoomToggleBtn.Content = "Zoom 100%";
+            }
+            PictureScrollViewer.Cursor = Cursors.Arrow;
+            return;
+        }
+
+        PictureMainImage.Stretch = Stretch.None;
+        TransformGroup group = new();
+        if (_pictureRotationDeg != 0)
+        {
+            group.Children.Add(new RotateTransform(_pictureRotationDeg));
+        }
+        group.Children.Add(new ScaleTransform(_pictureZoomFactor, _pictureZoomFactor));
+        PictureMainImage.LayoutTransform = group;
+        if (PictureZoomToggleBtn is not null)
+        {
+            PictureZoomToggleBtn.Content = $"{Math.Round(_pictureZoomFactor * 100)}% (Fit)";
+        }
+        PictureScrollViewer.Cursor = EraseMaskCanvas.Visibility == Visibility.Visible ? Cursors.Cross : Cursors.Hand;
+    }
+
     private void PictureRotate_Click(object sender, RoutedEventArgs e)
     {
         if (_originalPictureBitmap is null)
@@ -242,14 +401,93 @@ public partial class MainWindow
             return;
         }
         _pictureRotationDeg = (_pictureRotationDeg + 90) % 360;
-        PictureMainImage.LayoutTransform = new RotateTransform(_pictureRotationDeg);
+        ApplyPictureTransform();
     }
 
     private void PictureZoomToggle_Click(object sender, RoutedEventArgs e)
     {
-        _pictureZoom100 = !_pictureZoom100;
-        PictureMainImage.Stretch = _pictureZoom100 ? Stretch.None : Stretch.Uniform;
-        PictureZoomToggleBtn.Content = _pictureZoom100 ? "Fit to Window" : "Zoom 100%";
+        _pictureZoomFactor = _pictureZoomFactor > 0.001 ? 0 : 1.0;
+        ApplyPictureTransform();
+    }
+
+    private void PictureScrollViewer_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (_originalPictureBitmap is null || _pictureCompareMode)
+        {
+            return;
+        }
+        double current = _pictureZoomFactor > 0.001
+            ? _pictureZoomFactor
+            : Math.Min(
+                Math.Max(1.0, PictureScrollViewer.ViewportWidth) / Math.Max(1.0, _originalPictureBitmap.PixelWidth),
+                Math.Max(1.0, PictureScrollViewer.ViewportHeight) / Math.Max(1.0, _originalPictureBitmap.PixelHeight));
+        double factor = e.Delta > 0 ? 1.15 : (1.0 / 1.15);
+        _pictureZoomFactor = Math.Clamp(current * factor, 0.25, 8.0);
+        ApplyPictureTransform();
+        e.Handled = true;
+    }
+
+    private void PictureScrollViewer_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_pictureZoomFactor <= 0.001 || EraseMaskCanvas.Visibility == Visibility.Visible || _pictureCompareMode)
+        {
+            return;
+        }
+        _picturePanning = true;
+        _picturePanStartPt = e.GetPosition(PictureScrollViewer);
+        _picturePanStartH = PictureScrollViewer.HorizontalOffset;
+        _picturePanStartV = PictureScrollViewer.VerticalOffset;
+        PictureScrollViewer.CaptureMouse();
+    }
+
+    private void PictureScrollViewer_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_picturePanning || e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+        Point cur = e.GetPosition(PictureScrollViewer);
+        PictureScrollViewer.ScrollToHorizontalOffset(_picturePanStartH - (cur.X - _picturePanStartPt.X));
+        PictureScrollViewer.ScrollToVerticalOffset(_picturePanStartV - (cur.Y - _picturePanStartPt.Y));
+    }
+
+    private void PictureScrollViewer_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_picturePanning)
+        {
+            _picturePanning = false;
+            if (PictureScrollViewer.IsMouseCaptured)
+            {
+                PictureScrollViewer.ReleaseMouseCapture();
+            }
+        }
+    }
+
+    private void StepPicture(int delta)
+    {
+        if (_pictureFilmstrip.Count <= 1)
+        {
+            return;
+        }
+        int cur = PicturesFilmstrip.SelectedIndex;
+        if (cur < 0) cur = 0;
+        int next = (cur + delta + _pictureFilmstrip.Count) % _pictureFilmstrip.Count;
+        OpenPictureInPicturesMode(_pictureFilmstrip[next].FilePath);
+    }
+
+    private void PicturePrev_Click(object sender, RoutedEventArgs e) => StepPicture(-1);
+
+    private void PictureNext_Click(object sender, RoutedEventArgs e) => StepPicture(+1);
+
+    private void PictureInspectorTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (PictureRestoreTabContent is null || PictureEditTabContent is null)
+        {
+            return;
+        }
+        bool restore = PictureTabRestore.IsChecked == true;
+        PictureRestoreTabContent.Visibility = restore ? Visibility.Visible : Visibility.Collapsed;
+        PictureEditTabContent.Visibility = restore ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void PictureCompareToggle_Click(object sender, RoutedEventArgs e)
@@ -292,27 +530,40 @@ public partial class MainWindow
             : PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, strength);
     }
 
+    private void RenderActivePictureVisual()
+    {
+        BitmapSource? baseSrc = GetActivePictureBaseBitmap();
+        if (baseSrc is null)
+        {
+            return;
+        }
+
+        double shadows = PictureShadowsSlider.Value;
+        double warmth = PictureWarmthSlider.Value;
+        double sharp = PictureSharpnessSlider.Value;
+        BitmapSource rendered = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(sharp) < 0.5)
+            ? baseSrc
+            : ApplyQuickLightAndColor(baseSrc, shadows, warmth, sharp, previewMaxDim: 1200);
+
+        PictureMainImage.Source = rendered;
+        if (_enhancedPictureBitmap is not null)
+        {
+            int pct = (int)Math.Round(PictureStrengthSlider.Value);
+            PictureStrengthValueText.Text = $"{pct}%";
+            PictureBeforeAfter.EnhancedLabel = _pictureHoldingOriginal
+                ? "Original (peek)"
+                : pct >= 100 ? _activeEnhancedLabel : $"{_activeEnhancedLabel} · {pct}%";
+            PictureBeforeAfter.EnhancedSource = rendered;
+        }
+    }
+
     private void RefreshPictureStrengthDisplay()
     {
         if (_enhancedPictureBitmap is null || _originalPictureBitmap is null)
         {
             return;
         }
-        int pct = (int)Math.Round(PictureStrengthSlider.Value);
-        PictureStrengthValueText.Text = $"{pct}%";
-        PictureBeforeAfter.EnhancedLabel = _pictureHoldingOriginal
-            ? "Original (peek)"
-            : pct >= 100 ? "Restored" : $"Restored {pct}%";
-
-        BitmapSource blended = GetActivePictureBaseBitmap() ?? _enhancedPictureBitmap;
-        PictureBeforeAfter.EnhancedSource = blended;
-
-        double shadows = PictureShadowsSlider.Value;
-        double warmth = PictureWarmthSlider.Value;
-        double sharp = PictureSharpnessSlider.Value;
-        PictureMainImage.Source = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(sharp) < 0.5)
-            ? blended
-            : ApplyQuickLightAndColor(blended, shadows, warmth, sharp, previewMaxDim: 1200);
+        RenderActivePictureVisual();
     }
 
     private void PictureStrengthSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -354,6 +605,34 @@ public partial class MainWindow
 
     private void PictureHoldOriginal_LostCapture(object sender, MouseEventArgs e) => SetPictureHoldOriginal(false);
 
+    private void PictureCommitRestore_Click(object sender, RoutedEventArgs e)
+    {
+        BitmapSource? current = BuildFinalPictureBitmap();
+        if (current is null)
+        {
+            return;
+        }
+        _originalPictureBitmap = current;
+        _currentEnhancedPicturePath = null;
+        _enhancedPictureBitmap = null;
+        _pictureBlendCache = null;
+        _activeEnhancedLabel = "Restored";
+        _pictureHoldingOriginal = false;
+        _pictureCompareMode = false;
+        _pictureRotationDeg = 0;
+        ApplyPictureTransform();
+        PictureRestoreBar.Visibility = Visibility.Collapsed;
+        PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
+        PictureBeforeAfter.Visibility = Visibility.Collapsed;
+        PictureScrollViewer.Visibility = Visibility.Visible;
+        PictureShadowsSlider.Value = 0;
+        PictureWarmthSlider.Value = 0;
+        PictureSharpnessSlider.Value = 0;
+        PictureMainImage.Source = current;
+        UpdatePictureMeta();
+        ShowToast("Applied as new working base — chain another tool or Save Copy anytime.", null);
+    }
+
     private void PictureResetRestore_Click(object sender, RoutedEventArgs e)
     {
         if (_originalPictureBitmap is null)
@@ -363,13 +642,15 @@ public partial class MainWindow
         _currentEnhancedPicturePath = null;
         _enhancedPictureBitmap = null;
         _pictureBlendCache = null;
+        _activeEnhancedLabel = "Restored";
         _pictureHoldingOriginal = false;
         _pictureCompareMode = false;
         PictureRestoreBar.Visibility = Visibility.Collapsed;
         PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
         PictureBeforeAfter.Visibility = Visibility.Collapsed;
         PictureScrollViewer.Visibility = Visibility.Visible;
-        OnPictureAdjustTimerTick(null, EventArgs.Empty);
+        RenderActivePictureVisual();
+        UpdatePictureMeta();
         ActionStatusText.Text = "Reverted to original photo";
     }
 
@@ -381,10 +662,14 @@ public partial class MainWindow
         if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = "0";
         if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = "0";
         if (PictureSharpnessValueText is not null) PictureSharpnessValueText.Text = "0";
-        BitmapSource? baseSrc = GetActivePictureBaseBitmap();
-        if (baseSrc is not null)
+        RenderActivePictureVisual();
+    }
+
+    private void PictureAdjustSlider_DoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is Slider slider)
         {
-            PictureMainImage.Source = baseSrc;
+            slider.Value = 0;
         }
     }
 
@@ -407,21 +692,7 @@ public partial class MainWindow
     private void OnPictureAdjustTimerTick(object? sender, EventArgs e)
     {
         _pictureAdjustTimer?.Stop();
-        BitmapSource? src = GetActivePictureBaseBitmap();
-        if (src is null)
-        {
-            return;
-        }
-        double shadows = PictureShadowsSlider.Value;
-        double warmth = PictureWarmthSlider.Value;
-        double sharp = PictureSharpnessSlider.Value;
-        if (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(sharp) < 0.5)
-        {
-            PictureMainImage.Source = src;
-            return;
-        }
-
-        PictureMainImage.Source = ApplyQuickLightAndColor(src, shadows, warmth, sharp, previewMaxDim: 1200);
+        RenderActivePictureVisual();
     }
 
     private static BitmapSource ApplyQuickLightAndColor(BitmapSource source, double shadows, double warmth, double sharpness, int previewMaxDim)
@@ -517,6 +788,40 @@ public partial class MainWindow
         }
     }
 
+    private BitmapSource? BuildFinalPictureBitmap()
+    {
+        if (_originalPictureBitmap is null)
+        {
+            return null;
+        }
+        BitmapSource baseSrc = _enhancedPictureBitmap is not null
+            ? PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, PictureStrengthSlider.Value / 100.0)
+            : _originalPictureBitmap;
+        BitmapSource finalImg = Math.Abs(PictureShadowsSlider.Value) > 0.5 ||
+                                Math.Abs(PictureWarmthSlider.Value) > 0.5 ||
+                                Math.Abs(PictureSharpnessSlider.Value) > 0.5
+            ? ApplyQuickLightAndColor(baseSrc, PictureShadowsSlider.Value, PictureWarmthSlider.Value, PictureSharpnessSlider.Value, previewMaxDim: 0)
+            : baseSrc;
+
+        if (_pictureRotationDeg != 0)
+        {
+            finalImg = new TransformedBitmap(finalImg, new RotateTransform(_pictureRotationDeg));
+        }
+        return finalImg;
+    }
+
+    private void PictureCopyImage_Click(object sender, RoutedEventArgs e)
+    {
+        BitmapSource? finalImg = BuildFinalPictureBitmap();
+        if (finalImg is null)
+        {
+            ShowToast("Open a photo first.", null);
+            return;
+        }
+        Clipboard.SetImage(finalImg);
+        ShowToast("Copied photo to clipboard.", null);
+    }
+
     private void PictureSaveCopy_Click(object sender, RoutedEventArgs e)
     {
         if (_currentPicturePath is not { } path || _originalPictureBitmap is null)
@@ -526,19 +831,7 @@ public partial class MainWindow
         }
         try
         {
-            BitmapSource baseSrc = _enhancedPictureBitmap is not null
-                ? PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, PictureStrengthSlider.Value / 100.0)
-                : _originalPictureBitmap;
-            BitmapSource finalImg = Math.Abs(PictureShadowsSlider.Value) > 0.5 ||
-                                    Math.Abs(PictureWarmthSlider.Value) > 0.5 ||
-                                    Math.Abs(PictureSharpnessSlider.Value) > 0.5
-                ? ApplyQuickLightAndColor(baseSrc, PictureShadowsSlider.Value, PictureWarmthSlider.Value, PictureSharpnessSlider.Value, previewMaxDim: 0)
-                : baseSrc;
-
-            if (_pictureRotationDeg != 0)
-            {
-                finalImg = new TransformedBitmap(finalImg, new RotateTransform(_pictureRotationDeg));
-            }
+            BitmapSource finalImg = BuildFinalPictureBitmap() ?? _originalPictureBitmap;
 
             string dir = Path.GetDirectoryName(path) ?? string.Empty;
             string stem = Path.GetFileNameWithoutExtension(path);
@@ -553,7 +846,7 @@ public partial class MainWindow
             enc.Frames.Add(BitmapFrame.Create(finalImg));
             enc.Save(fs);
             RememberCopy(target, "Edited photo");
-            LoadPictureFilmstrip(path);
+            LoadPictureFilmstrip(path, forceReload: true);
             ShowToast($"Saved copy: {Path.GetFileName(target)}", target);
         }
         catch (Exception ex)
@@ -576,6 +869,7 @@ public partial class MainWindow
 
         if (tag == "erase")
         {
+            _eraseStrokeHistory.Clear();
             EraseMaskCanvas.Children.Clear();
             EraseMaskCanvas.Width = PictureMainImage.ActualWidth > 10 ? PictureMainImage.ActualWidth : _originalPictureBitmap.PixelWidth;
             EraseMaskCanvas.Height = PictureMainImage.ActualHeight > 10 ? PictureMainImage.ActualHeight : _originalPictureBitmap.PixelHeight;
@@ -590,10 +884,40 @@ public partial class MainWindow
         await RunPictureAiPythonToolAsync(tag, path, maskPath: null);
     }
 
+    private void EraseBrushSize_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        _eraseBrushSize = Math.Clamp(Math.Round(e.NewValue), 8, 96);
+        if (EraseBrushSizeText is not null)
+        {
+            EraseBrushSizeText.Text = $"{(int)_eraseBrushSize}px";
+        }
+    }
+
+    private void PictureUndoErase_Click(object sender, RoutedEventArgs e)
+    {
+        if (_eraseStrokeHistory.Count == 0)
+        {
+            return;
+        }
+        List<UIElement> last = _eraseStrokeHistory.Pop();
+        foreach (UIElement el in last)
+        {
+            EraseMaskCanvas.Children.Remove(el);
+        }
+    }
+
+    private void PictureClearErase_Click(object sender, RoutedEventArgs e)
+    {
+        _eraseStrokeHistory.Clear();
+        EraseMaskCanvas.Children.Clear();
+    }
+
     private void EraseMaskCanvas_MouseDown(object sender, MouseButtonEventArgs e)
     {
         _erasePainting = true;
         _eraseLastPt = e.GetPosition(EraseMaskCanvas);
+        _activeEraseStroke = [];
+        _eraseStrokeHistory.Push(_activeEraseStroke);
         EraseMaskCanvas.CaptureMouse();
         DrawEraseDot(_eraseLastPt);
     }
@@ -612,11 +936,12 @@ public partial class MainWindow
             X2 = p.X,
             Y2 = p.Y,
             Stroke = new SolidColorBrush(Color.FromArgb(0xB8, 0xE6, 0xBC, 0x6A)),
-            StrokeThickness = 24,
+            StrokeThickness = _eraseBrushSize,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round
         };
         EraseMaskCanvas.Children.Add(line);
+        _activeEraseStroke?.Add(line);
         _eraseLastPt = p;
     }
 
@@ -625,25 +950,29 @@ public partial class MainWindow
         if (_erasePainting)
         {
             _erasePainting = false;
+            _activeEraseStroke = null;
             EraseMaskCanvas.ReleaseMouseCapture();
         }
     }
 
     private void DrawEraseDot(Point p)
     {
+        double sz = _eraseBrushSize;
         Ellipse dot = new()
         {
-            Width = 24,
-            Height = 24,
+            Width = sz,
+            Height = sz,
             Fill = new SolidColorBrush(Color.FromArgb(0xB8, 0xE6, 0xBC, 0x6A))
         };
-        Canvas.SetLeft(dot, p.X - 12);
-        Canvas.SetTop(dot, p.Y - 12);
+        Canvas.SetLeft(dot, p.X - (sz / 2.0));
+        Canvas.SetTop(dot, p.Y - (sz / 2.0));
         EraseMaskCanvas.Children.Add(dot);
+        _activeEraseStroke?.Add(dot);
     }
 
     private void PictureCancelErase_Click(object sender, RoutedEventArgs e)
     {
+        _eraseStrokeHistory.Clear();
         EraseMaskCanvas.Children.Clear();
         EraseMaskCanvas.Visibility = Visibility.Collapsed;
         EraseToolbar.Visibility = Visibility.Collapsed;
@@ -877,6 +1206,19 @@ public partial class MainWindow
             _enhancedPictureBitmap = LoadBitmapWithFfmpegFallback(outPath, maxWidth: 0);
             if (_enhancedPictureBitmap is not null && _originalPictureBitmap is not null)
             {
+                _activeEnhancedLabel = tag switch
+                {
+                    "kandinsky" => $"Kandinsky {kandinskyScale}× (C{kandinskyCreativity})",
+                    "faces" => "PMRF Faces",
+                    "upscale" when useFastPulse => "PULSE 4×",
+                    "upscale" => "NomosUni 2×",
+                    "cutout" => "Cutout",
+                    "erase" => "Erased",
+                    "clean" => "Denoised",
+                    "deblur" => "Deblurred",
+                    "colour" => "Colorized",
+                    _ => "Restored"
+                };
                 _pictureHoldingOriginal = false;
                 _pictureBlendCache = PictureBlendCache.Create(_originalPictureBitmap, _enhancedPictureBitmap);
                 _syncingPictureStrength = true;
@@ -892,19 +1234,18 @@ public partial class MainWindow
                 PictureBeforeAfter.OriginalSource = PictureBlendService.AlignToSize(
                     _originalPictureBitmap, _enhancedPictureBitmap.PixelWidth, _enhancedPictureBitmap.PixelHeight);
                 PictureBeforeAfter.EnhancedSource = _enhancedPictureBitmap;
-                PictureBeforeAfter.EnhancedLabel = tag == "kandinsky"
-                    ? $"Kandinsky {kandinskyScale}× (C{kandinskyCreativity})"
-                    : "Restored";
+                PictureBeforeAfter.EnhancedLabel = _activeEnhancedLabel;
                 PictureRestoreBar.Visibility = Visibility.Visible;
                 PictureCompareToggleBtn.Visibility = Visibility.Visible;
                 _pictureCompareMode = true;
                 PictureBeforeAfter.Visibility = Visibility.Visible;
                 PictureScrollViewer.Visibility = Visibility.Collapsed;
                 PictureCompareToggleBtn.Content = "Single View";
-                PictureMainImage.Source = _enhancedPictureBitmap;
+                RenderActivePictureVisual();
+                UpdatePictureMeta();
             }
             RememberCopy(outPath, label);
-            LoadPictureFilmstrip(inputPath);
+            LoadPictureFilmstrip(inputPath, forceReload: true);
             ShowToast($"Ready: {Path.GetFileName(outPath)}", outPath);
         }
         catch (OperationCanceledException)

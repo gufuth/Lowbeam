@@ -289,7 +289,8 @@ internal static class Program
             ("GeminiApiKeyStore encrypts and decrypts via Windows DPAPI", GeminiApiKeyStoreDpapiRoundTrip),
             ("Sound Mode exposes full subtitle parity controls and helpers", SoundModeSubtitleParityAndHelpersWork),
             ("SoundEventTagger detects and paces human SDH sound cues", SoundEventTaggerSdhPacingWorks),
-            ("Kandinsky ImageSR 2.0 Pictures Mode wiring and helpers work", KandinskyImageSrPicturesWiringWorks)
+            ("Kandinsky ImageSR 2.0 Pictures Mode wiring and helpers work", KandinskyImageSrPicturesWiringWorks),
+            ("Pictures Mode UX upgrade controls and metadata formatter work", PicturesModeUxUpgradeWorks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2848,6 +2849,53 @@ internal static class Program
                     })
                     {
                         Require(window.FindName(name) is not null, $"Missing Kandinsky UI control: {name}");
+                    }
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
+    }
+
+    private static void PicturesModeUxUpgradeWorks()
+    {
+        string stdMeta = MainWindow.FormatPictureMeta(2, 12, 1920, 1080, null, null, ".png", 2_097_152);
+        Require(stdMeta == "Photo 3 of 12 · 1920×1080 · PNG · 2.0 MB", $"Unexpected standard meta: {stdMeta}");
+        string upMeta = MainWindow.FormatPictureMeta(0, 5, 160, 240, 640, 960, ".jpg", 420_000);
+        Require(upMeta == "Photo 1 of 5 · 160×240 → 640×960 · JPG · 410 KB", $"Unexpected upscaled meta: {upMeta}");
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new();
+                try
+                {
+                    foreach (string name in new[]
+                    {
+                        "PictureTabRestore", "PictureTabEdit",
+                        "PictureRestoreTabContent", "PictureEditTabContent",
+                        "PictureEmptyState", "PictureCheckerBackdrop",
+                        "PicturePrevBtn", "PictureNextBtn",
+                        "PictureCommitRestoreBtn", "PictureCopyImageBtn",
+                        "EraseBrushSizeSlider", "EraseBrushSizeText"
+                    })
+                    {
+                        Require(window.FindName(name) is not null, $"Missing Pictures UX control: {name}");
                     }
                 }
                 finally

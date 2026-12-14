@@ -4184,6 +4184,23 @@ public partial class MainWindow : Window
         {
             SetPictureHoldOriginal(true);
         }
+        else if (_activeMode == AppMode.Pictures && e.Key == Key.Escape && EraseToolbar.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            PictureCancelErase_Click(EraseToolbar, new RoutedEventArgs());
+        }
+        else if (_activeMode == AppMode.Pictures && !control && !shift &&
+                 e.Key is Key.Left or Key.Right &&
+                 EraseToolbar.Visibility != Visibility.Visible &&
+                 Keyboard.FocusedElement is not TextBox &&
+                 CommandPaletteOverlay.Visibility != Visibility.Visible &&
+                 LibraryOverlay.Visibility != Visibility.Visible &&
+                 HistoryOverlay.Visibility != Visibility.Visible &&
+                 SettingsOverlay.Visibility != Visibility.Visible)
+        {
+            e.Handled = true;
+            StepPicture(e.Key == Key.Right ? 1 : -1);
+        }
         else if (control && !shift && e.Key == Key.K)
         {
             e.Handled = true;

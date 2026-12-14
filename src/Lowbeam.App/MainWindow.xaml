@@ -1208,8 +1208,35 @@
                             </Grid.RowDefinitions>
                             <Border Grid.Row="0" Background="#14161A" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
                                 <Grid>
-                                    <ScrollViewer x:Name="PictureScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer x:Name="PictureScrollViewer" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                                  PreviewMouseWheel="PictureScrollViewer_PreviewMouseWheel"
+                                                  PreviewMouseLeftButtonDown="PictureScrollViewer_MouseDown"
+                                                  PreviewMouseMove="PictureScrollViewer_MouseMove"
+                                                  PreviewMouseLeftButtonUp="PictureScrollViewer_MouseUp">
                                         <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Border x:Name="PictureCheckerBackdrop" Visibility="Collapsed">
+                                                <Border.Background>
+                                                    <DrawingBrush TileMode="Tile" Viewport="0,0,16,16" ViewportUnits="Absolute">
+                                                        <DrawingBrush.Drawing>
+                                                            <DrawingGroup>
+                                                                <GeometryDrawing Brush="#15181E">
+                                                                    <GeometryDrawing.Geometry>
+                                                                        <RectangleGeometry Rect="0,0,16,16" />
+                                                                    </GeometryDrawing.Geometry>
+                                                                </GeometryDrawing>
+                                                                <GeometryDrawing Brush="#1E222A">
+                                                                    <GeometryDrawing.Geometry>
+                                                                        <GeometryGroup>
+                                                                            <RectangleGeometry Rect="0,0,8,8" />
+                                                                            <RectangleGeometry Rect="8,8,8,8" />
+                                                                        </GeometryGroup>
+                                                                    </GeometryDrawing.Geometry>
+                                                                </GeometryDrawing>
+                                                            </DrawingGroup>
+                                                        </DrawingBrush.Drawing>
+                                                    </DrawingBrush>
+                                                </Border.Background>
+                                            </Border>
                                             <Image x:Name="PictureMainImage" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
                                             <Canvas x:Name="EraseMaskCanvas" Background="Transparent" Visibility="Collapsed" Cursor="Cross"
                                                     MouseLeftButtonDown="EraseMaskCanvas_MouseDown"
@@ -1218,12 +1245,27 @@
                                         </Grid>
                                     </ScrollViewer>
                                     <local:BeforeAfterSlider x:Name="PictureBeforeAfter" Visibility="Collapsed" />
+                                    <Border x:Name="PictureEmptyState" Visibility="Visible" HorizontalAlignment="Center" VerticalAlignment="Center" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="10" Padding="26,22" MaxWidth="360">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <TextBlock Text="&#xEB9F;" FontFamily="Segoe Fluent Icons" FontSize="34" Foreground="{StaticResource PrimaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,10" />
+                                            <TextBlock Text="No photo open" Foreground="{StaticResource TextBrush}" FontSize="15" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,4" />
+                                            <TextBlock Text="Drop photos anywhere here or open one from your PC. Originals are never overwritten." Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,14" />
+                                            <Button Style="{StaticResource PrimaryButton}" Height="32" Padding="18,0" HorizontalAlignment="Center" Content="Open Photo" Click="OpenMediaButton_Click" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Button x:Name="PicturePrevBtn" Visibility="Collapsed" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" Width="36" Height="36" Style="{StaticResource ToolButton}" Background="#CC181B20" Content="&#xE76B;" FontSize="13" Opacity="0.78" Click="PicturePrev_Click" ToolTip="Previous photo (Left Arrow)" />
+                                    <Button x:Name="PictureNextBtn" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Width="36" Height="36" Style="{StaticResource ToolButton}" Background="#CC181B20" Content="&#xE76C;" FontSize="13" Opacity="0.78" Click="PictureNext_Click" ToolTip="Next photo (Right Arrow)" />
                                     <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="10,4" CornerRadius="6" Background="#CC0F1012" BorderBrush="#262B33" BorderThickness="1">
                                         <TextBlock x:Name="PicturesMetaText" Text="No photo open" Foreground="{StaticResource MutedTextBrush}" FontSize="11" FontWeight="SemiBold" />
                                     </Border>
-                                    <Border x:Name="EraseToolbar" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14" Padding="10,6" CornerRadius="6" Background="#E6181B20" BorderBrush="#E6BC6A" BorderThickness="1">
-                                        <StackPanel Orientation="Horizontal">
-                                            <TextBlock Text="Paint over the object to erase, then click Apply." Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0" />
+                                    <Border x:Name="EraseToolbar" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,14" Padding="12,7" CornerRadius="8" Background="#E6181B20" BorderBrush="#E6BC6A" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Paint over object" Foreground="{StaticResource TextBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <TextBlock Text="Brush" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <Slider x:Name="EraseBrushSizeSlider" Minimum="8" Maximum="96" Value="24" Width="88" VerticalAlignment="Center" Style="{StaticResource StudioSlider}" ValueChanged="EraseBrushSize_Changed" ToolTip="Adjust eraser brush size (8–96 px)." />
+                                            <TextBlock x:Name="EraseBrushSizeText" Text="24px" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Width="34" VerticalAlignment="Center" Margin="6,0,10,0" Typography.NumeralAlignment="Tabular" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,6,0" Content="Undo" Click="PictureUndoErase_Click" ToolTip="Undo last brush stroke." />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,8,0" Content="Clear" Click="PictureClearErase_Click" ToolTip="Clear all painted strokes." />
                                             <Button Style="{StaticResource PrimaryButton}" Height="28" Padding="12,0" Content="Apply Erase" Click="PictureApplyErase_Click" />
                                             <Button Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="6,0,0,0" Content="Cancel" Click="PictureCancelErase_Click" />
                                         </StackPanel>
@@ -1240,12 +1282,14 @@
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Restored Strength" Foreground="{StaticResource TextBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0" />
                                     <Slider x:Name="PictureStrengthSlider" Grid.Column="1" Minimum="0" Maximum="100" Value="100" IsMoveToPointEnabled="True" Style="{StaticResource StudioSlider}" VerticalAlignment="Center" ValueChanged="PictureStrengthSlider_ValueChanged" ToolTip="Blend between the original photo (0%) and full AI restoration (100%) in real time." />
                                     <TextBlock x:Name="PictureStrengthValueText" Grid.Column="2" Text="100%" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Width="42" TextAlignment="Right" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" Margin="10,0,12,0" />
                                     <Button x:Name="PictureHoldOriginalBtn" Grid.Column="3" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,0" Content="Hold Original (\)" PreviewMouseLeftButtonDown="PictureHoldOriginal_Down" PreviewMouseLeftButtonUp="PictureHoldOriginal_Up" LostMouseCapture="PictureHoldOriginal_LostCapture" ToolTip="Hold (or hold \ key) to peek at the untouched original." />
-                                    <Button x:Name="PictureResetRestoreBtn" Grid.Column="4" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="Revert" Click="PictureResetRestore_Click" ToolTip="Discard AI pass and return to original photo." />
+                                    <Button x:Name="PictureCommitRestoreBtn" Grid.Column="4" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,0" Content="Use as New Base" Click="PictureCommitRestore_Click" ToolTip="Lock in this result as your working base so you can chain another AI tool (like Remove Background or Erase Object). Original file on disk is untouched." />
+                                    <Button x:Name="PictureResetRestoreBtn" Grid.Column="5" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="Revert" Click="PictureResetRestore_Click" ToolTip="Discard AI pass and return to original photo." />
                                 </Grid>
                             </Border>
 
@@ -1296,6 +1340,7 @@
                                     <Button x:Name="PictureCompareToggleBtn" Visibility="Collapsed" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Compare Before / After" Click="PictureCompareToggle_Click" ToolTip="Toggle interactive split slider" />
                                 </WrapPanel>
                                 <WrapPanel Grid.Column="1" Orientation="Horizontal">
+                                    <Button x:Name="PictureCopyImageBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Copy Image" Click="PictureCopyImage_Click" ToolTip="Copy the current restored or adjusted photo directly to your clipboard." />
                                     <Button x:Name="PictureStripExifBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Strip Privacy Info (EXIF)" Click="PictureStripExif_Click" ToolTip="Saves a lossless copy with GPS location and camera metadata removed." />
                                     <Button x:Name="PictureSaveCopyBtn" Height="30" Padding="14,0" Margin="0,0,0,4" Background="{StaticResource PrimaryBrush}" Foreground="#0F1012" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Content="Save Copy" Click="PictureSaveCopy_Click" ToolTip="Saves an adjusted copy at your chosen Strength next to your original photo.">
                                         <Button.Template>
@@ -2375,100 +2420,131 @@
                 </Grid>
 
                 <!-- PICTURES MODE INSPECTOR -->
-                <ScrollViewer x:Name="PicturesInspectorPanel" Grid.Row="0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
-                            <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                            <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos—faithful likeness.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, blurry, or ruined photos when real detail is missing (~20–30s on GPU).&#x0a;Tip: Use the Restored ↔ Original slider at the bottom after running to blend natural texture back in.">
-                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                        </StackPanel>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Local AI super-resolution without waxy artifacts.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Upscale &amp; Sharpen" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
-                            <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="2xNomosUni: crisp photo detail." />
-                            <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="PULSE Photo M ONNX: ultra-fast 4× upscale." />
+                <Grid x:Name="PicturesInspectorPanel" Grid.Row="0" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="8,0">
+                        <UniformGrid Rows="1" Columns="2">
+                            <RadioButton x:Name="PictureTabRestore" GroupName="PictureInspectorTabs" IsChecked="True" Style="{StaticResource InspectorTabButton}" Content="Restore &amp; AI" Checked="PictureInspectorTab_Changed" />
+                            <RadioButton x:Name="PictureTabEdit" GroupName="PictureInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Edit &amp; Color" Checked="PictureInspectorTab_Changed" />
                         </UniformGrid>
-                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
-                            <StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <TextBlock Text="HEAVY AI RESCUE · KANDINSKY 2.0" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Rebuilds tiny, badly blurred, or heavily compressed photos locally on your GPU using Kandinsky ImageSR 2.0 (Q8_0) — zero cloud upload.&#x0a;&#x0a;When to use it vs. NomosUni / PULSE / PMRF:&#x0a;• Use NomosUni, PULSE, or PMRF for fast, faithful upscales and portraits.&#x0a;• Use Kandinsky 2.0 (~20–30s) when a photo is too small or blurry and needs AI to reconstruct hair, fabric, and skin texture.&#x0a;&#x0a;Creativity tip: Keep at 0–2 for real people/faces so it doesn't invent blemishes; use 4–8 for tiny thumbnails. Use the Original ↔ Restored slider afterward to dial it back.">
+                    </Border>
+                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="14,12">
+                        <StackPanel>
+                            <!-- TAB 1: RESTORE & AI -->
+                            <StackPanel x:Name="PictureRestoreTabContent" Visibility="Visible">
+                                <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                                    <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos—faithful likeness.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, blurry, or ruined photos when real detail is missing (~20–30s on GPU).&#x0a;Tip: Use the Restored ↔ Original slider at the bottom after running to blend natural texture back in.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
-                                <UniformGrid Rows="1" Columns="3" Margin="0,0,0,10">
-                                    <RadioButton x:Name="PictureKandinskyScale1Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="1× Clean" ToolTip="Cleans &amp; sharpens at original resolution without enlarging." />
-                                    <RadioButton x:Name="PictureKandinskyScale2Radio" GroupName="PictureKandinskyScale" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,2,0" Content="2× Rescue" ToolTip="Doubles photo size with AI detail reconstruction (recommended)." />
-                                    <RadioButton x:Name="PictureKandinskyScale4Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="4× Extreme" ToolTip="Quadruples photo size — great for tiny thumbnails." />
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Local AI super-resolution without waxy artifacts.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Upscale &amp; Sharpen" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
+                                    <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="2xNomosUni: crisp photo detail." />
+                                    <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="PULSE Photo M ONNX: ultra-fast 4× upscale." />
                                 </UniformGrid>
-                                <Grid Margin="0,0,0,2">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <TextBlock Text="Creativity" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                        <Border Style="{StaticResource InfoBadge}" ToolTip="How much new detail Kandinsky invents:&#x0a;• 0–2 (Safe Faces): Best for portraits—keeps real likeness without fake blemishes or lipstick.&#x0a;• 3–4 (Balanced): Great for landscapes, fabrics, and everyday shots.&#x0a;• 5–8 (Rich / Extreme): Strong reconstruction for tiny, heavily ruined crops.">
-                                            <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                        </Border>
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <TextBlock Text="HEAVY AI RESCUE · KANDINSKY 2.0" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Rebuilds tiny, badly blurred, or heavily compressed photos locally on your GPU using Kandinsky ImageSR 2.0 (Q8_0) — zero cloud upload.&#x0a;&#x0a;When to use it vs. NomosUni / PULSE / PMRF:&#x0a;• Use NomosUni, PULSE, or PMRF for fast, faithful upscales and portraits.&#x0a;• Use Kandinsky 2.0 (~20–30s) when a photo is too small or blurry and needs AI to reconstruct hair, fabric, and skin texture.&#x0a;&#x0a;Creativity tip: Keep at 0–2 for real people/faces so it doesn't invent blemishes; use 4–8 for tiny thumbnails. Use the Original ↔ Restored slider afterward to dial it back.">
+                                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </StackPanel>
+                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,10">
+                                            <RadioButton x:Name="PictureKandinskyScale1Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="1× Clean" ToolTip="Cleans &amp; sharpens at original resolution without enlarging." />
+                                            <RadioButton x:Name="PictureKandinskyScale2Radio" GroupName="PictureKandinskyScale" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,2,0" Content="2× Rescue" ToolTip="Doubles photo size with AI detail reconstruction (recommended)." />
+                                            <RadioButton x:Name="PictureKandinskyScale4Radio" GroupName="PictureKandinskyScale" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="4× Extreme" ToolTip="Quadruples photo size — great for tiny thumbnails." />
+                                        </UniformGrid>
+                                        <Grid Margin="0,0,0,2">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="Creativity" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="How much new detail Kandinsky invents:&#x0a;• 0–2 (Safe Faces): Best for portraits—keeps real likeness without fake blemishes or lipstick.&#x0a;• 3–4 (Balanced): Great for landscapes, fabrics, and everyday shots.&#x0a;• 5–8 (Rich / Extreme): Strong reconstruction for tiny, heavily ruined crops.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="7,2">
+                                                <TextBlock x:Name="PictureKandinskyCreativityText" Text="2 · Safe Faces" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                            </Border>
+                                        </Grid>
+                                        <Slider x:Name="PictureKandinskyCreativitySlider" Minimum="0" Maximum="8" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" Style="{StaticResource StudioSlider}" ValueChanged="PictureKandinskyCreativity_Changed" Margin="0,2,0,10" />
+                                        <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds fine detail locally on GPU (~20–30s). Original photo is never changed." />
                                     </StackPanel>
-                                    <Border Grid.Column="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="4" Padding="7,2">
-                                        <TextBlock x:Name="PictureKandinskyCreativityText" Text="2 · Safe Faces" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Border>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens camera shake or subject motion blur via Restormer.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Motion Blur" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- TAB 2: EDIT & COLOR -->
+                            <StackPanel x:Name="PictureEditTabContent" Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                                    <TextBlock Text="EDIT &amp; CLEAN" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What each edit tool does (all local, original never touched):&#x0a;• Remove Background (BiRefNet): Cuts out the subject with transparent background.&#x0a;• Erase an Object (LaMa): Paint over unwanted people/clutter to remove them.&#x0a;• Colorize Photo (DDColor): Brings realistic color to black-and-white photos.&#x0a;• Copy Text (OCR) / Strip Privacy Info: Grab text or wipe GPS/camera EXIF.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
-                                </Grid>
-                                <Slider x:Name="PictureKandinskyCreativitySlider" Minimum="0" Maximum="8" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" Style="{StaticResource StudioSlider}" ValueChanged="PictureKandinskyCreativity_Changed" Margin="0,2,0,10" />
-                                <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds fine detail locally on GPU (~20–30s). Original photo is never changed." />
-                            </StackPanel>
-                        </Border>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens camera shake or subject motion blur via Restormer.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Motion Blur" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
+                                </StackPanel>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" ToolTip="Cuts out the subject with a transparent background (BiRefNet).">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B9;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Background" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" ToolTip="Paint over any unwanted object on the photo and remove it cleanly with LaMa.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE75C;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Erase an Object" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor).">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Colorize Photo" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Copy Text (OCR)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureStripExif_Click" ToolTip="Saves a lossless copy with GPS location and camera metadata removed.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Strip Privacy Info (EXIF)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
 
-                        <TextBlock Text="EDIT &amp; CLEAN" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="2,0,0,8" />
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" ToolTip="Cuts out the subject with a transparent background (BiRefNet).">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B9;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Background" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" ToolTip="Paint over any unwanted object on the photo and remove it cleanly with LaMa.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE75C;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Erase an Object" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor).">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Colorize Photo" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-                        <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard.">
-                            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Copy Text (OCR)" VerticalAlignment="Center" /></StackPanel>
-                        </Button>
-
-                        <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="LIGHT &amp; COLOR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="10,0" Content="Reset" Click="PictureAdjustReset_Click" />
-                                </Grid>
-                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Shadows" Foreground="{StaticResource TextBrush}" FontSize="12" />
-                                    <TextBlock x:Name="PictureShadowsValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                                </Grid>
-                                <Slider x:Name="PictureShadowsSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,10" />
-                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Warmth" Foreground="{StaticResource TextBrush}" FontSize="12" />
-                                    <TextBlock x:Name="PictureWarmthValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                                </Grid>
-                                <Slider x:Name="PictureWarmthSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,10" />
-                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                    <TextBlock Text="Sharpness" Foreground="{StaticResource TextBrush}" FontSize="12" />
-                                    <TextBlock x:Name="PictureSharpnessValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                                </Grid>
-                                <Slider x:Name="PictureSharpnessSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" Margin="0,2,0,4" />
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="LIGHT &amp; COLOR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Quick non-destructive adjustments applied live (even in Before/After view).&#x0a;Tip: Double-click any slider to reset it to 0.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="10,0" Content="Reset" Click="PictureAdjustReset_Click" />
+                                        </Grid>
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Shadows" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                            <TextBlock x:Name="PictureShadowsValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PictureShadowsSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Warmth" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                            <TextBlock x:Name="PictureWarmthValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PictureWarmthSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Sharpness" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                            <TextBlock x:Name="PictureSharpnessValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PictureSharpnessSlider" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,4" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
 
                 <!-- SOUND MODE INSPECTOR -->
                 <Grid x:Name="SoundInspectorPanel" Grid.Row="0" Visibility="Collapsed">
