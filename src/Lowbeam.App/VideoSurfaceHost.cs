@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Text;
 using System.Windows.Interop;
 
@@ -56,7 +57,152 @@ internal sealed class VideoSurfaceHost : HwndHost
     private const int WmMouseWheel = 0x020A;
     private const int WmDropFiles = 0x0233;
     private const uint MsgFltAllow = 1u;
+    private const short CfHdrop = 15;
+    private const uint DropEffectNone = 0u;
+    private const uint DropEffectCopy = 1u;
     private DateTime _lastDown = DateTime.MinValue;
+    private VideoSurfaceDropTarget? _oleDropTarget;
+
+    internal IOleDropTarget? OleDropTarget => _oleDropTarget;
+
+    private void RaiseFilesDropped(string[] paths) => FilesDropped?.Invoke(paths);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct Win32Point
+    {
+        public int X;
+        public int Y;
+    }
+
+    [ComImport]
+    [Guid("00000122-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IOleDropTarget
+    {
+        [PreserveSig]
+        int DragEnter(IDataObject pDataObj, uint grfKeyState, Win32Point pt, ref uint pdwEffect);
+
+        [PreserveSig]
+        int DragOver(uint grfKeyState, Win32Point pt, ref uint pdwEffect);
+
+        [PreserveSig]
+        int DragLeave();
+
+        [PreserveSig]
+        int Drop(IDataObject pDataObj, uint grfKeyState, Win32Point pt, ref uint pdwEffect);
+    }
+
+    private sealed class VideoSurfaceDropTarget(VideoSurfaceHost owner) : IOleDropTarget
+    {
+        private bool _lastDragSupported;
+
+        private static string[] ExtractPaths(IDataObject? dataObject)
+        {
+            if (dataObject is null)
+            {
+                return [];
+            }
+
+            FORMATETC format = new()
+            {
+                cfFormat = CfHdrop,
+                ptd = nint.Zero,
+                dwAspect = DVASPECT.DVASPECT_CONTENT,
+                lindex = -1,
+                tymed = TYMED.TYMED_HGLOBAL
+            };
+
+            if (dataObject.QueryGetData(ref format) != 0)
+            {
+                return [];
+            }
+
+            STGMEDIUM medium = default;
+            try
+            {
+                dataObject.GetData(ref format, out medium);
+                return medium.unionmember == nint.Zero ? [] : ReadDropHandle(medium.unionmember);
+            }
+            catch (COMException)
+            {
+                return [];
+            }
+            finally
+            {
+                if (medium.unionmember != nint.Zero || medium.pUnkForRelease is not null)
+                {
+                    ReleaseStgMedium(ref medium);
+                }
+            }
+        }
+
+        public int DragEnter(IDataObject pDataObj, uint grfKeyState, Win32Point pt, ref uint pdwEffect)
+        {
+            string[] paths = ExtractPaths(pDataObj);
+            _lastDragSupported = paths.Length > 0 && MediaRegistry.HasAnySupportedDrop(paths);
+            pdwEffect = _lastDragSupported && (pdwEffect & DropEffectCopy) != 0 ? DropEffectCopy : DropEffectNone;
+            return 0;
+        }
+
+        public int DragOver(uint grfKeyState, Win32Point pt, ref uint pdwEffect)
+        {
+            pdwEffect = _lastDragSupported && (pdwEffect & DropEffectCopy) != 0 ? DropEffectCopy : DropEffectNone;
+            return 0;
+        }
+
+        public int DragLeave()
+        {
+            _lastDragSupported = false;
+            return 0;
+        }
+
+        public int Drop(IDataObject pDataObj, uint grfKeyState, Win32Point pt, ref uint pdwEffect)
+        {
+            string[] paths = ExtractPaths(pDataObj);
+            bool supported = paths.Length > 0 && MediaRegistry.HasAnySupportedDrop(paths);
+            _lastDragSupported = false;
+            if (supported)
+            {
+                pdwEffect = DropEffectCopy;
+                owner.RaiseFilesDropped(paths);
+            }
+            else
+            {
+                pdwEffect = DropEffectNone;
+            }
+            return 0;
+        }
+    }
+
+    private static string[] ReadDropHandle(nint hDrop)
+    {
+        if (hDrop == nint.Zero)
+        {
+            return [];
+        }
+
+        uint count = DragQueryFileW(hDrop, 0xFFFFFFFF, null, 0);
+        if (count == 0)
+        {
+            return [];
+        }
+
+        List<string> dropped = new((int)Math.Min(count, 256));
+        for (uint i = 0; i < count; i++)
+        {
+            uint len = DragQueryFileW(hDrop, i, null, 0);
+            if (len == 0)
+            {
+                continue;
+            }
+            StringBuilder buffer = new((int)len + 2);
+            if (DragQueryFileW(hDrop, i, buffer, (uint)buffer.Capacity) > 0)
+            {
+                dropped.Add(buffer.ToString());
+            }
+        }
+        return [.. dropped];
+    }
 
     internal void EnsureDropPassthrough()
     {
@@ -103,23 +249,10 @@ internal sealed class VideoSurfaceHost : HwndHost
         }
         else if (msg == WmDropFiles)
         {
-            List<string> dropped = [];
+            string[] dropped;
             try
             {
-                uint count = DragQueryFileW(wParam, 0xFFFFFFFF, null, 0);
-                for (uint i = 0; i < count; i++)
-                {
-                    uint len = DragQueryFileW(wParam, i, null, 0);
-                    if (len == 0)
-                    {
-                        continue;
-                    }
-                    StringBuilder buffer = new((int)len + 2);
-                    if (DragQueryFileW(wParam, i, buffer, (uint)buffer.Capacity) > 0)
-                    {
-                        dropped.Add(buffer.ToString());
-                    }
-                }
+                dropped = ReadDropHandle(wParam);
             }
             finally
             {
@@ -127,9 +260,9 @@ internal sealed class VideoSurfaceHost : HwndHost
             }
 
             handled = true;
-            if (dropped.Count > 0)
+            if (dropped.Length > 0)
             {
-                FilesDropped?.Invoke(dropped.ToArray());
+                RaiseFilesDropped(dropped);
             }
             return nint.Zero;
         }
@@ -147,11 +280,19 @@ internal sealed class VideoSurfaceHost : HwndHost
             DragAcceptFiles(ChildHandle, true);
             _ = ChangeWindowMessageFilterEx(ChildHandle, WmDropFiles, MsgFltAllow, nint.Zero);
             _ = ChangeWindowMessageFilterEx(ChildHandle, WmCopyGlobalData, MsgFltAllow, nint.Zero);
+            _oleDropTarget = new VideoSurfaceDropTarget(this);
+            _ = RegisterDragDrop(ChildHandle, _oleDropTarget);
         }
         return new HandleRef(this, ChildHandle);
     }
 
-    protected override void DestroyWindowCore(HandleRef hwnd) => DestroyWindow(hwnd.Handle);
+    protected override void DestroyWindowCore(HandleRef hwnd)
+    {
+        _ = RevokeDragDrop(hwnd.Handle);
+        DragAcceptFiles(hwnd.Handle, false);
+        _oleDropTarget = null;
+        DestroyWindow(hwnd.Handle);
+    }
 
     private delegate bool EnumWindowsProc(nint hWnd, nint lParam);
 
@@ -179,5 +320,11 @@ internal sealed class VideoSurfaceHost : HwndHost
     private static extern void DragFinish(nint hDrop);
 
     [DllImport("ole32")]
+    private static extern int RegisterDragDrop(nint hwnd, IOleDropTarget pDropTarget);
+
+    [DllImport("ole32")]
     private static extern int RevokeDragDrop(nint hwnd);
+
+    [DllImport("ole32")]
+    private static extern void ReleaseStgMedium(ref STGMEDIUM pmedium);
 }

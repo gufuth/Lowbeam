@@ -88,6 +88,8 @@ public partial class MainWindow : Window
     private bool _syncingControls;
     private bool _syncingPlaylistFolders;
     private bool _operationInProgress;
+    private bool _queueNavigationActive;
+    private bool _launchingFromQueue;
     private ToolTip? _openInfoToolTip;
     private CancellationTokenSource? _sceneGenerationCancellation;
     private string? _loadedScenesMediaPath;
@@ -3861,19 +3863,30 @@ public partial class MainWindow : Window
             : null;
     }
 
-    private async Task PlayQueueEntryAsync(StudioQueueEntry entry)
+    private async Task<bool> PlayQueueEntryAsync(StudioQueueEntry entry)
     {
         if (_operationInProgress || !_queue.Contains(entry))
         {
-            return;
+            return false;
         }
 
-        bool opened = await LaunchMediaAsync(entry.MediaPath, entry.SubtitlePath, resumeState: null);
+        bool opened;
+        _launchingFromQueue = true;
+        try
+        {
+            opened = await LaunchMediaAsync(entry.MediaPath, entry.SubtitlePath, resumeState: null);
+        }
+        finally
+        {
+            _launchingFromQueue = false;
+        }
+
         if (!opened)
         {
-            return;
+            return false;
         }
 
+        _queueNavigationActive = true;
         // Played items stay in the list (dimmed with a check); only Remove/Clear delete them.
         entry.IsPlayed = true;
         TryPersistQueue();
@@ -3882,6 +3895,7 @@ public partial class MainWindow : Window
         UpdateQueueUi();
         int position = _queue.IndexOf(entry) + 1;
         ActionStatusText.Text = $"Playing {position} of {_queue.Count} in Up Next";
+        return true;
     }
 
     private int FindCurrentQueueIndex()
@@ -3916,7 +3930,7 @@ public partial class MainWindow : Window
         }
 
         int curQueueIdx = FindCurrentQueueIndex();
-        if (curQueueIdx >= 0 && _queue.Count > 1)
+        if ((_queueNavigationActive || preferQueue) && curQueueIdx >= 0 && _queue.Count > 1)
         {
             int nextIdx = (curQueueIdx + 1) % _queue.Count;
             if (nextIdx == 0)
@@ -3988,7 +4002,7 @@ public partial class MainWindow : Window
         }
 
         int curQueueIdx = FindCurrentQueueIndex();
-        if (curQueueIdx >= 0 && _queue.Count > 1)
+        if (_queueNavigationActive && curQueueIdx >= 0 && _queue.Count > 1)
         {
             int prevIdx = (curQueueIdx - 1 + _queue.Count) % _queue.Count;
             await PlayQueueEntryAsync(_queue[prevIdx]);
@@ -4225,10 +4239,23 @@ public partial class MainWindow : Window
         await FormPlaylistAndPlayAsync(playable, openDrawer: !_fullscreen);
     }
 
+    private void OpenQueueDrawer()
+    {
+        CloseLibrary();
+        CloseHistory();
+        CloseScenes();
+        CloseTranscript();
+        CloseSettings();
+        WatchInspectorPanel.Visibility = Visibility.Collapsed;
+        PicturesInspectorPanel.Visibility = Visibility.Collapsed;
+        SoundInspectorPanel.Visibility = Visibility.Collapsed;
+        QueueCard.Visibility = Visibility.Visible;
+        SetDrawerOpen(true);
+    }
+
     private async Task FormPlaylistAndPlayAsync(IReadOnlyList<string> playablePaths, bool openDrawer)
     {
-        _queue.Clear();
-        _queueUndo.Clear();
+        List<StudioQueueEntry> newEntries = [];
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
         foreach (string raw in playablePaths)
         {
@@ -4241,31 +4268,62 @@ public partial class MainWindow : Window
             {
                 continue;
             }
-            _queue.Add(QueueStateStore.CreateEntry(fullPath, FindSidecarSubtitle(fullPath)));
+            newEntries.Add(QueueStateStore.CreateEntry(fullPath, FindSidecarSubtitle(fullPath)));
+        }
+
+        if (newEntries.Count == 0)
+        {
+            return;
+        }
+
+        for (int wait = 0; wait < 40 && _operationInProgress && !_closing; wait++)
+        {
+            await Task.Delay(50);
+        }
+
+        if (_closing)
+        {
+            return;
+        }
+
+        if (_operationInProgress)
+        {
+            ActionStatusText.Text = "Busy opening another file — drop again in a moment.";
+            return;
+        }
+
+        _queue.Clear();
+        _queueUndo.Clear();
+        foreach (StudioQueueEntry entry in newEntries)
+        {
+            _queue.Add(entry);
         }
 
         TryPersistQueue();
         UpdateQueueUi();
 
+        bool started = await PlayQueueEntryAsync(_queue[0]);
+
         if (openDrawer && QueueCard.Visibility != Visibility.Visible)
         {
-            CloseLibrary();
-            CloseHistory();
-            CloseScenes();
-            CloseTranscript();
-            CloseSettings();
-            WatchInspectorPanel.Visibility = Visibility.Collapsed;
-            PicturesInspectorPanel.Visibility = Visibility.Collapsed;
-            SoundInspectorPanel.Visibility = Visibility.Collapsed;
-            QueueCard.Visibility = Visibility.Visible;
-            SetDrawerOpen(true);
+            OpenQueueDrawer();
         }
 
         if (_queue.Count > 0)
         {
-            await PlayQueueEntryAsync(_queue[0]);
+            QueueList.SelectedItem = _queue[0];
+            QueueList.ScrollIntoView(_queue[0]);
+        }
+
+        if (started)
+        {
             ActionStatusText.Text = $"Playlist formed: playing 1 of {_queue.Count} (rest in Up Next)";
             ShowToast($"Playlist ready: {_queue.Count} files in Up Next", null);
+        }
+        else
+        {
+            ActionStatusText.Text = $"Added {_queue.Count} files to Up Next, but the first file could not be opened.";
+            ShowToast($"Added {_queue.Count} files to Up Next (first file failed to open)", null);
         }
     }
 
@@ -4340,6 +4398,7 @@ public partial class MainWindow : Window
                 TryPersistQueue();
                 UpdateQueueUi();
             }
+            _queueNavigationActive = _queue.Count > 1;
             ActionStatusText.Text = playable.Count > 1
                 ? $"Playing 1 of {playable.Count} selected files (rest in Up Next)."
                 : $"Playing {Path.GetFileName(playable[0])}.";
@@ -4522,22 +4581,12 @@ public partial class MainWindow : Window
             e.Handled = true;
             await NavigateNextMediaAsync(preferQueue: false);
         }
-        else if (!control && !shift && e.Key == Key.PageDown &&
-            Keyboard.FocusedElement is not TextBox &&
-            CommandPaletteOverlay.Visibility != Visibility.Visible &&
-            LibraryOverlay.Visibility != Visibility.Visible &&
-            HistoryOverlay.Visibility != Visibility.Visible &&
-            SettingsOverlay.Visibility != Visibility.Visible)
+        else if (!control && !shift && e.Key == Key.PageDown && !ShouldSuppressPageMediaNav())
         {
             e.Handled = true;
             await NavigateNextMediaAsync(preferQueue: false);
         }
-        else if (!control && !shift && e.Key == Key.PageUp &&
-            Keyboard.FocusedElement is not TextBox &&
-            CommandPaletteOverlay.Visibility != Visibility.Visible &&
-            LibraryOverlay.Visibility != Visibility.Visible &&
-            HistoryOverlay.Visibility != Visibility.Visible &&
-            SettingsOverlay.Visibility != Visibility.Visible)
+        else if (!control && !shift && e.Key == Key.PageUp && !ShouldSuppressPageMediaNav())
         {
             e.Handled = true;
             await NavigatePreviousMediaAsync(alwaysStepPrevious: true);
@@ -4606,6 +4655,33 @@ public partial class MainWindow : Window
             e.Handled = true;
             RemoveBookmarkButton_Click(BookmarkActionsButton, new RoutedEventArgs());
         }
+    }
+
+    private bool ShouldSuppressPageMediaNav()
+    {
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt) ||
+            CommandPaletteOverlay.Visibility == Visibility.Visible ||
+            LibraryOverlay.Visibility == Visibility.Visible ||
+            HistoryOverlay.Visibility == Visibility.Visible ||
+            TranscriptOverlay.Visibility == Visibility.Visible ||
+            ScenesOverlay.Visibility == Visibility.Visible ||
+            SettingsOverlay.Visibility == Visibility.Visible)
+        {
+            return true;
+        }
+
+        DependencyObject? cur = Keyboard.FocusedElement as DependencyObject;
+        while (cur is not null)
+        {
+            if (cur is System.Windows.Controls.Primitives.TextBoxBase or
+                System.Windows.Controls.Primitives.Selector or
+                ListBoxItem or ComboBoxItem or Slider)
+            {
+                return true;
+            }
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return false;
     }
 
     private void InfoButton_Click(object sender, RoutedEventArgs e)

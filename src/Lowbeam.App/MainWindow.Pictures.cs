@@ -208,6 +208,10 @@ public partial class MainWindow
                 }
             }
         }
+        else if (forceReload && preserveCurrentSequence && _pictureSequence.Count > 0)
+        {
+            // Keep the active explicit or folder sequence intact and rebuild the thumbnail window.
+        }
         else if (hasExplicit)
         {
             _pictureSequence = explicitSelection!
@@ -887,7 +891,7 @@ public partial class MainWindow
             enc.Frames.Add(BitmapFrame.Create(finalImg));
             enc.Save(fs);
             RememberCopy(target, "Edited photo");
-            LoadPictureFilmstrip(path, forceReload: true);
+            RefreshPictureFilmstripAfterOutput(path, target);
             ShowToast($"Saved copy: {Path.GetFileName(target)}", target);
         }
         catch (Exception ex)
@@ -1286,7 +1290,7 @@ public partial class MainWindow
                 UpdatePictureMeta();
             }
             RememberCopy(outPath, label);
-            LoadPictureFilmstrip(inputPath, forceReload: true);
+            RefreshPictureFilmstripAfterOutput(inputPath, outPath);
             ShowToast($"Ready: {Path.GetFileName(outPath)}", outPath);
         }
         catch (OperationCanceledException)
@@ -1300,6 +1304,27 @@ public partial class MainWindow
         finally
         {
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
+        }
+    }
+
+    private void RefreshPictureFilmstripAfterOutput(string currentPath, string createdPath)
+    {
+        if (_pictureFilmstripIsExplicit && _pictureSequence.Count > 0)
+        {
+            string createdFull = Path.GetFullPath(createdPath);
+            string curFull = Path.GetFullPath(currentPath);
+            if (File.Exists(createdFull) && !_pictureSequence.Contains(createdFull, StringComparer.OrdinalIgnoreCase))
+            {
+                int curIdx = _pictureSequence.FindIndex(p => string.Equals(p, curFull, StringComparison.OrdinalIgnoreCase));
+                _pictureSequence.Insert(curIdx >= 0 ? curIdx + 1 : _pictureSequence.Count, createdFull);
+            }
+            LoadPictureFilmstrip(curFull, forceReload: true, preserveCurrentSequence: true);
+            UpdatePictureMeta();
+            RefreshPictureNavButtons();
+        }
+        else
+        {
+            LoadPictureFilmstrip(currentPath, forceReload: true, preserveCurrentSequence: false);
         }
     }
 

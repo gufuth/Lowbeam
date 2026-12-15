@@ -221,6 +221,7 @@ public partial class MainWindow
             subtitlePath ??= FindSidecarSubtitle(mediaPath);
             bool mediaChanged = _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true;
             _ownedMediaPath = mediaPath;
+            _queueNavigationActive = _launchingFromQueue;
             _ownedSubtitlePath = subtitlePath;
             _subsGenerated = false;
             if (mediaChanged)

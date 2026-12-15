@@ -2,6 +2,8 @@ using Lowbeam.App;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -292,7 +294,9 @@ internal static class Program
             ("Kandinsky ImageSR 2.0 Pictures Mode wiring and helpers work", KandinskyImageSrPicturesWiringWorks),
             ("Pictures Mode UX upgrade controls and metadata formatter work", PicturesModeUxUpgradeWorks),
             ("Folder navigation and Windows natural sort order work across videos, audio, and images", FolderNavigationAndNaturalSortWork),
-            ("Large photo folders, VideoSurfaceHost drop hook, and transport Next/Prev tooltips work", PicturesExplicitBatchAndLargeFolderNavigationWork)
+            ("Large photo folders, VideoSurfaceHost drop hook, and transport Next/Prev tooltips work", PicturesExplicitBatchAndLargeFolderNavigationWork),
+            ("VideoSurfaceHost accepts real COM OLE CF_HDROP and WM_DROPFILES drops", VideoSurfaceHostAcceptsOleAndWmDropFiles),
+            ("Queue return honesty, PageDown/Up suppression, and dropped photo batch preservation helpers exist", PlayQueueEntryAndPictureBatchPreservationChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3023,4 +3027,178 @@ internal static class Program
             throw new InvalidOperationException(failure.Message, failure);
         }
     });
+
+    private static void VideoSurfaceHostAcceptsOleAndWmDropFiles() => WithTestRoot(root =>
+    {
+        string mp4A = CreateMedia(root, "drop_a.mp4", [1, 2, 3]);
+        string mp4B = CreateMedia(root, "drop_b.mp4", [4, 5, 6]);
+        string txt = CreateMedia(root, "ignore.txt", [7, 8, 9]);
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                VideoSurfaceHost host = new();
+                List<string[]> received = [];
+                host.FilesDropped += paths => received.Add(paths);
+
+                Window w = new()
+                {
+                    Width = 200,
+                    Height = 150,
+                    Left = -20000,
+                    Top = -20000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None,
+                    Content = host
+                };
+                w.Show();
+                try
+                {
+                    Require(host.ChildHandle != nint.Zero, "VideoSurfaceHost failed to create ChildHandle");
+                    nint oleProp = GetPropW(host.ChildHandle, "OleDropTargetInterface");
+                    Require(oleProp != nint.Zero, "RegisterDragDrop did not attach OleDropTargetInterface to ChildHandle");
+                    Require(host.OleDropTarget is not null, "VideoSurfaceHost.OleDropTarget was null");
+
+                    VideoSurfaceHost.IOleDropTarget target = host.OleDropTarget!;
+                    VideoSurfaceHost.Win32Point pt = new() { X = 10, Y = 10 };
+
+                    uint effMp4 = 1u;
+                    var mp4Obj = new CfHdropDataObject([mp4A, mp4B]);
+                    Require(target.DragEnter(mp4Obj, 0, pt, ref effMp4) == 0 && effMp4 == 1u,
+                        "OLE DragEnter rejected valid MP4 drop");
+                    uint dropEff = 1u;
+                    Require(target.Drop(mp4Obj, 0, pt, ref dropEff) == 0 && dropEff == 1u,
+                        "OLE Drop failed for valid MP4 drop");
+                    Require(received.Count == 1 && received[0].SequenceEqual([mp4A, mp4B]),
+                        "OLE Drop did not forward exact MP4 paths");
+
+                    uint effTxt = 1u;
+                    var txtObj = new CfHdropDataObject([txt]);
+                    Require(target.DragEnter(txtObj, 0, pt, ref effTxt) == 0 && effTxt == 0u,
+                        "OLE DragEnter accepted unsupported .txt file");
+                    _ = target.DragLeave();
+
+                    nint hDrop = AllocCfHdrop([mp4A, mp4B]);
+                    _ = SendMessage(host.ChildHandle, 0x0233, hDrop, nint.Zero);
+                    Require(received.Count == 2 && received[1].SequenceEqual([mp4A, mp4B]),
+                        "WM_DROPFILES did not forward exact MP4 paths");
+                }
+                finally
+                {
+                    w.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
+    });
+
+    private static void PlayQueueEntryAndPictureBatchPreservationChecks()
+    {
+        MethodInfo? playQueue = typeof(MainWindow).GetMethod(
+            "PlayQueueEntryAsync",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        Require(playQueue is not null && playQueue.ReturnType == typeof(Task<bool>),
+            "PlayQueueEntryAsync must return Task<bool>");
+
+        Require(typeof(MainWindow).GetMethod(
+            "ShouldSuppressPageMediaNav",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) is not null,
+            "ShouldSuppressPageMediaNav helper missing");
+
+        Require(typeof(MainWindow).GetMethod(
+            "RefreshPictureFilmstripAfterOutput",
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public) is not null,
+            "RefreshPictureFilmstripAfterOutput helper missing");
+
+        Require(typeof(MainWindow).GetField(
+            "_queueNavigationActive",
+            BindingFlags.Instance | BindingFlags.NonPublic) is not null,
+            "_queueNavigationActive state field missing");
+    }
+
+    private sealed class CfHdropDataObject(string[] paths) : System.Runtime.InteropServices.ComTypes.IDataObject
+    {
+        private const short CfHdrop = 15;
+        private const int DV_E_FORMATETC = unchecked((int)0x80040064);
+
+        public int QueryGetData(ref FORMATETC format) =>
+            format.cfFormat == CfHdrop && format.tymed.HasFlag(TYMED.TYMED_HGLOBAL) ? 0 : DV_E_FORMATETC;
+
+        public void GetData(ref FORMATETC format, out STGMEDIUM medium)
+        {
+            if (QueryGetData(ref format) != 0)
+            {
+                throw new COMException("Unsupported format", DV_E_FORMATETC);
+            }
+            medium = new STGMEDIUM
+            {
+                tymed = TYMED.TYMED_HGLOBAL,
+                unionmember = AllocCfHdrop(paths),
+                pUnkForRelease = null
+            };
+        }
+
+        public void GetDataHere(ref FORMATETC format, ref STGMEDIUM medium) => throw new NotImplementedException();
+        public int GetCanonicalFormatEtc(ref FORMATETC formatIn, out FORMATETC formatOut) { formatOut = formatIn; return 1; }
+        public void SetData(ref FORMATETC formatIn, ref STGMEDIUM medium, bool release) => throw new NotImplementedException();
+        public IEnumFORMATETC EnumFormatEtc(DATADIR direction) => throw new NotImplementedException();
+        public int DAdvise(ref FORMATETC pFormatetc, ADVF advf, IAdviseSink adviseSink, out int connection) { connection = 0; return unchecked((int)0x80040003); }
+        public void DUnadvise(int connection) { }
+        public int EnumDAdvise(out IEnumSTATDATA? enumAdvise) { enumAdvise = null; return unchecked((int)0x80040003); }
+    }
+
+    private static nint AllocCfHdrop(string[] paths)
+    {
+        string payload = string.Join('\0', paths) + "\0\0";
+        byte[] strBytes = Encoding.Unicode.GetBytes(payload);
+        const int headerSize = 20; // sizeof(DROPFILES)
+        nint hGlobal = GlobalAlloc(0x0042, (nuint)(headerSize + strBytes.Length));
+        if (hGlobal == nint.Zero)
+        {
+            throw new OutOfMemoryException("GlobalAlloc failed");
+        }
+        nint ptr = GlobalLock(hGlobal);
+        try
+        {
+            Marshal.WriteInt32(ptr, 0, headerSize); // pFiles
+            Marshal.WriteInt32(ptr, 4, 0);          // pt.x
+            Marshal.WriteInt32(ptr, 8, 0);          // pt.y
+            Marshal.WriteInt32(ptr, 12, 0);         // fNC
+            Marshal.WriteInt32(ptr, 16, 1);         // fWide = TRUE
+            Marshal.Copy(strBytes, 0, ptr + headerSize, strBytes.Length);
+        }
+        finally
+        {
+            _ = GlobalUnlock(hGlobal);
+        }
+        return hGlobal;
+    }
+
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern nint GetPropW(nint hWnd, string lpString);
+
+    [DllImport("user32")]
+    private static extern nint SendMessage(nint hWnd, int msg, nint wParam, nint lParam);
+
+    [DllImport("kernel32")]
+    private static extern nint GlobalAlloc(uint uFlags, nuint dwBytes);
+
+    [DllImport("kernel32")]
+    private static extern nint GlobalLock(nint hMem);
+
+    [DllImport("kernel32")]
+    private static extern bool GlobalUnlock(nint hMem);
 }
