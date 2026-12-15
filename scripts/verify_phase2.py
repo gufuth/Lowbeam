@@ -11,14 +11,15 @@ import soundfile as sf
 
 TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
-AUDIO_PY = r"c:\Users\ianrl\Code\Lowbeam\.venv-audio\Scripts\python.exe"
-AUDIO_SEP = r"c:\Users\ianrl\Code\Lowbeam\python\audio_separate.py"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+AUDIO_PY = os.path.join(ROOT, ".venv-audio", "Scripts", "python.exe")
+AUDIO_SEP = os.path.join(ROOT, "python", "audio_separate.py")
 DEEPFILTER = os.path.join(TOOLS_ROOT, "deepfilter", "deep-filter.exe")
 WHISPER_DIR = os.path.join(TOOLS_ROOT, "whispercpp")
 FW_PY = os.path.join(TOOLS_ROOT, "fasterwhisper_venv", "Scripts", "python.exe")
 FW_MODELS = os.path.join(TOOLS_ROOT, "fasterwhisper_models")
-LLAMA_SERVER = r"C:\Users\ianrl\.lmstudio\extensions\backends\llama.cpp-win-x86_64-nvidia-cuda12-avx2-2.83.0\llama-server.exe"
-GEMMA_GGUF = r"C:\Users\ianrl\.lmstudio\models\lmstudio-community\gemma-4-12B-it-QAT-GGUF\gemma-4-12B-it-QAT-Q4_0.gguf"
+LLAMA_SERVER = os.path.join(os.path.expanduser("~"), ".lmstudio", "extensions", "backends", "llama.cpp-win-x86_64-nvidia-cuda12-avx2-2.83.0", "llama-server.exe")
+GEMMA_GGUF = os.path.join(os.path.expanduser("~"), ".lmstudio", "models", "lmstudio-community", "gemma-4-12B-it-QAT-GGUF", "gemma-4-12B-it-QAT-Q4_0.gguf")
 
 
 def synth_tts(text: str, out_wav: str, lang_hint: str = "") -> bool:

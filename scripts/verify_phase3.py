@@ -6,12 +6,13 @@ import cv2
 import numpy as np
 from PIL import Image
 
-VISION_PY = r"c:\Users\ianrl\Code\Lowbeam\.venv-vision\Scripts\python.exe"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VISION_PY = os.path.join(ROOT, ".venv-vision", "Scripts", "python.exe")
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
-DARKIR_FAST = r"c:\Users\ianrl\Code\Lowbeam\python\darkir_fast.py"
-BIREFNET = r"c:\Users\ianrl\Code\Lowbeam\python\birefnet_cutout.py"
-LAMA = r"c:\Users\ianrl\Code\Lowbeam\python\lama_inpaint.py"
-RESTORMER = r"C:\Users\ianrl\Desktop\PROJECT ZERO\tools\enhance_wrappers\restormer.py"
+DARKIR_FAST = os.path.join(ROOT, "python", "darkir_fast.py")
+BIREFNET = os.path.join(ROOT, "python", "birefnet_cutout.py")
+LAMA = os.path.join(ROOT, "python", "lama_inpaint.py")
+RESTORMER = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "enhance_wrappers", "restormer.py")
 
 
 def main() -> int:

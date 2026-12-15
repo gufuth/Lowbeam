@@ -10,7 +10,7 @@
 - `dotnet build Lowbeam.slnx -c Release --nologo`: **0 warnings, 0 errors**.
 - `Lowbeam.AcceptanceTests` (`-c Release`): **`68/68` acceptance checks passed** (`0` failures).
 - **Live `scripts/verify_phase6_deployed.py` (exit `0`):**
-  - Start Menu shortcut -> `C:\Users\ianrl\AppData\Local\Programs\Lowbeam\Lowbeam.App.exe` PASS (`Lowbeam_v1_backup` preserved).
+  - Start Menu shortcut -> `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe` PASS (`Lowbeam_v1_backup` preserved).
   - Deployed **Watch Mode (MP4)**: `1280x800` & `900x620` responsive PASS.
   - Deployed **Pictures Mode (PNG)**: `1280x800` & `900x620` responsive PASS.
   - Deployed **Sound Mode (WAV)**: `1280x800` & `900x620` responsive PASS.

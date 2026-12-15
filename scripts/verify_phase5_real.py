@@ -11,7 +11,7 @@ import tempfile
 import time
 import urllib.request
 
-ROOT = r"c:\Users\ianrl\Code\Lowbeam"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VISION_PY = os.path.join(ROOT, ".venv-vision", "Scripts", "python.exe")
 AUDIO_PY = os.path.join(ROOT, ".venv-audio", "Scripts", "python.exe")
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
