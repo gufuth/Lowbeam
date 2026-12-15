@@ -4,7 +4,7 @@
 
 Date: 2026-11-05
 
-Status: Accepted baseline
+Status: Superseded by D-008 (Lowbeam v2)
 
 PotPlayer performs playback. The workbench and controller may coordinate supported actions, but the project will not embed the player through window reparenting, capture it into a browser player, inject code, or silently substitute a different playback engine.
 
@@ -28,7 +28,7 @@ The first executable is a bounded, read-only discovery probe. Playback commands,
 
 Date: 2026-11-05
 
-Status: Accepted
+Status: Superseded by D-008 (Lowbeam v2)
 
 The installed PotPlayer skin may be used as a local compatibility reference and local-only transformation proof. Its source and generated derivative remain ignored. Production artwork must be independently created, and commercial use or redistribution requires the appropriate Kakao permission.
 
@@ -44,7 +44,7 @@ Register only Lowbeam-owned per-user Open with capabilities for formats that hav
 
 Date: 2026-11-07
 
-Status: Accepted
+Status: Superseded by D-008 (Lowbeam v2)
 
 PotPlayer's owner-drawn viewer is enumerated by the desktop bridge but rejected by its owner validator even when both reported owner strings are identical. Lowbeam may therefore enumerate only the exact admitted private PID, require the `PotPlayer64` class and same executable/start identity, foreground-verify the target, and send a small whitelisted input set with bounded readback. Standard owned Preferences controls may be inventoried and operated by their real class/title/state. Reparenting, injection, global hooks, guessed command IDs and coordinate-based embedding remain prohibited.
 
@@ -52,7 +52,15 @@ PotPlayer's owner-drawn viewer is enumerated by the desktop bridge but rejected 
 
 Date: 2026-11-07
 
-Status: Accepted
+Status: Superseded by D-008 (Lowbeam v2)
 
 Use the private PotPlayer skin engine for title, transport, timeline and popup identity. At the current 150% display scale, render versioned independent SVG artwork at 144 DPI and remap bitmap-source coordinates while retaining logical geometry. Supply `CustomPopupMenuDef`/`CustomPopupMenuAlt` materials so the real native menu carries Lowbeam identity. Do not replace menus or playback with fake WPF/browser overlays, reparenting, window capture or coordinate-positioned facsimiles.
+
+## D-008 Switch playback engine to native libmpv (Lowbeam v2)
+
+Date: 2026-11-30
+
+Status: Accepted
+
+Lowbeam v2 replaced PotPlayer with native `libmpv` (`libmpv-2.dll`) inside the `.NET 10` WPF shell across Watch, Pictures, and Sound modes. No proprietary PotPlayer binaries or skin assets are shipped in this repository. All core AI features run locally on demand with `0 MB` idle compute VRAM; optional Gemini transcription scripts (`GeminiApiKeyStore.cs`, `gemini_transcribe.py`) are unused unless a user supplies their own key.
 

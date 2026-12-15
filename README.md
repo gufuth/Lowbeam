@@ -1,6 +1,6 @@
 # Lowbeam v2
 
-Personal, 100% local, zero-cloud-API Windows 11 media station combining **Watch** (video), **Pictures** (images), and **Sound** (audio), powered by `libmpv`, `.NET 10` WPF, FFmpeg, and on-demand CUDA AI workers.
+Local-first Windows 11 media station combining **Watch** (video), **Pictures** (images), and **Sound** (audio), powered by `libmpv`, `.NET 10` WPF, FFmpeg, and on-demand local CUDA AI workers (zero idle VRAM; an optional user-configured Gemini transcription helper is included but disabled by default).
 
 ## Build
 ```powershell

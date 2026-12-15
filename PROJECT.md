@@ -1,6 +1,6 @@
 # Lowbeam v2 — Project Overview & Roadmap
 
-Lowbeam v2 is a clean rebuild of Lowbeam as a 100% local, zero-cloud-API Windows 11 daily-driver media station (`Watch · Pictures · Sound`) on `libmpv` + `.NET 10` WPF + on-demand CUDA Python workers.
+Lowbeam v2 is a clean rebuild of Lowbeam as a local-first Windows 11 daily-driver media station (`Watch · Pictures · Sound`) on `libmpv` + `.NET 10` WPF + on-demand CUDA Python workers (all core playback and AI tools run locally with zero idle VRAM; optional cloud transcription helper disabled by default).
 
 ## Target Hardware
 - Windows 11 Pro (x64)
