@@ -1,6 +1,18 @@
 # Lowbeam v2 — Operational Status
 
-## Current Phase
+## Current Status (Deployed & Verified — `87/87`)
+- **Current Deployed State:** Phase 6 Cutover Complete + Post-Phase-6 Daily-Driver & AI Upgrades (`dc5f096` and prior commits on `main`, deployed to `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe`).
+- **Automated Checks:**
+  - `dotnet build Lowbeam.slnx -c Release`: **0 warnings, 0 errors**.
+  - `Lowbeam.AcceptanceTests.exe`: **`87/87` acceptance checks passed** (`0` failures).
+  - `scripts/verify_phase6_deployed.py`: **ALL PHASE 6 DEPLOYED CHECKS PASSED**, **`0 MB` idle GPU VRAM**.
+- **Post-Phase-6 Shipped Upgrades:**
+  - **Subtitles & Cloud/Local Transcription:** **Gemini Transcribe 1** (streaming chunked captions with DPAPI-encrypted key store), **Lock Subtitles** protection, persisted engine/stem selections, **Sound Mode** full subtitle/model/lock/transcript parity with Watch Mode, and expanded local **YAMNet SDH sound cues** (`0.45s` burst / `1.2s` sustained gating, `OverSpeech: true`, 5s cooldown, `%LOCALAPPDATA%\Lowbeam\Components\SoundTags`).
+  - **Pictures Mode & Heavy AI Rescue:** **Kandinsky ImageSR 2.0 (Q8_0 GGUF)** local GPU super-resolution (`python/kandinsky_sr.py`) with 1×/2×/4× scales and `0–2 / 3–5 / 6–8` Creativity UI guidance, plus full Pictures Mode UI/UX overhaul (2-tab `Restore & AI` | `Edit & Color` inspector, zoom/pan, `Use as New Base` chaining, transparency checkerboard, `Copy Image`, upgraded Erase brush, preserved dropped photo batches, and full natural-sorted folder browsing).
+  - **Daily-Driver Playback & Playlists:** Unlimited multi-instance support, styled Obsidian dropdowns (`PART_Popup`), fixed Translate to English, real COM OLE `IDropTarget` (`RegisterDragDrop`) + `WM_DROPFILES` drag-and-drop playlists directly over live `libmpv` video, Windows Explorer natural-sort (`StrCmpLogicalW`) folder-sibling Next/Previous navigation (`PageDown`/`PageUp` with list/overlay guards) across videos, audio, and photos.
+  - **Repo Hygiene:** MIT license added, hardcoded user paths removed, docs reconciled (`0f4674e`, `dc5f096`).
+
+## Historical Phase 6 Cutover (Baseline `68/68`)
 - **Phase 6 (Complete, Verified 68/68 & Cutover Deployed):**
   - **`ToolHealthService.cs`:** Now inspects all hydrated 2026 weights (`BiRefNet ONNX`, `LaMa ONNX`, `2xNomosUni_span_multijpg`, `RIFE v4.26`, `Mel-Band RoFormer`, `Resemble`, `Parakeet v3`, `MossFormer2`, `RapidOCR`, `ECAPA`, `ProPainter`, `SigLIP 2`, `DarkIR`) and resolves `whisper-cli.exe` + `ggml-*.bin` across both `Lowbeam` / `PotPlayerStudio\Models` / `tools\whispercpp`.
   - **Windows Integration:** `scripts/deploy_cutover.ps1` creates `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Lowbeam.lnk` and verifies `HKCU Open With` (`Lowbeam.App.exe`) across all 35 extensions while preserving `%LOCALAPPDATA%\Programs\Lowbeam_v1_backup`.
