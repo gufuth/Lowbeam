@@ -2833,8 +2833,12 @@ internal static class Program
         Require(MainWindow.FormatKandinskyCreativityLabel(0) == "0 · Strict", "Level 0 label mismatch");
         Require(MainWindow.FormatKandinskyCreativityLabel(2) == "2 · Safe Faces", "Level 2 label mismatch");
         Require(MainWindow.FormatKandinskyCreativityLabel(4) == "4 · Balanced", "Level 4 label mismatch");
-        Require(MainWindow.FormatKandinskyCreativityLabel(6) == "6 · Rich", "Level 6 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(5) == "5 · Balanced", "Level 5 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityLabel(6) == "6 · Extreme", "Level 6 label mismatch");
         Require(MainWindow.FormatKandinskyCreativityLabel(8) == "8 · Extreme", "Level 8 label mismatch");
+        Require(MainWindow.FormatKandinskyCreativityHint(2).Contains("Most accurate", StringComparison.Ordinal), "Level 2 hint mismatch");
+        Require(MainWindow.FormatKandinskyCreativityHint(4).Contains("Balanced", StringComparison.Ordinal), "Level 4 hint mismatch");
+        Require(MainWindow.FormatKandinskyCreativityHint(7).Contains("bad for real faces", StringComparison.Ordinal), "Level 7 hint mismatch");
 
         Exception? failure = null;
         Thread thread = new(() =>
@@ -2851,6 +2855,7 @@ internal static class Program
                         "PictureKandinskyScale4Radio",
                         "PictureKandinskyCreativitySlider",
                         "PictureKandinskyCreativityText",
+                        "PictureKandinskyCreativityHintText",
                         "PictureKandinskyRunBtn"
                     })
                     {

@@ -1332,16 +1332,33 @@ public partial class MainWindow
     {
         <= 0 => "0 · Strict",
         <= 2 => $"{level} · Safe Faces",
-        <= 4 => $"{level} · Balanced",
-        <= 6 => $"{level} · Rich",
+        <= 5 => $"{level} · Balanced",
         _ => $"{level} · Extreme"
+    };
+
+    internal static string FormatKandinskyCreativityHint(int level) => level switch
+    {
+        <= 2 => "0–2 Strict / Safe Faces: Most accurate to the real person. Hugs the original pixels tightly and avoids inventing new facial features (default: 2).",
+        <= 5 => "3–5 Balanced: Crisper pores, hair, and eyes, with mild liberties if the original face is very blurry.",
+        _ => "6–8 Extreme: Great for clothing, foliage, or architecture, but bad for real faces — it can invent a sharper, different-looking face."
     };
 
     private void PictureKandinskyCreativity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
+        int level = (int)Math.Round(e.NewValue);
         if (PictureKandinskyCreativityText is not null)
         {
-            PictureKandinskyCreativityText.Text = FormatKandinskyCreativityLabel((int)Math.Round(e.NewValue));
+            PictureKandinskyCreativityText.Text = FormatKandinskyCreativityLabel(level);
+            PictureKandinskyCreativityText.Foreground = level >= 6
+                ? new SolidColorBrush(Color.FromRgb(0xF2, 0x9C, 0x6B))
+                : (Brush)FindResource("PrimaryBrush");
+        }
+        if (PictureKandinskyCreativityHintText is not null)
+        {
+            PictureKandinskyCreativityHintText.Text = FormatKandinskyCreativityHint(level);
+            PictureKandinskyCreativityHintText.Foreground = level >= 6
+                ? new SolidColorBrush(Color.FromRgb(0xF2, 0xB8, 0x9B))
+                : (Brush)FindResource("MutedTextBrush");
         }
     }
 }
