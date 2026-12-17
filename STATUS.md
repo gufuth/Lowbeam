@@ -1,11 +1,15 @@
 # Lowbeam v2 — Operational Status
 
-## Current Status (Deployed & Verified — `87/87`)
-- **Current Deployed State:** Phase 6 Cutover Complete + Post-Phase-6 Daily-Driver & AI Upgrades (`dc5f096` and prior commits on `main`, deployed to `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe`).
+## Current Status (Deployed & Verified — `93/93`)
+- **Current Deployed State:** Phase 6 Cutover + FFmpeg 9.1 / `BS-RoFormer 1297` / `Qwen3-ASR 1.7B` / GPU White Balance / `untrunc` Video Repair / `FastDVDnet` & `RealPLKSR` Upgrades (`25db1e2` and prior commits on `main`, deployed to `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe`).
 - **Automated Checks:**
   - `dotnet build Lowbeam.slnx -c Release`: **0 warnings, 0 errors**.
-  - `Lowbeam.AcceptanceTests.exe`: **`87/87` acceptance checks passed** (`0` failures).
+  - `Lowbeam.AcceptanceTests.exe`: **`93/93` acceptance checks passed** (`0` failures).
   - `scripts/verify_phase6_deployed.py`: **ALL PHASE 6 DEPLOYED CHECKS PASSED**, **`0 MB` idle GPU VRAM**.
+- **Latest Shipped Upgrades:**
+  - **FFmpeg 9.1 & Format Sweep:** Upgraded `C:\ffmpeg\bin` to BtbN FFmpeg 9.1 GPL Shared (with `FfmpegRuntimeValidator.cs` SHA-256 pins + `SilenceDetectionService.cs` `-/filter_complex` fix), expanded `MediaRegistry.cs` / `WindowsFileAssociationService.cs` across modern video/audio/RAW/subtitle formats, and synced `ffmpeg-skill` `v4.40.16` + 4 RTX 4070 SUPER patches across Claude Code & Antigravity.
+  - **Purest Vocal Clarity & Subtitles (`BS-RoFormer 1297` + `Qwen3-ASR 1.7B`):** Added `BS-RoFormer Viperx 1297` (12.97 SDR, new default), `Bandit+ DnR` dialogue+FX separation, `Qwen3-ASR 1.7B` + `ForcedAligner-0.6B` in isolated `.venv-qwen`, 14 spoken languages, quiet-speech pre-VAD gain, balanced 5.1 downmix (`0.707*C + 0.5*L + 0.5*R`), 6s bilingual chunking, Gemma English-skip + bilingual preservation, and overhauled Watch Mode `Text` tab (engine/lang pill, inline progress bar, Cancel, scroll preservation).
+  - **Color-Cast Auto-Fix, Video Repair, & No-Ghost Rescue:** Added live GPU white balance (`Shaders/lb_whitebalance.glsl`, `Temp` + `Tint`, bidirectional `Brightness`/`Colour`), 1-click `Auto Fix Color Cast` (`ColorCastAnalyzer.cs`) + FFmpeg export in Watch & Pictures modes, non-destructive `VideoRepairService` + `VideoRepairWindow` (`anthwlock/untrunc` + FFmpeg timestamp/speed/audio repair), `FastDVDnet` 5-frame temporal grain removal (`python/fastdvdnet_denoise.py`), and `2xPublic_realplksr_dysample_layernorm_real.safetensors` (`RealPLKSR`) preferred upscaling with `h264_nvenc` export.
 - **Post-Phase-6 Shipped Upgrades:**
   - **Subtitles & Cloud/Local Transcription:** **Gemini Transcribe 1** (streaming chunked captions with DPAPI-encrypted key store), **Lock Subtitles** protection, persisted engine/stem selections, **Sound Mode** full subtitle/model/lock/transcript parity with Watch Mode, and expanded local **YAMNet SDH sound cues** (`0.45s` burst / `1.2s` sustained gating, `OverSpeech: true`, 5s cooldown, `%LOCALAPPDATA%\Lowbeam\Components\SoundTags`).
   - **Pictures Mode & Heavy AI Rescue:** **Kandinsky ImageSR 2.0 (Q8_0 GGUF)** local GPU super-resolution (`python/kandinsky_sr.py`) with 1×/2×/4× scales and `0–2 / 3–5 / 6–8` Creativity UI guidance, plus full Pictures Mode UI/UX overhaul (2-tab `Restore & AI` | `Edit & Color` inspector, zoom/pan, `Use as New Base` chaining, transparency checkerboard, `Copy Image`, upgraded Erase brush, preserved dropped photo batches, and full natural-sorted folder browsing).
