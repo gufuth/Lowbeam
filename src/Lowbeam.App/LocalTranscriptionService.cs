@@ -170,6 +170,22 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             }
         }
 
+        string effectiveWavePath = wavePath;
+        string? leveledTempWave = null;
+        if (options.RelaxedSpeechFiltering &&
+            File.Exists(LowbeamPaths.AudioPython) &&
+            File.Exists(LowbeamPaths.SpeechPrepScript))
+        {
+            string candidate = Path.Combine(
+                Path.GetDirectoryName(outputSrtPath) ?? Path.GetTempPath(),
+                Path.GetFileNameWithoutExtension(outputSrtPath) + "_leveled.wav");
+            if (await TryPrepareSpeechWaveAsync(wavePath, candidate, quiet: true, cancellationToken))
+            {
+                leveledTempWave = candidate;
+                effectiveWavePath = candidate;
+            }
+        }
+
         string outputPrefix = Path.Combine(
             Path.GetDirectoryName(outputSrtPath) ?? string.Empty,
             Path.GetFileNameWithoutExtension(outputSrtPath));
@@ -186,7 +202,7 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         List<string> arguments =
         [
             "--model", manifest.ModelPath,
-            "--file", wavePath,
+            "--file", effectiveWavePath,
             "--language", options.WhisperLanguage,
             "--output-srt",
             "--output-file", outputPrefix,
@@ -261,6 +277,10 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         finally
         {
             GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+            if (leveledTempWave is not null)
+            {
+                try { File.Delete(leveledTempWave); } catch { }
+            }
         }
 
         string stderr = await standardError;
@@ -275,6 +295,51 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             throw new InvalidDataException(string.IsNullOrWhiteSpace(detail)
                 ? "The admitted local transcription worker did not produce timed text."
                 : $"Local transcription failed: {detail}");
+        }
+    }
+
+    private static async Task<bool> TryPrepareSpeechWaveAsync(
+        string inputWave,
+        string outputWave,
+        bool quiet,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.AudioPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.SpeechPrepScript) ?? LowbeamPaths.RepoRoot
+            };
+            psi.ArgumentList.Add(LowbeamPaths.SpeechPrepScript);
+            psi.ArgumentList.Add("--input");
+            psi.ArgumentList.Add(inputWave);
+            psi.ArgumentList.Add("--output");
+            psi.ArgumentList.Add(outputWave);
+            if (quiet)
+            {
+                psi.ArgumentList.Add("--quiet");
+            }
+            using Process p = new() { StartInfo = psi };
+            if (!p.Start())
+            {
+                return false;
+            }
+            LowerPriority(p);
+            await p.WaitForExitAsync(cancellationToken);
+            return p.ExitCode == 0 && File.Exists(outputWave) && new FileInfo(outputWave).Length > 44;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return false;
         }
     }
 
@@ -552,7 +617,8 @@ internal sealed class LocalTranscriptionService
         CancellationToken cancellationToken = default,
         Action<string>? onPartial = null,
         long startMilliseconds = 0,
-        bool refresh = false)
+        bool refresh = false,
+        bool useCache = true)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_ffmpeg.Ready)
@@ -576,18 +642,23 @@ internal sealed class LocalTranscriptionService
             throw new FileNotFoundException("The media selected for transcription was not found.", fullMediaPath);
         }
 
+        string jobId = Guid.NewGuid().ToString("N");
         string cacheKey = CreateCacheKey(media, options);
         string cacheDirectory = Path.Combine(_cacheRoot, "Cache", cacheKey);
-        string transcriptPath = Path.Combine(cacheDirectory, "transcript.srt");
+        string transcriptPath = useCache
+            ? Path.Combine(cacheDirectory, "transcript.srt")
+            : Path.Combine(_cacheRoot, "Session", jobId + ".srt");
         string manifestPath = Path.Combine(cacheDirectory, "transcript.json");
-        TranscriptionCacheManifest? cached = refresh ? null : TryReadCache(manifestPath, transcriptPath, media, options);
-        if (cached is not null)
+        if (useCache && !refresh)
         {
-            progress?.Report(new("ready", 1, "Verified local transcript cache reused"));
-            return ToResult(transcriptPath, fromCache: true, options.Language);
+            TranscriptionCacheManifest? cached = TryReadCache(manifestPath, transcriptPath, media, options);
+            if (cached is not null)
+            {
+                progress?.Report(new("ready", 1, "Verified local transcript cache reused"));
+                return ToResult(transcriptPath, fromCache: true, options);
+            }
         }
 
-        string jobId = Guid.NewGuid().ToString("N");
         string jobDirectory = Path.Combine(_cacheRoot, "Jobs", jobId);
         string wavePath = Path.Combine(jobDirectory, "audio.wav");
         string workerOutputPath = Path.Combine(jobDirectory, "transcript.srt");
@@ -638,11 +709,15 @@ internal sealed class LocalTranscriptionService
             {
                 cacheKey = CreateCacheKey(media, cacheOptions);
                 cacheDirectory = Path.Combine(_cacheRoot, "Cache", cacheKey);
-                transcriptPath = Path.Combine(cacheDirectory, "transcript.srt");
+                if (useCache)
+                {
+                    transcriptPath = Path.Combine(cacheDirectory, "transcript.srt");
+                }
                 manifestPath = Path.Combine(cacheDirectory, "transcript.json");
             }
 
             string livePath = Path.Combine(_cacheRoot, "Live", cacheKey + ".srt");
+            TryDeleteFile(livePath);
             int failedStretches = 0;
             bool transcribed = false;
             bool usedParakeet = false;
@@ -774,39 +849,45 @@ internal sealed class LocalTranscriptionService
                 throw new InvalidDataException("The local transcription worker did not produce SRT timed text.");
             }
 
-            Directory.CreateDirectory(cacheDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(transcriptPath)!);
             if (!string.IsNullOrWhiteSpace(savedNativeSrt))
             {
-                WriteTextAtomically(Path.Combine(cacheDirectory, "native.srt"), savedNativeSrt);
+                string nativeOut = useCache
+                    ? Path.Combine(cacheDirectory, "native.srt")
+                    : Path.Combine(Path.GetDirectoryName(transcriptPath)!, jobId + ".native.srt");
+                WriteTextAtomically(nativeOut, savedNativeSrt);
             }
             string temporaryTranscriptPath = transcriptPath + $".tmp.{jobId}";
             File.Copy(workerOutputPath, temporaryTranscriptPath, overwrite: true);
             File.Move(temporaryTranscriptPath, transcriptPath, overwrite: true);
 
-            FileInfo output = new(transcriptPath);
-            TranscriptionCacheManifest cacheManifest = new(
-                SchemaVersion,
-                fullMediaPath,
-                media.Length,
-                media.LastWriteTimeUtc.Ticks,
-                _manifest.EngineId,
-                _manifest.EngineVersion,
-                _manifest.ModelName,
-                _manifest.ModelSha256,
-                options.LanguageCode,
-                options.RelaxedSpeechFiltering,
-                output.Length,
-                HashFile(transcriptPath),
-                DateTimeOffset.UtcNow);
-            if (failedStretches == 0)
+            if (useCache)
             {
-                WriteManifestAtomically(manifestPath, cacheManifest);
-            }
-            else
-            {
-                // A stretch of the film could not be heard even after a second try. Show what we have,
-                // but do not remember it as finished: the next run starts that stretch over.
-                TryDeleteFile(manifestPath);
+                FileInfo output = new(transcriptPath);
+                TranscriptionCacheManifest cacheManifest = new(
+                    SchemaVersion,
+                    fullMediaPath,
+                    media.Length,
+                    media.LastWriteTimeUtc.Ticks,
+                    _manifest.EngineId,
+                    _manifest.EngineVersion,
+                    _manifest.ModelName,
+                    _manifest.ModelSha256,
+                    options.LanguageCode,
+                    options.RelaxedSpeechFiltering,
+                    output.Length,
+                    HashFile(transcriptPath),
+                    DateTimeOffset.UtcNow);
+                if (failedStretches == 0)
+                {
+                    WriteManifestAtomically(manifestPath, cacheManifest);
+                }
+                else
+                {
+                    // A stretch of the film could not be heard even after a second try. Show what we have,
+                    // but do not remember it as finished: the next run starts that stretch over.
+                    TryDeleteFile(manifestPath);
+                }
             }
 
             if (onPartial is not null)
@@ -819,7 +900,7 @@ internal sealed class LocalTranscriptionService
             }
 
             progress?.Report(new("ready", 1, translationWarning ?? "Local transcript ready"));
-            return ToResult(transcriptPath, fromCache: false, options.Language) with { Warning = translationWarning };
+            return ToResult(transcriptPath, fromCache: false, options) with { Warning = translationWarning };
         }
         finally
         {
@@ -2171,16 +2252,33 @@ internal sealed class LocalTranscriptionService
         }
     }
 
+    internal static void CleanupSessionFiles(string cacheRoot)
+    {
+        TryDeleteDirectory(Path.Combine(cacheRoot, "Session"));
+        TryDeleteDirectory(Path.Combine(cacheRoot, "Live"));
+    }
+
     private LocalTranscriptionResult ToResult(
         string transcriptPath,
         bool fromCache,
-        LocalTranscriptionLanguage language) => new(
-        TimedTextService.Load(transcriptPath),
-        fromCache,
-        _manifest.EngineId,
-        _manifest.EngineVersion,
-        _manifest.ModelName,
-        language);
+        LocalTranscriptionOptions options)
+    {
+        (string engineId, string modelName) = options.EffectiveEngine switch
+        {
+            LocalTranscriptionEngine.GeminiTranscribe1 => ("gemini-transcribe-1", "Gemini Transcribe 1"),
+            LocalTranscriptionEngine.Qwen3Asr => ("qwen3-asr-1.7b", "Qwen3-ASR 1.7B"),
+            LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => ("faster-whisper-large-v3", "Whisper Large-v3"),
+            LocalTranscriptionEngine.ParakeetV3 => ("parakeet-v3", "Parakeet v3"),
+            _ => (_manifest.EngineId, _manifest.ModelName)
+        };
+        return new(
+            TimedTextService.Load(transcriptPath),
+            fromCache,
+            engineId,
+            _manifest.EngineVersion,
+            modelName,
+            options.Language);
+    }
 
     internal string CreateCacheKey(FileInfo media, LocalTranscriptionOptions options)
     {

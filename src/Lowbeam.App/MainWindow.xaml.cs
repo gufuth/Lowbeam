@@ -126,6 +126,10 @@ public partial class MainWindow : Window
         bool openHistoryOnStartup = false)
     {
         InitializeComponent();
+        LocalTranscriptionService.CleanupSessionFiles(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Lowbeam",
+            "Transcription"));
         InitModeShell();
         IgnoreMusicBox.IsChecked = _subsIgnoreMusic;
         InitJobsTray();
@@ -1406,7 +1410,8 @@ public partial class MainWindow : Window
                         }
                     });
                 },
-                startMilliseconds: startAt);
+                startMilliseconds: startAt,
+                useCache: false);
             if (_ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true)
             {
                 TranscriptStatusText.Text = "Transcript finished, but the active video changed, so it was not attached.";

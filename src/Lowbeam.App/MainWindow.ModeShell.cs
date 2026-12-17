@@ -633,7 +633,7 @@ public partial class MainWindow
             {
                 foreach (Button? btn in new[] { WatchLockSubsButton, SoundLockSubsButton })
                 {
-                    if (btn is not null) { btn.Content = "Lock current"; btn.IsEnabled = false; }
+                    if (btn is not null) { btn.Content = "Save subtitles"; btn.IsEnabled = false; }
                 }
                 foreach (Grid? row in new[] { WatchUseLockedRow, SoundUseLockedRow })
                 {
@@ -649,7 +649,7 @@ public partial class MainWindow
                 if (btn is not null)
                 {
                     btn.IsEnabled = state.Exists || hasActiveSubs;
-                    btn.Content = state.Exists ? "Unlock" : "Lock current";
+                    btn.Content = state.Exists ? "Delete saved" : "Save subtitles";
                 }
             }
             foreach (Grid? row in new[] { WatchUseLockedRow, SoundUseLockedRow })
@@ -660,7 +660,7 @@ public partial class MainWindow
             {
                 if (toggle is not null) { toggle.IsChecked = state.UseLocked; }
             }
-            string labelText = state.Exists ? $"Use locked ({state.Label})" : "Use locked subtitles";
+            string labelText = state.Exists ? $"Use saved ({state.Label})" : "Use saved subtitles";
             foreach (TextBlock? lbl in new[] { WatchLockedLabelText, SoundLockedLabelText })
             {
                 if (lbl is not null) { lbl.Text = labelText; }
@@ -685,7 +685,7 @@ public partial class MainWindow
         {
             LockedTranscriptStore.Unlock(media);
             RefreshLockedSubtitlesUi();
-            ShowToast("Unlocked subtitles for this video.", null);
+            ShowToast("Deleted saved subtitles for this video.", null);
             return;
         }
 
@@ -712,7 +712,7 @@ public partial class MainWindow
         }
         LockedTranscriptStore.Lock(media, activeSrt, engineLabel);
         RefreshLockedSubtitlesUi();
-        ShowToast("Subtitles locked in! They won't be overwritten or re-billed.", null);
+        ShowToast("Subtitles saved for this video! They'll load automatically next time.", null);
     }
 
     private void WatchUseLockedToggle_Click(object sender, RoutedEventArgs e)
@@ -752,13 +752,13 @@ public partial class MainWindow
             _subsGenerated = true;
             _engine?.ReloadSubtitle(state.SrtPath);
             LoadTranscriptDocument(state.SrtPath, media, announce: false);
-            ActionStatusText.Text = "Using locked subtitles.";
+            ActionStatusText.Text = "Using saved subtitles.";
         }
         else
         {
             _ownedSubtitlePath = null;
             _subsGenerated = false;
-            RegenerateSubtitles("Locked subtitles paused — using active subtitle engine…");
+            RegenerateSubtitles("Saved subtitles paused — using active subtitle engine…");
         }
     }
 

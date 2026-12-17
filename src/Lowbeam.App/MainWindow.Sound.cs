@@ -329,7 +329,9 @@ public partial class MainWindow
         try
         {
             string? dir = Path.GetDirectoryName(loadedPath);
-            string nativeCandidate = dir is null ? string.Empty : Path.Combine(dir, "native.srt");
+            string stemNative = dir is null ? string.Empty : Path.Combine(dir, Path.GetFileNameWithoutExtension(loadedPath) + ".native.srt");
+            string dirNative = dir is null ? string.Empty : Path.Combine(dir, "native.srt");
+            string nativeCandidate = !string.IsNullOrEmpty(stemNative) && File.Exists(stemNative) ? stemNative : dirNative;
             if (!string.IsNullOrEmpty(nativeCandidate) &&
                 !string.Equals(nativeCandidate, loadedPath, StringComparison.OrdinalIgnoreCase) &&
                 File.Exists(nativeCandidate) &&

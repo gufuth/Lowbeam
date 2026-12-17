@@ -87,11 +87,10 @@ def _split_audio_windows(
     ])
 
     cur_sample = 0
-    prev_non_silent = False
     while cur_sample < total_samples:
         target_end = min(total_samples, cur_sample + int(max_sec * sr))
         keep_start_s = cur_sample / sr
-        slice_start = max(0, cur_sample - overlap_samples) if (cur_sample > 0 and prev_non_silent) else cur_sample
+        slice_start = max(0, cur_sample - overlap_samples) if cur_sample > 0 else cur_sample
 
         if target_end >= total_samples:
             slice_end_s = total_samples / sr
@@ -104,19 +103,16 @@ def _split_audio_windows(
             quiet_rel = int(np.argmin(rms_frames[search_start_frame : search_end_frame + 1]))
             cut_frame = search_start_frame + quiet_rel
             cut_sample = min(total_samples, cut_frame * hop)
-            cut_non_silent = float(rms_frames[cut_frame]) > 0.015
         else:
             cut_sample = target_end
-            cut_non_silent = True
 
         if cut_sample <= cur_sample:
             cut_sample = target_end
 
         keep_end_s = cut_sample / sr
-        slice_end = min(total_samples, cut_sample + overlap_samples) if cut_non_silent else cut_sample
+        slice_end = min(total_samples, cut_sample + overlap_samples)
         windows.append((slice_start / sr, slice_end / sr, keep_start_s, keep_end_s, audio[slice_start:slice_end]))
         cur_sample = cut_sample
-        prev_non_silent = cut_non_silent
 
     return windows
 
@@ -177,11 +173,24 @@ def _cues_from_timestamps(
         if joined:
             cues.append((cue_start, min(win_end_s + 0.5, max(cue_end, cue_start + 0.45)), joined))
 
-    if not cues and text.strip():
-        ks = keep_start_s if keep_start_s is not None else offset_s
-        ke = keep_end_s if keep_end_s is not None else win_end_s
-        cues.append((ks, ke, text.strip()))
     return cues
+
+
+def _dedupe_boundary_cues(cues: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    if len(cues) <= 1:
+        return cues
+    deduped: list[tuple[float, float, str]] = []
+    for st, en, txt in cues:
+        norm = re.sub(r"[^a-z0-9áéíóúüñ]+", "", txt.lower())
+        if deduped and norm:
+            pst, pen, ptxt = deduped[-1]
+            pnorm = re.sub(r"[^a-z0-9áéíóúüñ]+", "", ptxt.lower())
+            if abs(st - pst) < 1.0 and (norm == pnorm or (len(norm) >= 8 and len(pnorm) >= 8 and (norm in pnorm or pnorm in norm))):
+                if len(txt) > len(ptxt):
+                    deduped[-1] = (pst, max(pen, en), txt)
+                continue
+        deduped.append((st, en, txt))
+    return deduped
 
 
 def main() -> int:
@@ -265,7 +274,7 @@ def main() -> int:
                     print("LIVE_UPDATED", flush=True)
                     last_live = now
 
-        final_cues = [c for k in sorted(cues_by_win) for c in cues_by_win[k]]
+        final_cues = _dedupe_boundary_cues([c for k in sorted(cues_by_win) for c in cues_by_win[k]])
         _write_srt(final_cues, args.output)
         if args.live_output and final_cues:
             _write_srt(final_cues, args.live_output)

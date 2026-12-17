@@ -126,6 +126,8 @@ internal static class LowbeamPaths
 
     internal static string WhisperBilingualScript => Path.Combine(PythonScriptsDir, "whisper_bilingual.py");
 
+    internal static string SpeechPrepScript => Path.Combine(PythonScriptsDir, "_speech_prep.py");
+
     internal static string Qwen3AsrScript => Path.Combine(PythonScriptsDir, "qwen3_asr.py");
 
     internal static string GeminiTranscribeScript => Path.Combine(PythonScriptsDir, "gemini_transcribe.py");

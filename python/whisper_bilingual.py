@@ -171,7 +171,7 @@ def _transcribe_chunk(
         condition_on_previous_text=False,
         vad_filter=False,
         no_speech_threshold=0.58 if quiet else 0.52,
-        log_prob_threshold=-1.15 if quiet else -1.0,
+        log_prob_threshold=-1.5 if quiet else -1.2,
         compression_ratio_threshold=2.45,
         repetition_penalty=1.08,
         no_repeat_ngram_size=4,
@@ -213,7 +213,8 @@ def _segments_to_cues(
             continue
 
         words = getattr(seg, "words", None) or []
-        if not words or len(text) <= 74:
+        has_keep = keep_start_sec is not None or keep_end_sec is not None
+        if not words or (len(text) <= 74 and not has_keep):
             s_t = max(base_sec, base_sec + float(seg.start))
             e_t = min(seg_end_sec + 0.25, max(s_t + 0.25, base_sec + float(seg.end)))
             if _in_keep(s_t, e_t):
@@ -249,6 +250,24 @@ def _segments_to_cues(
     return cues
 
 
+def _dedupe_boundary_cues(cues: list[tuple[float, float, str]]) -> list[tuple[float, float, str]]:
+    if len(cues) <= 1:
+        return cues
+    ordered = sorted(cues, key=lambda c: (c[0], c[1]))
+    deduped: list[tuple[float, float, str]] = []
+    for st, en, txt in ordered:
+        norm = re.sub(r"[^a-z0-9áéíóúüñ]+", "", txt.lower())
+        if deduped and norm:
+            pst, pen, ptxt = deduped[-1]
+            pnorm = re.sub(r"[^a-z0-9áéíóúüñ]+", "", ptxt.lower())
+            if abs(st - pst) < 1.0 and (norm == pnorm or (len(norm) >= 8 and len(pnorm) >= 8 and (norm in pnorm or pnorm in norm))):
+                if len(txt) > len(ptxt):
+                    deduped[-1] = (pst, max(pen, en), txt)
+                continue
+        deduped.append((st, en, txt))
+    return deduped
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -267,7 +286,7 @@ def main() -> int:
         return 0
 
     vad_model = load_silero_vad()
-    max_speech_s = 14.0 if args.language == "bilingual_en_es" else (20.0 if args.quiet else 18.0)
+    max_speech_s = 7.0 if args.language == "bilingual_en_es" else (20.0 if args.quiet else 18.0)
     speech_segs = get_speech_timestamps(
         audio,
         vad_model,
@@ -339,14 +358,12 @@ def main() -> int:
         if len(chunk) < int(0.15 * sr):
             continue
 
-        chunk = _speech_prep.level_chunk_for_asr(chunk, args.quiet, sr=sr)
-
         bilingual_prompt = None
         segs, info = _transcribe_chunk(model, chunk, fixed_lang, args.quiet, bilingual_prompt)
         if args.language == "bilingual_en_es":
             det_lang = getattr(info, "language", "")
             det_prob = float(getattr(info, "language_probability", 1.0))
-            if det_lang not in ("en", "es") or det_prob < 0.75:
+            if det_lang not in ("en", "es") or det_prob < 0.85:
                 es_segs, _ = _transcribe_chunk(model, chunk, "es", args.quiet, bilingual_prompt)
                 en_segs, _ = _transcribe_chunk(model, chunk, "en", args.quiet, bilingual_prompt)
                 segs = es_segs if _mean_logprob(es_segs) >= _mean_logprob(en_segs) else en_segs
@@ -366,6 +383,7 @@ def main() -> int:
                 print("LIVE_UPDATED", flush=True)
                 last_live_write = now
 
+    all_cues = _dedupe_boundary_cues(all_cues)
     _write_srt_atomic(args.output, all_cues)
     if args.live_output:
         _write_srt_atomic(args.live_output, all_cues, best_effort=True)

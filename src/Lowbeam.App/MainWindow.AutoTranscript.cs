@@ -327,6 +327,14 @@ public partial class MainWindow
             return;
         }
 
+        if (!force && _subEngine == LocalTranscriptionEngine.GeminiTranscribe1)
+        {
+            string msg = "Gemini Transcribe 1 ready — click Redo / Generate to run, then Save subtitles to keep them.";
+            ActionStatusText.Text = msg;
+            TranscriptStatusText.Text = msg;
+            return;
+        }
+
         CancellationTokenSource cancellation = new();
         _autoTranscriptCancellation = cancellation;
         try
@@ -409,7 +417,8 @@ public partial class MainWindow
                     });
                 },
                 startMilliseconds: startAt,
-                refresh: refresh);
+                refresh: refresh,
+                useCache: false);
             if (cancellation.IsCancellationRequested ||
                 _ownedMediaPath?.Equals(mediaPath, StringComparison.OrdinalIgnoreCase) != true)
             {

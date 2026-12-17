@@ -574,9 +574,9 @@ internal static class EnhanceCopyService
                     string asrVoice = Path.Combine(work, "asr_voice.wav");
                     string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = Path.Combine(work, "voice.wav");
-                    if (forAsr && File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096)
+                    if (forAsr)
                     {
-                        return asrVoice;
+                        return File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096 ? asrVoice : null;
                     }
                     if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)
                     {
@@ -610,7 +610,7 @@ internal static class EnhanceCopyService
         {
             return asrVoice;
         }
-        return MusicOffCachedVoice(media);
+        return null;
     }
 
     internal static string? MusicOffCachedVoice(string media)

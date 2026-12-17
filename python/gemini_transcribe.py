@@ -88,7 +88,11 @@ def extract_words_from_response(data: dict[str, Any]) -> tuple[list[dict[str, An
         if not isinstance(node, dict):
             return
 
-        spk = str(node.get("speaker_tag") or node.get("speaker") or cur_speaker or "")
+        spk_val = (
+            node["speaker_tag"] if "speaker_tag" in node and node["speaker_tag"] is not None
+            else (node["speaker"] if "speaker" in node and node["speaker"] is not None else cur_speaker)
+        )
+        spk = str(spk_val) if spk_val != "" else ""
 
         has_timing = any(k in node for k in ("start_time", "start_offset", "end_time", "end_offset", "timestamp"))
         if has_timing and ("word" in node or "text" in node):
@@ -186,7 +190,7 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
         st, et, text = cues[i]
         next_st = cues[i + 1][0]
         if et > next_st - 0.01:
-            cues[i] = (st, max(st + 0.10, next_st - 0.01), text)
+            cues[i] = (st, max(st + 0.05, min(et, next_st - 0.01)), text)
 
     blocks: list[str] = []
     for idx, (st, et, text) in enumerate(cues, start=1):
@@ -195,13 +199,23 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
 
 
 def _compress_to_mp3(input_path: str, mp3_path: str, ffmpeg_override: str = "", quiet: bool = False) -> float:
+    import soundfile as sf
     ffmpeg = _speech_prep.resolve_ffmpeg(ffmpeg_override)
-    cmd = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn",
-        "-af", _speech_prep.speech_level_filter(quiet=quiet),
-        "-ac", "1", "-ar", "16000", "-b:a", "128k", mp3_path,
-    ]
-    subprocess.run(cmd, check=True)
+    audio = _speech_prep.load_leveled_16k_mono(input_path, quiet=quiet, ffmpeg_override=ffmpeg)
+    tmp_wav = mp3_path + ".prep.wav"
+    try:
+        sf.write(tmp_wav, audio, 16000, subtype="PCM_16")
+        cmd = [
+            ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", tmp_wav, "-vn",
+            "-ac", "1", "-ar", "16000", "-b:a", "128k", mp3_path,
+        ]
+        subprocess.run(cmd, check=True)
+    finally:
+        if os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except OSError:
+                pass
     if os.path.isabs(ffmpeg):
         probe_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
         candidate = os.path.join(os.path.dirname(ffmpeg), probe_name)

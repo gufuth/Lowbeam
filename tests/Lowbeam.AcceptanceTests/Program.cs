@@ -2798,15 +2798,15 @@ internal static class Program
         [
             new(0.5, 1.5, "[Heavy breathing]", true),
             new(2.0, 3.0, "[Heavy breathing]", true),
-            new(2.2, 2.8, "[Slapping / smacking]", true),
-            new(6.2, 7.2, "[Heavy breathing]", true),
-            new(6.5, 7.5, "[Moaning]", true)
+            new(2.2, 2.8, "[Slapping]", true),
+            new(6.8, 7.8, "[Heavy breathing]", true),
+            new(7.1, 8.1, "[Moaning]", true)
         ];
         string merged = SoundEventTagger.MergeIntoSrt(speechSrt, cues);
         TimedTextDocument doc = TimedTextService.ParseSubRipText(merged);
         int breathingCount = doc.Cues.Count(c => c.Text == "[Heavy breathing]");
-        Require(breathingCount == 2, $"Expected 2 [Heavy breathing] cues after 5s SDH cooldown, got {breathingCount}");
-        Require(doc.Cues.Any(c => c.Text == "[Slapping / smacking]"), "Distinct [Slapping / smacking] cue should not be blocked by [Heavy breathing] cooldown");
+        Require(breathingCount == 2, $"Expected 2 [Heavy breathing] cues after 6s SDH cooldown, got {breathingCount}");
+        Require(doc.Cues.Any(c => c.Text == "[Slapping]"), "Distinct [Slapping] cue should not be blocked by [Heavy breathing] cooldown");
         Require(doc.Cues.Any(c => c.Text == "[Moaning]"), "Distinct [Moaning] cue should be preserved");
 
         WithTestRoot(root =>
@@ -3617,66 +3617,118 @@ assert not errs, f'Shader errors: {{errs}}'
         Require(cleaned.Contains("No, no, no!", StringComparison.Ordinal), "SubtitleCleaner dropped natural 3x emphasis");
         Require(!cleaned.Contains("no no no no no", StringComparison.Ordinal), "SubtitleCleaner failed to drop 5x repetition loop");
 
-        // Short phrase-level turns (> 0.75s avg) must not be merged by RegroupWords
+        // Short rapid turns (< 0.45s avg) must not be merged by RegroupWords
         StringBuilder phraseSrt = new();
         for (int i = 0; i < 9; i++)
         {
-            double s = i * 1.1;
+            double s = i * 0.6;
             phraseSrt.AppendLine((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
-            phraseSrt.AppendLine($"00:00:{(int)s:00},{(int)((s % 1) * 1000):000} --> 00:00:{(int)(s + 0.9):00},{(int)(((s + 0.9) % 1) * 1000):000}");
-            phraseSrt.AppendLine($"Turn{i}");
+            phraseSrt.AppendLine($"00:00:{(int)s:00},{(int)((s % 1) * 1000):000} --> 00:00:{(int)(s + 0.35):00},{(int)(((s + 0.35) % 1) * 1000):000}");
+            phraseSrt.AppendLine($"Turn{i} ok");
             phraseSrt.AppendLine();
         }
         string phraseCleaned = SubtitleCleaner.Clean(phraseSrt.ToString());
         int phraseCues = phraseCleaned.Split("-->", StringSplitOptions.None).Length - 1;
-        Require(phraseCues == 9, $"Expected 9 unmerged phrase cues, got {phraseCues}");
+        Require(phraseCues == 9, $"Expected 9 unmerged rapid turns, got {phraseCues}");
+
+        // 1b. MusicOffCachedAsrVoice must never fall back to legacy crushed speech_effects.wav
+        WithTestRoot(root =>
+        {
+            string fakeMedia = CreateMedia(root, "clip.mp4", [1, 2, 3, 4]);
+            string voicesDir = Path.Combine(EnhanceCopyService.MusicOffCacheFolder(fakeMedia), "voices");
+            Directory.CreateDirectory(voicesDir);
+            File.WriteAllBytes(Path.Combine(voicesDir, "speech_effects.wav"), new byte[8192]);
+            File.WriteAllBytes(Path.Combine(voicesDir, "music.wav"), new byte[8192]);
+            Require(EnhanceCopyService.MusicOffCachedAsrVoice(fakeMedia) is null,
+                "MusicOffCachedAsrVoice must return null when asr_voice.wav is absent");
+
+            // 1c. useCache: false never writes to Cache\ and never reuses unapproved runs
+            string txRoot = Path.Combine(root, "tx");
+            string rtRoot = Path.Combine(root, "rt");
+            Directory.CreateDirectory(rtRoot);
+            LocalTranscriptionWorkerManifest manifest = CreateTranscriptionManifest(rtRoot);
+            DeterministicTranscriptionWorker worker = new();
+            LocalTranscriptionService svc = new(txRoot, FfmpegRuntimeValidator.Validate(), manifest, worker);
+            string media = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+            var r1 = svc.GenerateAsync(media, new LocalTranscriptionOptions(), useCache: false).GetAwaiter().GetResult();
+            var r2 = svc.GenerateAsync(media, new LocalTranscriptionOptions(), useCache: false).GetAwaiter().GetResult();
+            Require(!r1.FromCache && !r2.FromCache && worker.RunCount == 2, "useCache: false must never reuse cached runs");
+            Require(!Directory.Exists(Path.Combine(txRoot, "Cache")), "useCache: false must not create Cache directory");
+        });
+
+        // 1d. SoundEventTagger excludes sneeze/snort/burp and supports [Slapping] + [Thumping]
+        string taggerCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "SoundEventTagger.cs"));
+        Require(!taggerCs.Contains("[Sneezing]", StringComparison.Ordinal) &&
+                !taggerCs.Contains("[Snorting]", StringComparison.Ordinal) &&
+                !taggerCs.Contains("[Burping]", StringComparison.Ordinal),
+            "SoundEventTagger must not emit [Sneezing], [Snorting], or [Burping]");
+        Require(taggerCs.Contains("\"[Slapping]\"", StringComparison.Ordinal) &&
+                taggerCs.Contains("\"[Thumping]\"", StringComparison.Ordinal),
+            "SoundEventTagger must include [Slapping] and [Thumping]");
 
         // 2. Python unit checks in .venv-audio & .venv-qwen (no live API calls)
         string pyDir = Path.Combine(LowbeamPaths.RepoRoot, "python").Replace('\\', '/');
         string audioTest = $@"
 import os, sys, tempfile, numpy as np, soundfile as sf
 sys.path.insert(0, r'{pyDir}')
-import _speech_prep, audio_separate, gemini_transcribe
+import _speech_prep, audio_separate, gemini_transcribe, ced_tagger
 
 sr = 16000
-t = np.linspace(0, 3.0, 3 * sr, endpoint=False, dtype=np.float32)
-speech = 0.018 * np.sin(2 * np.pi * 220.0 * t)
-speech[sr:sr+80] = 0.95  # 0 dB transient spike
+rng = np.random.default_rng(42)
+# 2s room noise floor (-54 dB) followed by 2s quiet speech (-35 dB) + 5ms spike
+noise = rng.normal(0, 0.002, 2 * sr).astype(np.float32)
+t2 = np.linspace(0, 2.0, 2 * sr, endpoint=False, dtype=np.float32)
+quiet_speech = 0.018 * np.sin(2 * np.pi * 220.0 * t2) + rng.normal(0, 0.002, 2 * sr).astype(np.float32)
+quiet_speech[100:180] = 0.95
+sig = np.concatenate([noise, quiet_speech])
+leveled = _speech_prep.prepare_speech_audio(sig, quiet=True, sr=sr)
+assert float(np.max(np.abs(leveled))) <= 0.95, 'leveled peak exceeded 0.95'
+noise_ratio = float(np.sqrt(np.mean(leveled[:sr]**2))) / float(np.sqrt(np.mean(noise[:sr]**2)))
+assert noise_ratio < 1.35, f'noise floor pumped: ratio={{noise_ratio:.2f}}'
+speech_in = float(np.sqrt(np.mean(sig[2*sr+4000:]**2)))
+speech_out = float(np.sqrt(np.mean(leveled[2*sr+4000:]**2)))
+assert speech_out > speech_in * 2.5, f'quiet speech not lifted: in={{speech_in:.4f}} out={{speech_out:.4f}}'
+
 with tempfile.TemporaryDirectory() as tmp:
     in_wav = os.path.join(tmp, 'in.wav')
-    sf.write(in_wav, speech, sr, subtype='FLOAT')
-    leveled = _speech_prep.load_leveled_16k_mono(in_wav, quiet=True)
-    assert float(np.max(np.abs(leveled))) <= 0.96, 'leveled peak exceeded 0.96'
-    q_in = float(np.sqrt(np.mean(speech[sr+8000:]**2)))
-    q_out = float(np.sqrt(np.mean(leveled[sr+8000:]**2)))
-    assert q_out > q_in * 1.5, f'quiet speech was not lifted by speechnorm: in={{q_in:.4f}} out={{q_out:.4f}}'
-    chunk_out = _speech_prep.level_chunk_for_asr(leveled[sr+8000:], quiet=True)
-    c_out = float(np.sqrt(np.mean(chunk_out**2)))
-    assert c_out > q_in * 4.0 and float(np.max(np.abs(chunk_out))) <= 0.96, f'chunk leveler failed: {{c_out:.4f}}'
-
+    sf.write(in_wav, sig, sr, subtype='FLOAT')
     mp3 = os.path.join(tmp, 'out.mp3')
     dur = gemini_transcribe._compress_to_mp3(in_wav, mp3, quiet=True)
-    assert os.path.exists(mp3) and os.path.getsize(mp3) > 1000 and dur > 2.5, f'bad mp3 dur={{dur}}'
+    assert os.path.exists(mp3) and os.path.getsize(mp3) > 1000 and dur > 3.5, f'bad mp3 dur={{dur}}'
 
-raw = np.full((16000, 2), 0.1, dtype=np.float32)
-fx = np.zeros_like(raw)
-mus_quiet = np.full_like(raw, 0.0005)
-out_q, pct_q = audio_separate._build_asr_voice_stem(raw, fx, mus_quiet, 16000)
-assert pct_q == 0.0 and np.allclose(out_q, raw, atol=1e-4), f'quiet music altered raw: pct={{pct_q}}'
+# 0-indexed speaker diarization preserved
+words, _ = gemini_transcribe.extract_words_from_response({{'words': [
+    {{'word': 'Hola', 'start_time': 0.0, 'end_time': 0.3, 'speaker_tag': 0}},
+    {{'word': 'Hey', 'start_time': 1.0, 'end_time': 1.3, 'speaker_tag': 1}},
+]}})
+assert len(words) == 2 and words[0]['start'] == 0.0 and words[0]['speaker'] == '0', f'bad words: {{words}}'
+srt_2spk = gemini_transcribe.build_srt_from_words(words)
+assert 'Speaker 1: Hola' in srt_2spk and 'Speaker 2: Hey' in srt_2spk, f'missing speaker labels: {{srt_2spk}}'
 
-mus_loud = np.full_like(raw, 0.15)
-out_l, pct_l = audio_separate._build_asr_voice_stem(raw, fx, mus_loud, 16000)
-assert pct_l > 90.0 and float(np.max(np.abs(out_l))) < 0.05, f'loud music not attenuated: pct={{pct_l}}'
-
-words, _ = gemini_transcribe.extract_words_from_response({{'words': [{{'word': 'Hola', 'start_time': 0.0, 'end_time': 0.3}}]}})
-assert len(words) == 1 and words[0]['start'] == 0.0, f'falsy-zero dropped word: {{words}}'
+# Rhythmic slapping detector fires on synthetic rhythmic impacts and ignores steady sine
+imp = np.zeros(4 * sr, dtype=np.float32)
+for k in range(10):
+    p = int((0.3 + k * 0.32) * sr)
+    imp[p:p+400] = 0.6 * np.hanning(400) * rng.normal(0, 1, 400)
+hits = ced_tagger.detect_rhythmic_impacts(imp, sr=sr)
+assert any(h['label'] == '[Slapping]' for h in hits), f'missed synthetic slapping: {{hits}}'
+steady = 0.2 * np.sin(2 * np.pi * 440.0 * np.linspace(0, 4.0, 4 * sr, dtype=np.float32))
+assert len(ced_tagger.detect_rhythmic_impacts(steady, sr=sr)) == 0, 'false positive on steady tone'
+";
+        string qwenTest = $@"
+import sys
+sys.path.insert(0, r'{pyDir}')
+import _speech_prep, qwen3_asr
+class Tok:
+    def __init__(self, text, start_time, end_time):
+        self.text, self.start_time, self.end_time = text, start_time, end_time
+cues = qwen3_asr._cues_from_timestamps('Overlap leak', [Tok('Overlap', 0.1, 0.3), Tok('leak', 0.3, 0.5)], 10.0, 20.0, keep_start_s=10.75, keep_end_s=20.0)
+assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
 ";
         foreach (string pyExe in new[] { LowbeamPaths.AudioPython, LowbeamPaths.QwenPython })
         {
             if (!File.Exists(pyExe)) continue;
-            string scriptToRun = pyExe == LowbeamPaths.QwenPython
-                ? $"import sys; sys.path.insert(0, r'{pyDir}'); import _speech_prep; assert hasattr(_speech_prep, 'load_leveled_16k_mono')"
-                : audioTest;
+            string scriptToRun = pyExe == LowbeamPaths.QwenPython ? qwenTest : audioTest;
             ProcessStartInfo psi = new()
             {
                 FileName = pyExe,

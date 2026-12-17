@@ -178,8 +178,11 @@ def chunked_separate(
     picked = find_stem_model(engine, mode)
     if picked is not None:
         model_type, cfg_path, ckpt_path = picked
-    elif mode in ("instrumental", "speech_effects"):
-        print("MODE_FALLBACK=bandit_dnr", flush=True)
+    elif os.path.isfile(BANDIT_CFG) and os.path.isfile(BANDIT_CKPT):
+        if mode in ("instrumental", "speech_effects"):
+            print("MODE_FALLBACK=bandit_dnr", flush=True)
+    else:
+        raise RuntimeError(f"No stem model weights found for engine={engine} mode={mode}.")
 
     model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)
     print(f"ENGINE={model_type}", flush=True)

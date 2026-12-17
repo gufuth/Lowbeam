@@ -44,11 +44,10 @@ internal static class SoundEventTagger
         new("[Sighing]", ["Sigh"], 0.45, 0.45, true),
         new("[Whispering]", ["Whispering"], 0.42, 1.2, true),
         new("[Wheezing]", ["Wheeze"], 0.45, 1.2, true),
-        new("[Slapping / smacking]", ["Slap, smack"], 0.38, 0.45, true),
-        new("[Smacking]", ["Whack, thwack"], 0.42, 0.45, true),
+        new("[Slapping]", ["Slap, smack", "Whack, thwack"], 0.34, 0.45, true),
         new("[Clapping]", ["Clapping"], 0.45, 0.45, true),
         new("[Finger snapping]", ["Finger snapping"], 0.50, 0.45, true),
-        new("[Thumping]", ["Thump, thud"], 0.48, 0.45, true),
+        new("[Thumping]", ["Thump, thud"], 0.36, 0.45, true),
         new("[Rubbing]", ["Rub"], 0.45, 1.2, true),
         new("[Scratching]", ["Scratch"], 0.50, 1.2, true),
         new("[Squishing]", ["Squish"], 0.42, 0.45, true),
@@ -56,20 +55,13 @@ internal static class SoundEventTagger
         new("[Splashing]", ["Splash, splatter"], 0.52, 1.2, true),
         new("[Rustling]", ["Rustle"], 0.48, 1.2, true),
         new("[Zipper]", ["Zipper (clothing)"], 0.45, 0.45, true),
-        new("[Creaking]", ["Creak"], 0.48, 1.2, true),
-        new("[Squeaking]", ["Squeak"], 0.50, 1.2, true),
+        new("[Creaking]", ["Creak"], 0.42, 0.9, true),
+        new("[Squeaking]", ["Squeak"], 0.48, 0.9, true),
         new("[Coughing]", ["Cough"], 0.52, 0.45, true),
         new("[Clearing throat]", ["Throat clearing"], 0.50, 0.45, true),
-        new("[Sneezing]", ["Sneeze"], 0.50, 0.45, true),
         new("[Sniffing]", ["Sniff"], 0.50, 0.45, true),
-        new("[Snorting]", ["Snort"], 0.50, 0.45, true),
         new("[Snoring]", ["Snoring"], 0.50, 1.2, true),
         new("[Chewing]", ["Chewing, mastication", "Biting"], 0.52, 1.2, true),
-        new("[Gargling]", ["Gargling"], 0.52, 1.2, true),
-        new("[Hiccup]", ["Hiccup"], 0.50, 0.45, true),
-        new("[Burping]", ["Burping, eructation"], 0.52, 0.45, true),
-        new("[Stomach rumble]", ["Stomach rumble"], 0.52, 1.2, true),
-        new("[Fart]", ["Fart"], 0.55, 0.45, true),
         new("[Heartbeat]", ["Heart sounds, heartbeat"], 0.52, 1.2, true),
         new("[Crying]", ["Crying, sobbing", "Baby cry, infant cry"], 0.45, 1.2, true),
         new("[Screaming]", ["Screaming"], 0.55, 0.45, true),
@@ -381,7 +373,7 @@ internal static class SoundEventTagger
         {
             if (sound.OverSpeech)
             {
-                if (lastHumanAnnounced.TryGetValue(sound.Caption, out double lastHuman) && sound.Start - lastHuman < 5.0)
+                if (lastHumanAnnounced.TryGetValue(sound.Caption, out double lastHuman) && sound.Start - lastHuman < 6.0)
                 {
                     continue;
                 }

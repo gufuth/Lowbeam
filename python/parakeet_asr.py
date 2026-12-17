@@ -25,26 +25,21 @@ def _fmt_srt_time(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{rem:03d}"
 
 
-def _extract_16k_mono(input_path: str, wav_path: str, audio_stream: int = 0) -> None:
-    ffmpeg = FFMPEG if os.path.exists(FFMPEG) else "ffmpeg"
-    cmd = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-        "-i", input_path,
-        "-map", f"0:a:{audio_stream}",
-        "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le",
-        wav_path,
-    ]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    if res.returncode != 0:
-        # Fallback if explicit stream index absent
-        cmd_fb = [
-            ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-            "-i", input_path, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le", wav_path,
-        ]
-        subprocess.run(cmd_fb, check=True)
+def _group_tokens_to_cues(
+    tokens: list[str],
+    timestamps: list[float],
+    base_sec: float,
+    seg_end_sec: float,
+    keep_start_sec: float | None = None,
+    keep_end_sec: float | None = None,
+) -> list[tuple[float, float, str]]:
+    def _in_keep(t: float) -> bool:
+        if keep_start_sec is not None and t < keep_start_sec:
+            return False
+        if keep_end_sec is not None and t >= keep_end_sec:
+            return False
+        return True
 
-
-def _group_tokens_to_cues(tokens: list[str], timestamps: list[float], base_sec: float, seg_end_sec: float) -> list[tuple[float, float, str]]:
     if not tokens:
         return []
     cues: list[tuple[float, float, str]] = []
@@ -55,6 +50,8 @@ def _group_tokens_to_cues(tokens: list[str], timestamps: list[float], base_sec: 
     for idx, tok in enumerate(tokens):
         t = base_sec + float(timestamps[idx]) if idx < len(timestamps) else cur_end
         next_t = base_sec + float(timestamps[idx + 1]) if idx + 1 < len(timestamps) else min(seg_end_sec, t + 0.35)
+        if not _in_keep(t):
+            continue
         if cur_start is None:
             cur_start = t
         cur_text += tok
@@ -103,7 +100,25 @@ def main() -> int:
         max_speech_duration_s=24.0,
     )
     if not speech_segs:
-        speech_segs = [{"start": 0, "end": len(audio)}]
+        win = int(20.0 * sr)
+        step = int(19.5 * sr)
+        speech_segs = [{"start": s, "end": min(len(audio), s + win)} for s in range(0, len(audio), step)]
+
+    annotated_segs: list[dict] = []
+    overlap_samples = int(0.35 * sr)
+    tight_gap_samples = int(0.15 * sr)
+    for i, seg in enumerate(speech_segs):
+        raw_s = int(seg["start"])
+        raw_e = int(seg["end"])
+        prev_e = int(speech_segs[i - 1]["end"]) if i > 0 else -10 * sr
+        next_s = int(speech_segs[i + 1]["start"]) if i + 1 < len(speech_segs) else len(audio) + 10 * sr
+        tight_prev = (raw_s - prev_e) < tight_gap_samples
+        tight_next = (next_s - raw_e) < tight_gap_samples
+        s_idx = max(0, raw_s - (overlap_samples if tight_prev else int(0.12 * sr)))
+        e_idx = min(len(audio), raw_e + (overlap_samples if tight_next else int(0.15 * sr)))
+        keep_s = (0.5 * (prev_e + raw_s) / float(sr)) if tight_prev else None
+        keep_e = (0.5 * (raw_e + next_s) / float(sr)) if tight_next else None
+        annotated_segs.append({"s_idx": s_idx, "e_idx": e_idx, "keep_s": keep_s, "keep_e": keep_e})
 
     ort = _ort_cuda.get_ort()
     providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
@@ -111,25 +126,24 @@ def main() -> int:
     print(f"ENGINE=parakeet_tdt_v3 ({providers[0]})", flush=True)
 
     all_cues: list[tuple[float, float, str]] = []
-    for idx, seg in enumerate(speech_segs):
-        s_idx = max(0, int(seg["start"]) - int(0.12 * sr))
-        e_idx = min(len(audio), int(seg["end"]) + int(0.15 * sr))
+    for idx, seg in enumerate(annotated_segs):
+        s_idx = int(seg["s_idx"])
+        e_idx = int(seg["e_idx"])
         chunk = audio[s_idx:e_idx]
         if len(chunk) < int(0.15 * sr):
             continue
-        chunk = _speech_prep.level_chunk_for_asr(chunk, args.quiet, sr=sr)
         res = model.recognize(chunk, sample_rate=sr)
         base_sec = s_idx / float(sr)
         seg_end_sec = e_idx / float(sr)
         if hasattr(res, "tokens") and hasattr(res, "timestamps") and res.tokens:
-            all_cues.extend(_group_tokens_to_cues(list(res.tokens), list(res.timestamps), base_sec, seg_end_sec))
+            all_cues.extend(_group_tokens_to_cues(list(res.tokens), list(res.timestamps), base_sec, seg_end_sec, seg["keep_s"], seg["keep_e"]))
         elif hasattr(res, "text") and res.text and res.text.strip():
             all_cues.append((base_sec, seg_end_sec, res.text.strip()))
         elif isinstance(res, str) and res.strip():
             all_cues.append((base_sec, seg_end_sec, res.strip()))
 
-        if (idx + 1) % 5 == 0 or idx + 1 == len(speech_segs):
-            pct = min(95, 10 + int(((idx + 1) / len(speech_segs)) * 85))
+        if (idx + 1) % 5 == 0 or idx + 1 == len(annotated_segs):
+            pct = min(95, 10 + int(((idx + 1) / len(annotated_segs)) * 85))
             print(f"PROGRESS {pct}", flush=True)
 
     os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)

@@ -128,13 +128,34 @@ internal static partial class SubtitleCleaner
         }
 
         all.Sort((a, b) => a.Start.CompareTo(b.Start));
-        StringBuilder output = new();
-        for (int i = 0; i < all.Count; i++)
+        List<(double Start, double End, string Text)> deduped = new(all.Count);
+        foreach ((double start, double end, string text) in all)
         {
-            (double start, double end, string text) = all[i];
-            if (i + 1 < all.Count)
+            string norm = Normalize(text);
+            if (deduped.Count > 0 && norm.Length > 0)
             {
-                end = Math.Min(end, Math.Max(start + 0.3, all[i + 1].Start));
+                (double pStart, double pEnd, string pText) = deduped[^1];
+                string pNorm = Normalize(pText);
+                if (Math.Abs(start - pStart) <= 1.5 &&
+                    (norm == pNorm || (norm.Length >= 8 && pNorm.Length >= 8 && (norm.Contains(pNorm, StringComparison.Ordinal) || pNorm.Contains(norm, StringComparison.Ordinal)))))
+                {
+                    if (text.Length > pText.Length)
+                    {
+                        deduped[^1] = (pStart, Math.Max(pEnd, end), text);
+                    }
+                    continue;
+                }
+            }
+            deduped.Add((start, end, text));
+        }
+
+        StringBuilder output = new();
+        for (int i = 0; i < deduped.Count; i++)
+        {
+            (double start, double end, string text) = deduped[i];
+            if (i + 1 < deduped.Count)
+            {
+                end = Math.Min(end, Math.Max(start + 0.3, deduped[i + 1].Start));
             }
 
             output.Append(i + 1).Append('\n')
@@ -182,8 +203,8 @@ internal static partial class SubtitleCleaner
         List<(double Start, double End, string Text)> cues)
     {
         if (cues.Count < 8 ||
-            cues.Average(c => c.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length) > 1.6 ||
-            cues.Average(c => Math.Max(0, c.End - c.Start)) > 0.75)
+            cues.Average(c => c.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length) > 1.25 ||
+            cues.Average(c => Math.Max(0, c.End - c.Start)) > 0.45)
         {
             return cues;
         }

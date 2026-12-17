@@ -2079,17 +2079,17 @@
                                                 <Grid>
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <TextBlock Text="Lock transcription" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Saves a protected copy of the current subtitles for this video so switching engines or reopening never overwrites or re-bills them.&#x0a;Tip: Use the switch below to flip locked subtitles ON or OFF anytime.">
+                                                        <TextBlock Text="Saved subtitles" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Subtitles are only kept across sessions when you click Save subtitles. Unsaved runs are never reused next time you open this file.&#x0a;Tip: Use the switch below to flip saved subtitles ON or OFF anytime.">
                                                             <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
                                                     </StackPanel>
-                                                    <Button x:Name="WatchLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Lock current" Click="WatchLockSubsButton_Click" />
+                                                    <Button x:Name="WatchLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Save subtitles" Click="WatchLockSubsButton_Click" />
                                                 </Grid>
                                                 <Grid x:Name="WatchUseLockedRow" Margin="0,7,0,0" Visibility="Collapsed">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="WatchLockedLabelText" Text="Use locked subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                    <CheckBox x:Name="WatchUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchUseLockedToggle_Click" ToolTip="ON uses your locked subtitles; OFF lets the active engine generate fresh ones without deleting your lock." />
+                                                    <TextBlock x:Name="WatchLockedLabelText" Text="Use saved subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <CheckBox x:Name="WatchUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchUseLockedToggle_Click" ToolTip="ON uses your saved subtitles; OFF lets the active engine generate fresh ones without deleting your saved copy." />
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
@@ -2768,17 +2768,17 @@
                                                 <Grid>
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                        <TextBlock Text="Lock transcription" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Saves a protected copy of the current transcript for this file so switching engines or reopening never overwrites or re-bills it.&#x0a;Tip: Use the switch below to flip locked subtitles ON or OFF anytime.">
+                                                        <TextBlock Text="Saved subtitles" Foreground="{StaticResource TextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                                        <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Subtitles are only kept across sessions when you click Save subtitles. Unsaved runs are never reused next time you open this file.&#x0a;Tip: Use the switch below to flip saved subtitles ON or OFF anytime.">
                                                             <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
                                                     </StackPanel>
-                                                    <Button x:Name="SoundLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Lock current" Click="WatchLockSubsButton_Click" />
+                                                    <Button x:Name="SoundLockSubsButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="9,0" FontSize="11" Content="Save subtitles" Click="WatchLockSubsButton_Click" />
                                                 </Grid>
                                                 <Grid x:Name="SoundUseLockedRow" Margin="0,7,0,0" Visibility="Collapsed">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                    <TextBlock x:Name="SoundLockedLabelText" Text="Use locked subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                                    <CheckBox x:Name="SoundUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundUseLockedToggle_Click" ToolTip="ON uses your locked transcript; OFF lets the active engine generate fresh ones without deleting your lock." />
+                                                    <TextBlock x:Name="SoundLockedLabelText" Text="Use saved subtitles" Foreground="{StaticResource PrimaryBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <CheckBox x:Name="SoundUseLockedToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundUseLockedToggle_Click" ToolTip="ON uses your saved transcript; OFF lets the active engine generate fresh ones without deleting your saved copy." />
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
