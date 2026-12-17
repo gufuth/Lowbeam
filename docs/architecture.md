@@ -1,7 +1,5 @@
 # Architecture and Foundation Gate
 
-> **Historical (v1, PotPlayer era).** This describes the original design, superseded by `DECISIONS.md` D-008: Lowbeam v2 plays everything through native `libmpv`. Kept as a record only.
-
 ## Components
 
 1. PotPlayer owns actual playback and the live transport.

@@ -64,13 +64,3 @@ Status: Accepted
 
 Lowbeam v2 replaced PotPlayer with native `libmpv` (`libmpv-2.dll`) inside the `.NET 10` WPF shell across Watch, Pictures, and Sound modes. No proprietary PotPlayer binaries or skin assets are shipped in this repository. All core AI features run locally on demand with `0 MB` idle compute VRAM; optional Gemini transcription scripts (`GeminiApiKeyStore.cs`, `gemini_transcribe.py`) are unused unless a user supplies their own key.
 
-D-001, D-006 and D-007 are superseded by this decision. D-004 still applies: no PotPlayer skin assets or derivatives are committed.
-
-## D-009 Optional cloud GPU worker stays opt-in
-
-Date: 2026-12-17
-
-Status: Accepted
-
-`CloudGpuService` and `colab/lowbeam_cloud_worker.ipynb` let a user send a job to their own Colab session through their own rclone remote. It is disabled by default (`CloudGpuSettings.Enabled = false`), and nothing leaves the machine until the user turns it on and configures the remote. Local CUDA workers remain the default path for every feature.
-
