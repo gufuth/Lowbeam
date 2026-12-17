@@ -1121,6 +1121,7 @@ public partial class MainWindow : Window
         UpdateFileAssociationUi();
         RefreshToolStatus();
         RefreshGeminiKeySettingsUi();
+        RefreshCloudGpuSettingsUi();
         await UpdateGpuSettingsStatusAsync();
         RegisterFileAssociationButton.Focus();
     }
@@ -1133,6 +1134,7 @@ public partial class MainWindow : Window
         UpdateFileAssociationUi();
         RefreshToolStatus();
         RefreshGeminiKeySettingsUi();
+        RefreshCloudGpuSettingsUi();
         await UpdateGpuSettingsStatusAsync();
     }
 

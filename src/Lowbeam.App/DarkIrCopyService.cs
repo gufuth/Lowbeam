@@ -56,16 +56,13 @@ internal sealed class DarkIrCopyService
         double startSeconds,
         double durationSeconds,
         string rangeLabel,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool useCloudGpu = false)
     {
-        if (durationSeconds is < 1 or > MaxSeconds)
+        double maxSeconds = useCloudGpu ? 600 : MaxSeconds;
+        if (durationSeconds < 1 || durationSeconds > maxSeconds)
         {
-            throw new ArgumentException("Brighter dark scenes works on saved ranges of 1 to 60 seconds.");
-        }
-        DarkIrRuntime runtime = FindRuntime();
-        if (!runtime.Ready)
-        {
-            throw new InvalidOperationException(runtime.Summary);
+            throw new ArgumentException($"Brighter dark scenes works on saved ranges of 1 to {(int)maxSeconds} seconds.");
         }
         FfmpegRuntimeValidation ffmpeg = FfmpegRuntimeValidator.Validate();
         if (!ffmpeg.Ready)
@@ -75,6 +72,38 @@ internal sealed class DarkIrCopyService
         if (!File.Exists(sourcePath))
         {
             throw new FileNotFoundException("The original video is missing.", sourcePath);
+        }
+
+        if (useCloudGpu)
+        {
+            string cloudFolder = Path.GetDirectoryName(sourcePath) ?? LowbeamPaths.AppDataRoot;
+            string cloudStem = Path.GetFileNameWithoutExtension(sourcePath);
+            string cloudLabel = rangeLabel.Replace(':', '-').Replace('–', '-').Replace(" ", string.Empty);
+            string cloudOutput = Path.Combine(cloudFolder, $"{cloudStem} brighter {cloudLabel}.mp4");
+            for (int copy = 2; File.Exists(cloudOutput); copy++)
+            {
+                cloudOutput = Path.Combine(cloudFolder, $"{cloudStem} brighter {cloudLabel} ({copy}).mp4");
+            }
+
+            string finalPath = await CloudGpuService.RunCloudVideoJobAsync(
+                "darkir",
+                "Brighter dark scenes",
+                sourcePath,
+                startSeconds,
+                durationSeconds,
+                cloudOutput,
+                maskPath: null,
+                ffmpeg,
+                statusCallback: null,
+                cancellationToken).ConfigureAwait(false);
+            double cloudSeconds = await ProbeSecondsAsync(ffmpeg.FfprobePath, finalPath, cancellationToken).ConfigureAwait(false);
+            return new DarkIrResult(finalPath, cloudSeconds, "Brightened copy saved next to your video (Cloud GPU).");
+        }
+
+        DarkIrRuntime runtime = FindRuntime();
+        if (!runtime.Ready)
+        {
+            throw new InvalidOperationException(runtime.Summary);
         }
 
         string jobRoot = Path.Combine(
