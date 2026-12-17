@@ -3533,6 +3533,12 @@ internal static class Program
             Require(fullVf.Contains(tok, StringComparison.Ordinal), $"BuildFfmpegFilter missing {tok}: {fullVf}");
         }
 
+        // 4b. Self-contained restormer.py / ddcolor.py + ProPainter Watch the new copy state
+        Require(File.Exists(LowbeamPaths.RestormerScript), $"Missing {LowbeamPaths.RestormerScript}");
+        Require(File.Exists(LowbeamPaths.DdColorScript), $"Missing {LowbeamPaths.DdColorScript}");
+        string enhUi = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.Enhance.cs"));
+        Require(enhUi.Contains("_propainterResult", StringComparison.Ordinal), "MainWindow.Enhance.cs missing _propainterResult");
+
         // 5. Real libmpv-2.dll load test of Shaders/lb_whitebalance.glsl (catches RPN stack underflow)
         if (File.Exists(LowbeamPaths.VisionPython))
         {

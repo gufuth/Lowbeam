@@ -1,0 +1,60 @@
+"""Self-contained DDColor wrapper for Lowbeam still-frame colorization."""
+from __future__ import annotations
+
+import argparse
+import gc
+import os
+import sys
+import types
+
+import cv2
+import torch
+
+DDCOLOR_REPO = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "DDColor")
+WEIGHTS_PATH = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "enhance_weights", "ddcolor_modelscope.bin")
+
+
+def _shim_torchvision() -> None:
+    try:
+        import torchvision.transforms.functional_tensor  # noqa: F401
+    except Exception:
+        import torchvision.transforms.functional as tf_func
+        mod = types.ModuleType("torchvision.transforms.functional_tensor")
+        mod.rgb_to_grayscale = tf_func.rgb_to_grayscale
+        sys.modules["torchvision.transforms.functional_tensor"] = mod
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--input", required=True)
+    ap.add_argument("--output", required=True)
+    ap.add_argument("--input_size", type=int, default=512)
+    args = ap.parse_args()
+
+    _shim_torchvision()
+    sys.path.insert(0, DDCOLOR_REPO)
+    from ddcolor import ColorizationPipeline, DDColor, build_ddcolor_model
+
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = None
+    try:
+        model = build_ddcolor_model(DDColor, model_path=WEIGHTS_PATH, input_size=args.input_size, model_size="large", device=dev)
+        img = cv2.imread(args.input)
+        if img is None:
+            raise RuntimeError(f"Could not read input image: {args.input}")
+        out = ColorizationPipeline(model, input_size=args.input_size, device=dev).process(img)
+        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+        cv2.imwrite(args.output, out)
+        if torch.cuda.is_available():
+            print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / 2**20:.0f}", flush=True)
+        return 0
+    finally:
+        if model is not None:
+            del model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

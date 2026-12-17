@@ -40,6 +40,7 @@ try {
         "python\spandrel_upscale.py", "python\pulse_upscale.py",
         "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\qwen3_asr.py",
         "python\mossformer_rescue.py", "python\pmrf_faces.py", "python\fastdvdnet_denoise.py", "python\raw_decode.py",
+        "python\restormer.py", "python\ddcolor.py",
         "python\ocr_frame.py", "python\diarize_speakers.py", "Shaders\lb_whitebalance.glsl"
     )) {
         if (-not (Test-Path (Join-Path $StageDir $req))) {

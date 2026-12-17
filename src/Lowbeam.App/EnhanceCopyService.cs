@@ -85,6 +85,8 @@ internal static class EnhanceCopyService
         {
             "cutout" => LowbeamPaths.BiRefNetScript,
             "faces" => LowbeamPaths.PmrfFacesScript,
+            "clean" or "deblur" when File.Exists(LowbeamPaths.RestormerScript) => LowbeamPaths.RestormerScript,
+            "colour" when File.Exists(LowbeamPaths.DdColorScript) => LowbeamPaths.DdColorScript,
             _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script!)
         };
         return await GpuJobCoordinator.Shared.EnqueueAsync(
@@ -207,6 +209,8 @@ internal static class EnhanceCopyService
                 "mossformer" => LowbeamPaths.MossFormerScript,
                 "faces" => LowbeamPaths.PmrfFacesScript,
                 "denoise" => LowbeamPaths.FastDvdNetScript,
+                "clean" or "deblur" when File.Exists(LowbeamPaths.RestormerScript) => LowbeamPaths.RestormerScript,
+                "colour" when File.Exists(LowbeamPaths.DdColorScript) => LowbeamPaths.DdColorScript,
                 _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)
             };
             return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;

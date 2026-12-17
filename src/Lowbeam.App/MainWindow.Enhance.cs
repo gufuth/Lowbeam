@@ -11,6 +11,7 @@ public partial class MainWindow
     private CancellationTokenSource? _enhCancellation;
     private string? _enhResult;
     private EnhanceTool? _enhActiveTool;
+    private string? _propainterResult;
 
     private void EnhTab_Changed(object sender, RoutedEventArgs e)
     {
@@ -228,6 +229,13 @@ public partial class MainWindow
 
     private async void EnhProPainter_Click(object sender, RoutedEventArgs e)
     {
+        if (_propainterResult is { } ppReady && File.Exists(ppReady))
+        {
+            _propainterResult = null;
+            EnhProPainterButton.Content = new TextBlock { Text = "Erase Object in Video", TextTrimming = TextTrimming.CharacterEllipsis };
+            await LaunchMediaAsync(ppReady, null, null);
+            return;
+        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
@@ -392,6 +400,8 @@ public partial class MainWindow
 
             RememberCopy(outPath, "Erased object (ProPainter)");
             RefreshRecentCopies();
+            _propainterResult = outPath;
+            EnhProPainterButton.Content = "Watch the new copy";
             EnhStatus.Text = $"Ready: {Path.GetFileName(outPath)}. Original untouched.";
             ShowToast($"Erased object: {Path.GetFileName(outPath)}", outPath);
         }
