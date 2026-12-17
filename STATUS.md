@@ -1,10 +1,10 @@
 # Lowbeam v2 — Operational Status
 
-## Current Status (Deployed & Verified — `93/93`)
-- **Current Deployed State:** Phase 6 Cutover + FFmpeg 9.1 / `BS-RoFormer 1297` / `Qwen3-ASR 1.7B` / GPU White Balance / `untrunc` Video Repair / `FastDVDnet` & `RealPLKSR` Upgrades (`25db1e2` and prior commits on `main`, deployed to `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe`).
+## Current Status (Deployed & Verified — `94/94`)
+- **Current Deployed State:** Phase 6 Cutover + FFmpeg 9.1 / `BS-RoFormer 1297` / `Mel-Band RoFormer` / `Qwen3-ASR 1.7B` / GPU White Balance & `Hue` / `untrunc` Video Repair / `FastDVDnet` & `RealPLKSR` / Camera RAW (`rawpy`) (`main`, deployed to `%LOCALAPPDATA%\Programs\Lowbeam\Lowbeam.App.exe`).
 - **Automated Checks:**
   - `dotnet build Lowbeam.slnx -c Release`: **0 warnings, 0 errors**.
-  - `Lowbeam.AcceptanceTests.exe`: **`93/93` acceptance checks passed** (`0` failures).
+  - `Lowbeam.AcceptanceTests.exe`: **`94/94` acceptance checks passed** (`0` failures), including live `libmpv-2.dll` `lb_whitebalance.glsl` shader load, cache-key isolation, 5-engine stem normalization, `untrunc` output guard, and full FFmpeg filter checks.
   - `scripts/verify_phase6_deployed.py`: **ALL PHASE 6 DEPLOYED CHECKS PASSED**, **`0 MB` idle GPU VRAM**.
 - **Latest Shipped Upgrades:**
   - **FFmpeg 9.1 & Format Sweep:** Upgraded `C:\ffmpeg\bin` to BtbN FFmpeg 9.1 GPL Shared (with `FfmpegRuntimeValidator.cs` SHA-256 pins + `SilenceDetectionService.cs` `-/filter_complex` fix), expanded `MediaRegistry.cs` / `WindowsFileAssociationService.cs` across modern video/audio/RAW/subtitle formats, and synced `ffmpeg-skill` `v4.40.16` + 4 RTX 4070 SUPER patches across Claude Code & Antigravity.

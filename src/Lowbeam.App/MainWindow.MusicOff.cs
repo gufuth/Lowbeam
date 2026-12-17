@@ -33,10 +33,8 @@ public partial class MainWindow
         SoundMusicButton.Content = _stemMusicOn ? "Music · on" : "Music · off";
         SoundVoiceButton.Foreground = (Brush)FindResource(_stemVoiceOn ? "TextBrush" : "DimTextBrush");
         SoundMusicButton.Foreground = (Brush)FindResource(_stemMusicOn ? "TextBrush" : "DimTextBrush");
-        if (!_stemsBusy)
-        {
-            WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
-        }
+        WatchRemoveMusicToggle.IsEnabled = !_stemsBusy;
+        WatchRemoveMusicToggle.IsChecked = _stemsBusy || !_stemMusicOn;
         RefreshSoundModeButtons();
         MusicOffButton.Tag = _stemMusicOn ? "Music" : "Music off";
         MusicBarButton.Tag = _stemsBusy ? "Splitting…" : _stemMusicOn ? "Music on" : "Music off";

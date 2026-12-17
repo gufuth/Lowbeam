@@ -341,7 +341,8 @@ internal static class EnhanceCopyService
                                 string? upscaleModel = FindUpscaleModel();
                                 if (upscaleModel is not null && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
                                 {
-                                    await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken,
+                                    await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken,
+                                        line => ReportPythonProgress(ctx, status, tool.Label, line),
                                         LowbeamPaths.SpandrelUpscaleScript, "--input-dir", inDir, "--output-dir", outDir, "--model", upscaleModel);
                                 }
                                 else
@@ -356,7 +357,8 @@ internal static class EnhanceCopyService
                                 string rifeV426Pkl = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "RIFE", "rife-v4.26", "train_log", "flownet.pkl");
                                 if (File.Exists(rifeV426Pkl) && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RifeV426Script))
                                 {
-                                    await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.RifeV426Script), jobToken,
+                                    await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.RifeV426Script), jobToken,
+                                        line => ReportPythonProgress(ctx, status, tool.Label, line),
                                         LowbeamPaths.RifeV426Script, "--input-dir", inDir, "--output-dir", outDir);
                                 }
                                 else
@@ -369,7 +371,8 @@ internal static class EnhanceCopyService
                         case "denoise":
                             {
                                 string denoiseModel = FindFastDvdNetModel() ?? throw new InvalidOperationException("FastDVDnet weights are not installed.");
-                                await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.FastDvdNetScript), jobToken,
+                                await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.FastDvdNetScript), jobToken,
+                                    line => ReportPythonProgress(ctx, status, tool.Label, line),
                                     LowbeamPaths.FastDvdNetScript, "--input-dir", inDir, "--output-dir", outDir, "--model", denoiseModel, "--sigma", "22");
                                 break;
                             }
@@ -447,15 +450,17 @@ internal static class EnhanceCopyService
             {
                 SweepStale();
                 string work = Path.Combine(Path.GetTempPath(), "lowbeam_enh_" + Guid.NewGuid().ToString("N"));
+                bool hasRealVideo = await HasRealVideoAsync(ffmpeg.FfprobePath, media, jobToken);
+                string ext = hasRealVideo ? ".mp4" : ".wav";
                 string dir = Path.GetDirectoryName(media)!;
                 string baseName = Path.GetFileNameWithoutExtension(media);
-                string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}).mp4");
+                string target = Path.Combine(dir, $"{baseName} ({tool.Suffix}){ext}");
                 for (int n = 2; File.Exists(target); n++)
                 {
-                    target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}).mp4");
+                    target = Path.Combine(dir, $"{baseName} ({tool.Suffix} {n}){ext}");
                 }
 
-                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + ext);
                 try
                 {
                     seconds = Math.Clamp(seconds, 1, MaxSeconds);
@@ -487,7 +492,6 @@ internal static class EnhanceCopyService
 
                     ctx.ReportProgress(80, "Muxing video and cleaned audio…");
                     status("Putting the video back together with the cleaned sound…");
-                    bool hasRealVideo = await HasRealVideoAsync(ffmpeg.FfprobePath, media, jobToken);
                     if (hasRealVideo)
                     {
                         await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
@@ -497,8 +501,6 @@ internal static class EnhanceCopyService
                     }
                     else
                     {
-                        target = Path.ChangeExtension(target, ".wav");
-                        temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.wav");
                         File.Copy(cleaned, temp, overwrite: true);
                     }
                     if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
@@ -920,6 +922,26 @@ internal static class EnhanceCopyService
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static void ReportPythonProgress(GpuJobContext ctx, Action<string> status, string label, string line)
+    {
+        ReadOnlySpan<char> span = line.AsSpan().Trim();
+        double pct = -1;
+        if (span.StartsWith("PROGRESS=", StringComparison.Ordinal))
+        {
+            double.TryParse(span["PROGRESS=".Length..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+        }
+        else if (span.StartsWith("PROGRESS ", StringComparison.Ordinal))
+        {
+            double.TryParse(span["PROGRESS ".Length..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+        }
+        if (pct >= 0)
+        {
+            double mapped = 35 + Math.Clamp(pct, 0, 100) * 0.50;
+            ctx.ReportProgress(mapped, $"{label} ({(int)Math.Round(pct)}%)");
+            status($"{label}: {(int)Math.Round(pct)}%");
+        }
     }
 
     private static int Even(double value) => Math.Max(2, ((int)Math.Round(value) / 2) * 2);

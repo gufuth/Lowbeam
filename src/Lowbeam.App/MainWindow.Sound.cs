@@ -204,8 +204,10 @@ public partial class MainWindow
         }
     }
 
-    private void SetSoundTranscriptionProgress(bool active, string? detail = null)
+    private void SetSoundTranscriptionProgress(bool active, string? detail = null, double? fraction = null)
     {
+        bool hasPct = active && fraction is > 0.05 and < 1.0;
+        double pctValue = hasPct ? Math.Clamp(fraction!.Value * 100.0, 0, 100) : 0;
         if (SoundTranscribeProgressBar is not null)
         {
             SoundTranscribeProgressBar.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
@@ -221,6 +223,11 @@ public partial class MainWindow
         if (WatchTranscribeProgressPanel is not null)
         {
             WatchTranscribeProgressPanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (WatchTranscribeProgressBar is not null)
+        {
+            WatchTranscribeProgressBar.IsIndeterminate = !hasPct;
+            if (hasPct) WatchTranscribeProgressBar.Value = pctValue;
         }
         if (WatchTranscribeProgressText is not null && !string.IsNullOrWhiteSpace(detail))
         {
@@ -560,7 +567,7 @@ public partial class MainWindow
 
     private void ApplyStemEngineChoice(string eng)
     {
-        string normalized = eng == "sc_former" ? "sc_former" : "sub_roformer";
+        string normalized = NormalizeStemEngine(eng);
         if (string.Equals(EnhanceCopyService.StemEngine, normalized, StringComparison.Ordinal))
         {
             return;
@@ -572,17 +579,25 @@ public partial class MainWindow
 
     private void SoundRestoreMixSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (SoundRestoreMixValueText is not null)
+        if (sender is Slider s)
         {
-            int pct = (int)Math.Round(SoundRestoreMixSlider.Value);
-            SoundRestoreMixValueText.Text = $"{pct}%";
+            int pct = (int)Math.Round(s.Value);
             EnhanceCopyService.ResembleMix = Math.Clamp(pct / 100.0, 0.0, 1.0);
+            if (SoundRestoreMixValueText is not null) SoundRestoreMixValueText.Text = $"{pct}%";
+            if (WatchResembleMixValueText is not null) WatchResembleMixValueText.Text = $"{pct}%";
+            if (SoundRestoreMixSlider is not null && !ReferenceEquals(s, SoundRestoreMixSlider) && Math.Abs(SoundRestoreMixSlider.Value - pct) > 0.5)
+                SoundRestoreMixSlider.Value = pct;
+            if (WatchResembleMixSlider is not null && !ReferenceEquals(s, WatchResembleMixSlider) && Math.Abs(WatchResembleMixSlider.Value - pct) > 0.5)
+                WatchResembleMixSlider.Value = pct;
         }
     }
 
     private void SoundResembleChainToggle_Click(object sender, RoutedEventArgs e)
     {
-        EnhanceCopyService.ResembleChainMossFormer = SoundResembleChainToggle.IsChecked == true;
+        bool on = sender is CheckBox cb ? cb.IsChecked == true : SoundResembleChainToggle.IsChecked == true;
+        EnhanceCopyService.ResembleChainMossFormer = on;
+        if (SoundResembleChainToggle is not null) SoundResembleChainToggle.IsChecked = on;
+        if (WatchResembleChainToggle is not null) WatchResembleChainToggle.IsChecked = on;
     }
 
     private CancellationTokenSource? _soundAudioEnhanceCts;

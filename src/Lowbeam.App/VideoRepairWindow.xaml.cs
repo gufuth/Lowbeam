@@ -44,10 +44,15 @@ public partial class VideoRepairWindow : Window
         }
     }
 
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        _cts?.Cancel();
+        base.OnClosing(e);
+    }
+
     private void Close_Click(object sender, RoutedEventArgs e)
     {
         _cts?.Cancel();
-        DialogResult = RepairedOutputPath is not null;
         Close();
     }
 
@@ -95,8 +100,11 @@ public partial class VideoRepairWindow : Window
 
             RepairedOutputPath = outPath;
             RepairStatusText.Text = $"Saved repaired copy: {Path.GetFileName(outPath)}";
-            DialogResult = true;
-            Close();
+            if (IsLoaded && IsVisible)
+            {
+                DialogResult = true;
+                Close();
+            }
         }
         catch (OperationCanceledException)
         {

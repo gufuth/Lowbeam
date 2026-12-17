@@ -302,7 +302,8 @@ internal static class Program
             ("CloudGpuService parses real rclone progress lines", CloudGpuRcloneProgressParserHandlesRealStatsLines),
             ("CloudGpu notebook and UI controls meet contracts", CloudGpuNotebookAndUiControlsMeetContracts),
             ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks),
-            ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks)
+            ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks),
+            ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3468,6 +3469,123 @@ internal static class Program
         })
         {
             Require(xaml.Contains(name, StringComparison.Ordinal), $"MainWindow.xaml missing {name}");
+        }
+    }
+
+    private static void AuditRuntimeBehaviorChecks()
+    {
+        // 1. Stem engine normalizer covers all 5 engines cleanly without reverting bs_roformer / bandit_dnr / mel_band_roformer
+        foreach (string eng in new[] { "bs_roformer", "bandit_dnr", "mel_band_roformer", "sub_roformer", "sc_former" })
+        {
+            Require(MainWindow.NormalizeStemEngine(eng) == eng, $"NormalizeStemEngine failed for {eng}");
+        }
+        Require(MainWindow.NormalizeStemEngine("bogus") == "bs_roformer", "Unknown stem engine must default to bs_roformer");
+
+        // 2. Cache key uniqueness: Qwen3Asr != WhisperCppTurbo, and RemoveMusic separates stem engines
+        FileInfo dummyMedia = new(Path.Combine(LowbeamPaths.RepoRoot, "artifacts", "foundation-8s.mp4"));
+        LocalTranscriptionService svc = new(
+            Path.Combine(Path.GetTempPath(), "lowbeam_cache_test_" + Guid.NewGuid().ToString("N")),
+            FfmpegRuntimeValidator.Validate(),
+            new LocalTranscriptionWorkerManifest("whispercpp", "1", "", 0, "", "", "ggml-large-v3-turbo", 0, "", []),
+            new WhisperCppTranscriptionWorker());
+        string kWhisper = svc.CreateCacheKey(dummyMedia, new LocalTranscriptionOptions(Engine: LocalTranscriptionEngine.WhisperCppTurbo));
+        string kQwen = svc.CreateCacheKey(dummyMedia, new LocalTranscriptionOptions(Engine: LocalTranscriptionEngine.Qwen3Asr));
+        Require(kWhisper != kQwen, "Qwen3Asr cache key must not collide with WhisperCppTurbo");
+
+        string prevStem = EnhanceCopyService.StemEngine;
+        try
+        {
+            EnhanceCopyService.StemEngine = "bs_roformer";
+            string kBs = svc.CreateCacheKey(dummyMedia, new LocalTranscriptionOptions(RemoveMusic: true));
+            EnhanceCopyService.StemEngine = "bandit_dnr";
+            string kDn = svc.CreateCacheKey(dummyMedia, new LocalTranscriptionOptions(RemoveMusic: true));
+            Require(kBs != kDn, "RemoveMusic cache key must separate stem engines");
+        }
+        finally
+        {
+            EnhanceCopyService.StemEngine = prevStem;
+        }
+
+        // 3. untrunc FindRecoveredFile ignores staged input even if filename contains _fixed
+        string workDir = Path.Combine(Path.GetTempPath(), "lowbeam_untrunc_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(workDir);
+        try
+        {
+            string staged = Path.Combine(workDir, "clip_fixed.mp4");
+            File.WriteAllBytes(staged, new byte[2048]);
+            Require(VideoRepairService.FindRecoveredFile(workDir, staged) is null,
+                "FindRecoveredFile must never return stagedCorrupt itself");
+            string realOut = Path.Combine(workDir, "clip_fixed.mp4_fixed.mp4");
+            File.WriteAllBytes(realOut, new byte[2048]);
+            Require(string.Equals(VideoRepairService.FindRecoveredFile(workDir, staged), realOut, StringComparison.OrdinalIgnoreCase),
+                "FindRecoveredFile must return the actual untrunc output file");
+        }
+        finally
+        {
+            Directory.Delete(workDir, recursive: true);
+        }
+
+        // 4. ColorCastAnalyzer builds full filter chain (colorbalance + eq + hue + deband + hqdn3d + unsharp)
+        string fullVf = ColorCastAnalyzer.BuildFfmpegFilter(new PictureLook(
+            Shadows: 20, Brightness: 10, Contrast: 15, Colour: 10, Grain: 30, Sharp: 25, Banding: 40, Clarity: 20, Temp: -15, Tint: -35, Hue: 12));
+        foreach (string tok in new[] { "colorbalance=", "eq=", "hue=h=12", "deband=", "hqdn3d=", "unsharp=" })
+        {
+            Require(fullVf.Contains(tok, StringComparison.Ordinal), $"BuildFfmpegFilter missing {tok}: {fullVf}");
+        }
+
+        // 5. Real libmpv-2.dll load test of Shaders/lb_whitebalance.glsl (catches RPN stack underflow)
+        if (File.Exists(LowbeamPaths.VisionPython))
+        {
+            string shaderPath = Path.Combine(AppContext.BaseDirectory, "Shaders", "lb_whitebalance.glsl").Replace('\\', '/');
+            string mpvDll = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll").Replace('\\', '/');
+            string pyScript = $@"
+import ctypes, time
+mpv = ctypes.CDLL(r'{mpvDll}')
+mpv.mpv_create.restype = ctypes.c_void_p
+mpv.mpv_initialize.argtypes = [ctypes.c_void_p]
+mpv.mpv_terminate_destroy.argtypes = [ctypes.c_void_p]
+mpv.mpv_set_option_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+mpv.mpv_request_log_messages.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+mpv.mpv_command_string.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+mpv.mpv_wait_event.argtypes = [ctypes.c_void_p, ctypes.c_double]
+class MpvEvent(ctypes.Structure):
+    _fields_ = [('event_id', ctypes.c_int), ('error', ctypes.c_int), ('reply_userdata', ctypes.c_uint64), ('data', ctypes.c_void_p)]
+class LogMsg(ctypes.Structure):
+    _fields_ = [('prefix', ctypes.c_char_p), ('level', ctypes.c_char_p), ('text', ctypes.c_char_p), ('log_level', ctypes.c_int)]
+mpv.mpv_wait_event.restype = ctypes.POINTER(MpvEvent)
+h = mpv.mpv_create()
+mpv.mpv_request_log_messages(h, b'warn')
+mpv.mpv_set_option_string(h, b'vo', b'gpu-next')
+mpv.mpv_set_option_string(h, b'ao', b'null')
+mpv.mpv_set_option_string(h, b'glsl-shaders', rb'{shaderPath}')
+mpv.mpv_set_option_string(h, b'glsl-shader-opts', b'WB_TEMP=0.25,WB_TINT=-0.35')
+mpv.mpv_initialize(h)
+mpv.mpv_command_string(h, b'loadfile ""{dummyMedia.FullName.Replace("\\", "/")}""')
+t0 = time.time()
+errs = []
+while time.time() - t0 < 2.0:
+    ev = mpv.mpv_wait_event(h, 0.1).contents
+    if ev.event_id == 2 and ev.data:
+        lm = ctypes.cast(ev.data, ctypes.POINTER(LogMsg)).contents
+        txt = lm.text.decode('utf-8', 'replace').strip()
+        if any(w in txt.lower() for w in ('underflow', 'failed executing hook')):
+            errs.append(txt)
+mpv.mpv_terminate_destroy(h)
+assert not errs, f'Shader errors: {{errs}}'
+";
+            ProcessStartInfo psi = new()
+            {
+                FileName = LowbeamPaths.VisionPython,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(pyScript);
+            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start python for mpv shader check.");
+            string err = p.StandardError.ReadToEnd();
+            p.WaitForExit(15_000);
+            Require(p.ExitCode == 0, $"lb_whitebalance.glsl failed in libmpv: {err}");
         }
     }
 }

@@ -7,19 +7,20 @@ internal static class MediaRegistry
     internal static readonly string[] VideoExtensions =
     [
         ".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp",
-        ".mts", ".vob", ".ogv", ".mxf", ".3g2", ".asf", ".wtv"
+        ".mts", ".vob", ".ogv", ".mxf", ".3g2", ".asf", ".wtv", ".f4v", ".divx", ".dvr-ms"
     ];
 
     internal static readonly string[] AudioExtensions =
     [
         ".mp3", ".flac", ".m4a", ".wav", ".ogg", ".opus", ".aac", ".wma", ".mka", ".aiff", ".ape",
-        ".alac", ".ac3", ".eac3", ".dts", ".wv", ".m4b", ".caf", ".amr", ".aif", ".oga"
+        ".alac", ".ac3", ".eac3", ".dts", ".wv", ".m4b", ".caf", ".amr", ".aif", ".oga",
+        ".aifc", ".m4r", ".dsf", ".dff", ".mp2"
     ];
 
     internal static readonly string[] ImageExtensions =
     [
         ".jpg", ".jpeg", ".png", ".webp", ".avif", ".heic", ".heif", ".bmp", ".gif", ".tif", ".tiff",
-        ".jxl", ".jfif", ".ico", ".dng", ".cr2", ".cr3", ".nef", ".arw"
+        ".jxl", ".jfif", ".ico", ".dng", ".cr2", ".cr3", ".nef", ".arw", ".raf", ".orf", ".rw2", ".tga", ".apng"
     ];
 
     internal static readonly IReadOnlyList<string> PlaybackExtensions =
@@ -59,7 +60,7 @@ internal static class MediaRegistry
     }
 
     private static readonly HashSet<string> SubtitleExtensionSet = new(
-        [".srt", ".vtt", ".ass", ".ssa", ".lrc", ".sub", ".ttml"],
+        [".srt", ".vtt", ".ass", ".ssa", ".lrc", ".sub", ".ttml", ".idx", ".smi"],
         StringComparer.OrdinalIgnoreCase);
 
     internal static bool IsSubtitle(string? path) =>

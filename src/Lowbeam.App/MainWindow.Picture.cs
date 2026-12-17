@@ -38,12 +38,12 @@ public partial class MainWindow
     private string? _picDarkIrResult;
     private CancellationTokenSource? _picDarkIrCancellation;
 
-    private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicTemp, PicTint, PicGrain, PicSharp, PicBanding, PicClarity];
+    private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicTemp, PicTint, PicHue, PicGrain, PicSharp, PicBanding, PicClarity];
 
     private PictureLook CurrentLook => new(
         PicShadows.Value, PicBrightness.Value, PicContrast.Value, PicColour.Value,
         PicGrain.Value, PicSharp.Value, PicBanding.Value, PicClarity.Value,
-        PicTemp.Value, PicTint.Value);
+        PicTemp.Value, PicTint.Value, PicHue.Value);
 
     private bool PictureOpen => LookTabContent.Visibility == Visibility.Visible;
 
@@ -218,6 +218,10 @@ public partial class MainWindow
             }
             double posSec = Math.Max(0, (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000.0);
             ColorCastResult res = await Task.Run(() => ColorCastAnalyzer.AnalyzeVideoFrameAsync(ffmpeg.FfmpegPath, media, posSec, CancellationToken.None));
+            if (!string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
             _picLoading = true;
             try
             {
@@ -251,9 +255,9 @@ public partial class MainWindow
             ShowToast("Open a video first.", null);
             return;
         }
-        if (CurrentLook.IsNeutral)
+        if (ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook) == "null")
         {
-            ShowToast("Adjust color sliders or click Auto Fix Color Cast first.", null);
+            ShowToast("Adjust color, light, grain, or sharpness sliders first.", null);
             return;
         }
 

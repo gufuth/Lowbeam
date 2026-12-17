@@ -20,7 +20,7 @@ public partial class MainWindow
         EnhFramePanel.Visibility = clip ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhDenoiseButton, EnhVoicesButton, EnhResembleButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhDenoiseButton, EnhVoicesButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
 
     private async void FrameCopyText_Click(object sender, RoutedEventArgs e)
     {
@@ -133,15 +133,7 @@ public partial class MainWindow
             _enhResult = null;
             _enhActiveTool = null;
             ResetEnhButtons();
-            if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-            {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true });
-            }
-            else
-            {
-                await LaunchMediaAsync(path, null, null);
-            }
-
+            await LaunchMediaAsync(path, null, null);
             return;
         }
 
@@ -241,6 +233,11 @@ public partial class MainWindow
             EnhStatus.Text = "Play a video first.";
             return;
         }
+        if (_enhCancellation is not null || _picDarkIrCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
+        {
+            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
+            return;
+        }
 
         bool useCloud = CloudGpuSettingsStore.Load().Enabled;
         if (!useCloud)
@@ -329,7 +326,7 @@ public partial class MainWindow
                     "Erase object in video (ProPainter)",
                     media,
                     startSec,
-                    10d,
+                    _darkIrSeconds,
                     outPath,
                     maskPath,
                     ffmpeg,
@@ -360,7 +357,7 @@ public partial class MainWindow
                             "--mask", maskPath,
                             "--output", outPath,
                             "--start", startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
-                            "--duration", "10"
+                            "--duration", _darkIrSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
                         })
                         {
                             psi.ArgumentList.Add(a);

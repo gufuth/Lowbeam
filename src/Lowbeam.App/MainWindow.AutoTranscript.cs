@@ -363,7 +363,7 @@ public partial class MainWindow
                 {
                     ActionStatusText.Text = string.IsNullOrWhiteSpace(update.Detail) ? "Writing subtitles…" : update.Detail;
                     TranscriptStatusText.Text = update.Detail;
-                    SetSoundTranscriptionProgress(true, update.Detail);
+                    SetSoundTranscriptionProgress(true, update.Detail, update.Fraction);
                 }
             });
             LocalTranscriptionService service = new(

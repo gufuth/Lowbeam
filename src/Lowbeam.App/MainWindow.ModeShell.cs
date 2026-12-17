@@ -447,6 +447,10 @@ public partial class MainWindow
         "Lowbeam",
         "stem-engine.txt");
 
+    internal static string NormalizeStemEngine(string? engine) => engine is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer"
+        ? engine
+        : "bs_roformer";
+
     internal static string LoadStemEngine(string? customPath = null)
     {
         string path = customPath ?? StemEngineFile;
@@ -454,11 +458,7 @@ public partial class MainWindow
         {
             if (File.Exists(path))
             {
-                string raw = File.ReadAllText(path).Trim();
-                if (raw is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer")
-                {
-                    return raw;
-                }
+                return NormalizeStemEngine(File.ReadAllText(path).Trim());
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -469,9 +469,7 @@ public partial class MainWindow
 
     internal static void SaveStemEngine(string engine, string? customPath = null)
     {
-        string normalized = engine is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer"
-            ? engine
-            : "bs_roformer";
+        string normalized = NormalizeStemEngine(engine);
         string path = customPath ?? StemEngineFile;
         try
         {
@@ -485,9 +483,7 @@ public partial class MainWindow
 
     private void SyncStemEngineCombos()
     {
-        string targetTag = EnhanceCopyService.StemEngine is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer"
-            ? EnhanceCopyService.StemEngine
-            : "bs_roformer";
+        string targetTag = NormalizeStemEngine(EnhanceCopyService.StemEngine);
         bool prev = _syncingSubtitleUi;
         _syncingSubtitleUi = true;
         try
@@ -707,6 +703,7 @@ public partial class MainWindow
             LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
             LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
             LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
+            LocalTranscriptionEngine.Qwen3Asr => "Qwen3-ASR 1.7B",
             _ => "Whisper Large-v3"
         };
         if (_showingEnglishTranslation)
@@ -1045,6 +1042,12 @@ public partial class MainWindow
 
     private async void WatchRemoveMusicToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (_stemsBusy)
+        {
+            WatchRemoveMusicToggle.IsChecked = true;
+            ActionStatusText.Text = "Still splitting voice and music — please wait a moment.";
+            return;
+        }
         await ToggleStemAsync(voice: false);
         WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
     }

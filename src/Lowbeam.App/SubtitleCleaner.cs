@@ -66,7 +66,7 @@ internal static partial class SubtitleCleaner
         for (int i = 0; i < kept.Count; i++)
         {
             (double start, double end, string text) = kept[i];
-            double reading = Math.Clamp(1.2 + (text.Length / 13.0), 2.0, 7.0);
+            double reading = Math.Clamp(1.8 + (text.Length / 10.0), 2.5, 11.0);
             if (!text.StartsWith('['))
             {
                 end = Math.Min(end, start + reading);

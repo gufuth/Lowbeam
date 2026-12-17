@@ -455,6 +455,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         Set("brightness", F(look.Brightness * 0.28));
         Set("contrast", F(look.Contrast * 0.70));
         Set("saturation", F(look.Colour * 0.90));
+        Set("hue", F(Math.Clamp(look.Hue / 1.8, -100, 100)));
         ApplyVideoFilters();
         return true;
     }

@@ -350,23 +350,51 @@ public partial class MainWindow
             string tmp = Path.Combine(Path.GetTempPath(), $"lowbeam_img_{Guid.NewGuid():N}.png");
             try
             {
-                ProcessStartInfo psi = new()
+                string ext = Path.GetExtension(path).ToLowerInvariant();
+                if (ext is ".dng" or ".cr2" or ".cr3" or ".nef" or ".arw" or ".raf" or ".orf" or ".rw2"
+                    && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RawDecodeScript))
                 {
-                    FileName = ffmpeg.FfmpegPath,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardError = true
-                };
-                string[] args = maxWidth > 0
-                    ? ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", "-vf", $"scale={maxWidth}:-2", tmp]
-                    : ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", tmp];
-                foreach (string a in args)
-                {
-                    psi.ArgumentList.Add(a);
+                    ProcessStartInfo rawPsi = new()
+                    {
+                        FileName = LowbeamPaths.VisionPython,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true
+                    };
+                    rawPsi.ArgumentList.Add(LowbeamPaths.RawDecodeScript);
+                    rawPsi.ArgumentList.Add("--input");
+                    rawPsi.ArgumentList.Add(path);
+                    rawPsi.ArgumentList.Add("--output");
+                    rawPsi.ArgumentList.Add(tmp);
+                    if (maxWidth > 0)
+                    {
+                        rawPsi.ArgumentList.Add("--max-width");
+                        rawPsi.ArgumentList.Add(maxWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    }
+                    using Process? rawProc = Process.Start(rawPsi);
+                    rawProc?.WaitForExit(20_000);
                 }
 
-                using Process? p = Process.Start(psi);
-                p?.WaitForExit(15_000);
+                if (!File.Exists(tmp))
+                {
+                    ProcessStartInfo psi = new()
+                    {
+                        FileName = ffmpeg.FfmpegPath,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true
+                    };
+                    string[] args = maxWidth > 0
+                        ? ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", "-vf", $"scale={maxWidth}:-2", tmp]
+                        : ["-hide_banner", "-loglevel", "error", "-y", "-i", path, "-frames:v", "1", tmp];
+                    foreach (string a in args)
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+
+                    using Process? p = Process.Start(psi);
+                    p?.WaitForExit(15_000);
+                }
                 if (!File.Exists(tmp))
                 {
                     return null;
@@ -710,6 +738,7 @@ public partial class MainWindow
         PictureSharpnessSlider.Value = 0;
         if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = "0";
         if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = "0";
+        if (PictureTintValueText is not null) PictureTintValueText.Text = "0";
         if (PictureSharpnessValueText is not null) PictureSharpnessValueText.Text = "0";
         RenderActivePictureVisual();
     }
@@ -874,10 +903,10 @@ public partial class MainWindow
             return;
         }
         ColorCastResult res = ColorCastAnalyzer.AnalyzeBitmap(baseSrc);
-        PictureWarmthSlider.Value = Math.Clamp(res.SuggestedTemp * 0.5, -50, 50);
+        PictureWarmthSlider.Value = Math.Clamp(res.SuggestedTemp, -100, 100);
         if (PictureTintSlider is not null)
         {
-            PictureTintSlider.Value = Math.Clamp(res.SuggestedTint * 0.5, -50, 50);
+            PictureTintSlider.Value = Math.Clamp(res.SuggestedTint, -100, 100);
         }
         ShowToast(res.Summary, null);
     }

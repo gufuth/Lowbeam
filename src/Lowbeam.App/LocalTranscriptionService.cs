@@ -1304,6 +1304,10 @@ internal sealed class LocalTranscriptionService
                         if (process.ExitCode == 0 && File.Exists(outputSrtPath))
                         {
                             string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                            if (string.IsNullOrWhiteSpace(cleaned))
+                            {
+                                return false;
+                            }
                             WriteTextAtomically(outputSrtPath, cleaned);
                             return true;
                         }
@@ -1407,6 +1411,10 @@ internal sealed class LocalTranscriptionService
                         if (process.ExitCode == 0 && File.Exists(outputSrtPath))
                         {
                             string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                            if (string.IsNullOrWhiteSpace(cleaned))
+                            {
+                                return false;
+                            }
                             WriteTextAtomically(outputSrtPath, cleaned);
                             return true;
                         }
@@ -2193,7 +2201,7 @@ internal sealed class LocalTranscriptionService
         }
         if (options.RemoveMusic)
         {
-            parts.Add("voices-only-stem-v3");
+            parts.Add($"voices-only-stem-v4-{EnhanceCopyService.StemEngine}");
         }
         if (options.TranslateToEnglish)
         {
@@ -2209,6 +2217,7 @@ internal sealed class LocalTranscriptionService
         {
             LocalTranscriptionEngine.GeminiTranscribe1 => "gemini-transcribe-1-v1",
             LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3",
+            LocalTranscriptionEngine.Qwen3Asr => "qwen3-asr-1.7b-v1",
             LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => "fw-large-v3-v1",
             _ => "whisper-cpp-turbo-v1",
         });

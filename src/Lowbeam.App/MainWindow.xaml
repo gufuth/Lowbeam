@@ -1919,6 +1919,12 @@
                                                 <TextBlock x:Name="PicTintValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicTint" Margin="0,2,0,0" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Hue" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
+                                                <TextBlock x:Name="PicHueValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
+                                            <Slider x:Name="PicHue" Margin="0,2,0,0" Minimum="-180" Maximum="180" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
+                                        </StackPanel>
                                         <UniformGrid Rows="1" Columns="2">
                                             <Button x:Name="WatchAutoColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Auto Fix Color Cast" Click="WatchAutoColorFix_Click" ToolTip="Detects pink, green, or warm/cool color casts and balances them automatically." />
                                             <Button x:Name="WatchExportColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Export Color-Fixed" Click="WatchExportColorFix_Click" ToolTip="Saves a new color-corrected MP4 copy beside the original." />
@@ -2135,13 +2141,14 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Warm Vocals (Mel-Band RoFormer): Smooth natural vocals on singing/acoustics.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; SC-Former runs fastest.">
+                                            <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; Mel-Band RoFormer keeps warm vocals; SC-Former runs fastest.">
                                                 <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
                                                 <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
+                                                <ComboBoxItem Content="Warm Vocals (Mel-Band RoFormer)" Tag="mel_band_roformer" />
                                                 <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
                                             </ComboBox>
@@ -2203,6 +2210,22 @@
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhDenoiseButton" Tag="denoise" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Removes heavy film grain cleanly across 5 frames using FastDVDnet without ghosting.">Clean grain (FastDVDnet)</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Rebuilds muffled speech via Resemble Enhance on GPU."><TextBlock Text="Studio Voice Restore" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,6">
+                                                <StackPanel>
+                                                    <Grid Margin="0,0,0,2">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                                        <TextBlock x:Name="WatchResembleMixValueText" Grid.Column="1" Text="75%" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Grid>
+                                                    <Slider x:Name="WatchResembleMixSlider" Minimum="0" Maximum="100" Value="75" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,0,0,4" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <TextBlock Text="Clean noise first (MossFormer2)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" />
+                                                        <CheckBox x:Name="WatchResembleChainToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundResembleChainToggle_Click" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Removes heavy room echo &amp; archival noise at 48 kHz via MossFormer2."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over an object to erase it in the video clip via ProPainter."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                             <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix broken timestamps, sped-up playback, broken audio, or truncated MP4/MOV files via untrunc."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         </StackPanel>
@@ -2617,12 +2640,12 @@
                                             <TextBlock Text="Warmth" Foreground="{StaticResource TextBrush}" FontSize="12" />
                                             <TextBlock x:Name="PictureWarmthValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                         </Grid>
-                                        <Slider x:Name="PictureWarmthSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Slider x:Name="PictureWarmthSlider" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
                                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Tint (Green ↔ Magenta)" Foreground="{StaticResource TextBrush}" FontSize="12" />
                                             <TextBlock x:Name="PictureTintValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                         </Grid>
-                                        <Slider x:Name="PictureTintSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Slider x:Name="PictureTintSlider" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
                                         <Button x:Name="PictureAutoColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Content="Auto Fix Color Cast" Click="PictureAutoColorFix_Click" Margin="0,0,0,10" ToolTip="Detects pink, green, or warm/cool color casts and balances them automatically." />
                                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sharpness" Foreground="{StaticResource TextBrush}" FontSize="12" />
@@ -2805,13 +2828,14 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Warm Vocals (Mel-Band RoFormer): Smooth natural vocals on singing/acoustics.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; SC-Former runs fastest.">
+                                            <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; Mel-Band RoFormer keeps warm vocals; SC-Former runs fastest.">
                                                 <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
                                                 <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
+                                                <ComboBoxItem Content="Warm Vocals (Mel-Band RoFormer)" Tag="mel_band_roformer" />
                                                 <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
                                             </ComboBox>

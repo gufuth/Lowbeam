@@ -108,7 +108,17 @@ internal static class ColorCastAnalyzer
             psi.ArgumentList.Add(tempPng);
 
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
-            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+            try
+            {
+                await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
+            _ = await errTask.ConfigureAwait(false);
             if (!File.Exists(tempPng))
             {
                 throw new InvalidDataException("Could not read a video frame for color analysis.");
@@ -152,76 +162,130 @@ internal static class ColorCastAnalyzer
                 $"eq=brightness={bright:0.###}:contrast={cont:0.###}:saturation={sat:0.###}:gamma={gamma:0.###}"));
         }
 
+        if (Math.Abs(look.Hue) > 0.5)
+        {
+            filters.Add(FormattableString.Invariant($"hue=h={look.Hue:0.##}"));
+        }
+
+        if (look.Banding > 0.5)
+        {
+            double band = Math.Clamp(look.Banding / 100.0, 0.0, 1.0);
+            float thr = (float)(0.015 + 0.055 * band);
+            filters.Add(FormattableString.Invariant($"deband=1thr={thr:0.###}:2thr={thr:0.###}:3thr={thr:0.###}:range=16"));
+        }
+
+        if (look.Grain > 0.5)
+        {
+            double lumaSpatial = Math.Clamp(look.Grain / 100.0 * 7.5, 0.5, 8.0);
+            double chromaSpatial = lumaSpatial * 0.75;
+            filters.Add(FormattableString.Invariant($"hqdn3d={lumaSpatial:0.##}:{chromaSpatial:0.##}:4:3"));
+        }
+
+        if (look.Sharp > 0.5 || look.Clarity > 0.5)
+        {
+            double amt = Math.Clamp((look.Sharp * 0.012) + (look.Clarity * 0.008), 0.1, 1.8);
+            filters.Add(FormattableString.Invariant($"unsharp=5:5:{amt:0.##}:5:5:0.0"));
+        }
+
         return filters.Count == 0 ? "null" : string.Join(',', filters);
     }
 
     internal static async Task<string> ExportColorFixedVideoAsync(
         string ffmpegPath, string mediaPath, PictureLook look, CancellationToken ct)
     {
-        string dir = Path.GetDirectoryName(mediaPath)!;
-        string stem = Path.GetFileNameWithoutExtension(mediaPath);
-        string target = Path.Combine(dir, $"{stem} (color fixed).mp4");
-        for (int n = 2; File.Exists(target); n++)
-        {
-            target = Path.Combine(dir, $"{stem} (color fixed {n}).mp4");
-        }
-        string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
         string vf = BuildFfmpegFilter(look);
-
-        async Task<int> RunEncodeAsync(bool nvenc)
+        if (vf == "null")
         {
-            ProcessStartInfo psi = new()
-            {
-                FileName = ffmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            psi.ArgumentList.Add("-hide_banner");
-            psi.ArgumentList.Add("-loglevel");
-            psi.ArgumentList.Add("error");
-            psi.ArgumentList.Add("-y");
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(mediaPath);
-            psi.ArgumentList.Add("-map");
-            psi.ArgumentList.Add("0:v:0");
-            psi.ArgumentList.Add("-map");
-            psi.ArgumentList.Add("0:a?");
-            psi.ArgumentList.Add("-vf");
-            psi.ArgumentList.Add(vf);
-            string[] codecArgs = nvenc
-                ? ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", temp]
-                : ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", temp];
-            foreach (string a in codecArgs)
-            {
-                psi.ArgumentList.Add(a);
-            }
-
-            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
-            Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
-            await p.WaitForExitAsync(ct).ConfigureAwait(false);
-            _ = await errTask.ConfigureAwait(false);
-            return p.ExitCode;
+            throw new InvalidOperationException("Adjust a color, light, grain, or sharpness slider first.");
         }
 
-        try
-        {
-            int code = await RunEncodeAsync(nvenc: true).ConfigureAwait(false);
-            if (code != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Export color-fixed copy",
+            Path.GetFileName(mediaPath),
+            async (ctx, jobCt) =>
             {
-                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
-                code = await RunEncodeAsync(nvenc: false).ConfigureAwait(false);
-            }
-            if (code != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException("Color-fixed export failed.");
-            }
-            File.Move(temp, target, overwrite: false);
-            return target;
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
-        }
+                string dir = Path.GetDirectoryName(mediaPath)!;
+                string stem = Path.GetFileNameWithoutExtension(mediaPath);
+                string target = Path.Combine(dir, $"{stem} (color fixed).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{stem} (color fixed {n}).mp4");
+                }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+
+                async Task<int> RunEncodeAsync(bool nvenc)
+                {
+                    ProcessStartInfo psi = new()
+                    {
+                        FileName = ffmpegPath,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true
+                    };
+                    psi.ArgumentList.Add("-hide_banner");
+                    psi.ArgumentList.Add("-loglevel");
+                    psi.ArgumentList.Add("error");
+                    psi.ArgumentList.Add("-y");
+                    psi.ArgumentList.Add("-i");
+                    psi.ArgumentList.Add(mediaPath);
+                    psi.ArgumentList.Add("-map");
+                    psi.ArgumentList.Add("0:v:0");
+                    psi.ArgumentList.Add("-map");
+                    psi.ArgumentList.Add("0:a?");
+                    psi.ArgumentList.Add("-vf");
+                    psi.ArgumentList.Add(vf);
+                    string[] codecArgs = nvenc
+                        ? ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "17", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", temp]
+                        : ["-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", temp];
+                    foreach (string a in codecArgs)
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+
+                    using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
+                    ctx.TrackProcess(p);
+                    Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+                    try
+                    {
+                        await p.WaitForExitAsync(jobCt).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                        throw;
+                    }
+                    finally
+                    {
+                        ctx.UntrackProcess(p);
+                    }
+                    _ = await errTask.ConfigureAwait(false);
+                    return p.ExitCode;
+                }
+
+                try
+                {
+                    ctx.ReportProgress(20, "Encoding color-fixed copy (NVENC)…");
+                    int code = await RunEncodeAsync(nvenc: true).ConfigureAwait(false);
+                    if (code != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+                        ctx.ReportProgress(35, "Encoding color-fixed copy (CPU fallback)…");
+                        code = await RunEncodeAsync(nvenc: false).ConfigureAwait(false);
+                    }
+                    if (code != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("Color-fixed export failed.");
+                    }
+                    ctx.ReportProgress(95, "Finalizing copy…");
+                    File.Move(temp, target, overwrite: false);
+                    return target;
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+                }
+            },
+            ct,
+            p => p).ConfigureAwait(false);
     }
 }

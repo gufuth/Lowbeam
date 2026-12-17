@@ -11,9 +11,10 @@ internal sealed record PictureLook(
     double Banding = 0,
     double Clarity = 0,
     double Temp = 0,
-    double Tint = 0)
+    double Tint = 0,
+    double Hue = 0)
 {
-    internal static readonly PictureLook Neutral = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    internal static readonly PictureLook Neutral = new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 
     internal bool IsNeutral => this == Neutral;
 }

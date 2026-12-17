@@ -38,8 +38,9 @@ try {
         "python\_ort_cuda.py", "python\darkir_fast.py", "python\propainter_erase.py",
         "python\siglip2_scene_search.py", "python\resemble_voice.py", "python\rife_v426.py",
         "python\spandrel_upscale.py", "python\pulse_upscale.py",
-        "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\mossformer_rescue.py", "python\pmrf_faces.py",
-        "python\ocr_frame.py", "python\diarize_speakers.py"
+        "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\qwen3_asr.py",
+        "python\mossformer_rescue.py", "python\pmrf_faces.py", "python\fastdvdnet_denoise.py", "python\raw_decode.py",
+        "python\ocr_frame.py", "python\diarize_speakers.py", "Shaders\lb_whitebalance.glsl"
     )) {
         if (-not (Test-Path (Join-Path $StageDir $req))) {
             throw "Missing staged artifact: $req"

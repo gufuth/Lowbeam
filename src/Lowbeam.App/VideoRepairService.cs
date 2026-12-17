@@ -73,8 +73,16 @@ internal static class VideoRepairService
             }
 
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
-            Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
-            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+            try
+            {
+                await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
             string err = (await errTask.ConfigureAwait(false)).Trim();
 
             if ((p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024) && fixSpeedAndAudio)
@@ -99,8 +107,17 @@ internal static class VideoRepairService
                     fallback.ArgumentList.Add(a);
                 }
                 using Process p2 = Process.Start(fallback) ?? throw new InvalidOperationException("Could not start ffmpeg fallback.");
-                err = (await p2.StandardError.ReadToEndAsync(ct).ConfigureAwait(false)).Trim();
-                await p2.WaitForExitAsync(ct).ConfigureAwait(false);
+                Task<string> err2Task = p2.StandardError.ReadToEndAsync(CancellationToken.None);
+                try
+                {
+                    await p2.WaitForExitAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    try { if (!p2.HasExited) p2.Kill(entireProcessTree: true); } catch { }
+                    throw;
+                }
+                err = (await err2Task.ConfigureAwait(false)).Trim();
                 if (p2.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
                 {
                     throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Video repair failed." : err);
@@ -160,14 +177,21 @@ internal static class VideoRepairService
             psi.ArgumentList.Add(stagedCorrupt);
 
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start untrunc.exe.");
-            Task<string> outTask = p.StandardOutput.ReadToEndAsync(ct);
-            Task<string> errTask = p.StandardError.ReadToEndAsync(ct);
-            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            Task<string> outTask = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+            try
+            {
+                await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                throw;
+            }
             string outText = await outTask.ConfigureAwait(false);
             string errText = await errTask.ConfigureAwait(false);
 
-            string? fixedFile = Directory.EnumerateFiles(workDir, "*_fixed*")
-                .FirstOrDefault(f => new FileInfo(f).Length > 1024);
+            string? fixedFile = FindRecoveredFile(workDir, stagedCorrupt);
             if (fixedFile is null)
             {
                 throw new InvalidDataException(string.IsNullOrWhiteSpace(errText)
@@ -183,4 +207,10 @@ internal static class VideoRepairService
             try { if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true); } catch (IOException) { }
         }
     }
+
+    internal static string? FindRecoveredFile(string workDir, string stagedCorruptPath) =>
+        Directory.EnumerateFiles(workDir, "*_fixed*")
+            .FirstOrDefault(f =>
+                !string.Equals(f, stagedCorruptPath, StringComparison.OrdinalIgnoreCase) &&
+                new FileInfo(f).Length > 1024);
 }

@@ -12,7 +12,8 @@
 
 //!HOOK MAIN
 //!BIND HOOKED
-//!WHEN WB_TEMP 0.001 > WB_TEMP -0.001 < + WB_TINT 0.001 > + WB_TINT -0.001 < +
+//!DESC [lowbeam] white balance
+//!WHEN WB_TEMP WB_TEMP * WB_TINT WB_TINT * + 0.000001 >
 
 vec4 hook() {
     vec4 c = HOOKED_texOff(0.0);
