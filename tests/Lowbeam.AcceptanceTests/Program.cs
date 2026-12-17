@@ -1621,8 +1621,8 @@ internal static class Program
 
     private static void MediaRegistryCoversAllFormatsAndExpandsFolders() => WithTestRoot(root =>
     {
-        Require(MediaRegistry.AllSupportedExtensions.Count >= 33, "expected at least 33 supported extensions");
-        foreach (string ext in new[] { ".opus", ".aac", ".wma", ".mka", ".wmv", ".ts", ".jpg", ".png", ".webp", ".avif", ".heic" })
+        Require(MediaRegistry.AllSupportedExtensions.Count >= 60, "expected at least 60 supported extensions");
+        foreach (string ext in new[] { ".opus", ".aac", ".wma", ".mka", ".wmv", ".ts", ".mts", ".mxf", ".alac", ".ac3", ".jpg", ".png", ".webp", ".avif", ".heic", ".jxl", ".dng" })
         {
             Require(MediaRegistry.IsSupported("test" + ext), $"MediaRegistry missing {ext}");
         }
@@ -2181,7 +2181,7 @@ internal static class Program
     {
         Require(WindowsFileAssociationService.AdmittedExtensions.Count == MediaRegistry.AllSupportedExtensions.Count,
             $"Expected {MediaRegistry.AllSupportedExtensions.Count} extensions, got {WindowsFileAssociationService.AdmittedExtensions.Count}");
-        foreach (string ext in new[] { ".mp4", ".opus", ".jpg", ".webp", ".heic" })
+        foreach (string ext in new[] { ".mp4", ".opus", ".jpg", ".webp", ".heic", ".jxl", ".mts", ".alac", ".dng" })
         {
             Require(WindowsFileAssociationService.AdmittedExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase),
                 $"Missing admitted extension {ext}");

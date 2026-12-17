@@ -208,7 +208,7 @@ internal static partial class SilenceDetectionService
             psi.ArgumentList.Add("-y");
             psi.ArgumentList.Add("-i");
             psi.ArgumentList.Add(mediaPath);
-            psi.ArgumentList.Add("-filter_complex_script");
+            psi.ArgumentList.Add("-/filter_complex");
             psi.ArgumentList.Add(filterScript);
             if (isVideo)
             {
