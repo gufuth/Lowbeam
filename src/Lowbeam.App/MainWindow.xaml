@@ -1888,7 +1888,7 @@
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <StackPanel Orientation="Horizontal"><TextBlock Text="Brightness" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicBrightnessValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
-                                            <Slider x:Name="PicBrightness" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
+                                            <Slider x:Name="PicBrightness" Margin="0,2,0,0" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
@@ -1896,12 +1896,33 @@
                                                 <TextBlock x:Name="PicContrastValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicContrast" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
-                                        <StackPanel>
+                                        <StackPanel Margin="0,0,0,12">
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <StackPanel Orientation="Horizontal"><TextBlock Text="Colour" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
                                                 <TextBlock x:Name="PicColourValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
-                                            <Slider x:Name="PicColour" Margin="0,2,0,0" Minimum="0" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
+                                            <Slider x:Name="PicColour" Margin="0,2,0,0" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
+                                        <StackPanel Margin="0,0,0,12">
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal"><TextBlock Text="Temp (Cool ↔ Warm)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" /></StackPanel>
+                                                <TextBlock x:Name="PicTempValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
+                                            <Slider x:Name="PicTemp" Margin="0,2,0,0" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
+                                        </StackPanel>
+                                        <StackPanel Margin="0,0,0,10">
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="Tint (Green ↔ Magenta)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
+                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Fixes pink, magenta, or green color casts live on GPU. Negative values pull green to neutralize pink/magenta tint.">
+                                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                </StackPanel>
+                                                <TextBlock x:Name="PicTintValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
+                                            <Slider x:Name="PicTint" Margin="0,2,0,0" Minimum="-100" Maximum="100" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
+                                        </StackPanel>
+                                        <UniformGrid Rows="1" Columns="2">
+                                            <Button x:Name="WatchAutoColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Auto Fix Color Cast" Click="WatchAutoColorFix_Click" ToolTip="Detects pink, green, or warm/cool color casts and balances them automatically." />
+                                            <Button x:Name="WatchExportColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Export Color-Fixed" Click="WatchExportColorFix_Click" ToolTip="Saves a new color-corrected MP4 copy beside the original." />
+                                        </UniformGrid>
                                     </StackPanel>
                                 </Border>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
@@ -2173,15 +2194,17 @@
                                     <StackPanel>
                                         <TextBlock Text="AI ENHANCE COPIES" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <RadioButton x:Name="EnhTabClip" GroupName="EnhTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Checked="EnhTab_Changed">Whole clip</RadioButton>
+                                            <RadioButton x:Name="EnhTabClip" GroupName="EnhTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Checked="EnhTab_Changed">Clip (10s)</RadioButton>
                                             <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
                                         </UniformGrid>
                                         <StackPanel x:Name="EnhClipPanel">
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Bigger and sharper</Button></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Smoother motion</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="2x RealPLKSR no-ghost AI upscale on CUDA.">Bigger and sharper</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Doubles frame rate via RIFE v4.26.">Smoother motion</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhDenoiseButton" Tag="denoise" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Removes heavy film grain cleanly across 5 frames using FastDVDnet without ghosting.">Clean grain (FastDVDnet)</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Rebuilds muffled speech via Resemble Enhance on GPU."><TextBlock Text="Studio Voice Restore" TextTrimming="CharacterEllipsis" /></Button></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over an object to erase it in the video clip via ProPainter."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over an object to erase it in the video clip via ProPainter."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix broken timestamps, sped-up playback, broken audio, or truncated MP4/MOV files via untrunc."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button></Grid>
@@ -2595,6 +2618,12 @@
                                             <TextBlock x:Name="PictureWarmthValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                         </Grid>
                                         <Slider x:Name="PictureWarmthSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Tint (Green ↔ Magenta)" Foreground="{StaticResource TextBrush}" FontSize="12" />
+                                            <TextBlock x:Name="PictureTintValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PictureTintSlider" Minimum="-50" Maximum="50" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PictureAdjustSlider_Changed" MouseDoubleClick="PictureAdjustSlider_DoubleClick" Margin="0,2,0,10" />
+                                        <Button x:Name="PictureAutoColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Content="Auto Fix Color Cast" Click="PictureAutoColorFix_Click" Margin="0,0,0,10" ToolTip="Detects pink, green, or warm/cool color casts and balances them automatically." />
                                         <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sharpness" Foreground="{StaticResource TextBrush}" FontSize="12" />
                                             <TextBlock x:Name="PictureSharpnessValueText" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />

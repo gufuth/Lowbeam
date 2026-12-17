@@ -301,7 +301,8 @@ internal static class Program
             ("CloudGpuSettingsStore round-trips and defaults to local", CloudGpuSettingsStoreRoundTripsAndDefaultsToLocal),
             ("CloudGpuService parses real rclone progress lines", CloudGpuRcloneProgressParserHandlesRealStatsLines),
             ("CloudGpu notebook and UI controls meet contracts", CloudGpuNotebookAndUiControlsMeetContracts),
-            ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks)
+            ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks),
+            ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3412,6 +3413,61 @@ internal static class Program
         })
         {
             Require(xaml.Contains(expected, StringComparison.Ordinal), $"MainWindow.xaml missing {expected}");
+        }
+    }
+
+    private static void Phase4EnhanceColorRepairAndDenoiseChecks()
+    {
+        string shaderPath = Path.Combine(AppContext.BaseDirectory, "Shaders", "lb_whitebalance.glsl");
+        Require(File.Exists(shaderPath), $"Missing compiled white balance shader: {shaderPath}");
+        string shader = File.ReadAllText(shaderPath);
+        Require(shader.Contains("//!PARAM WB_TEMP", StringComparison.Ordinal) && shader.Contains("//!PARAM WB_TINT", StringComparison.Ordinal),
+            "lb_whitebalance.glsl missing WB_TEMP/WB_TINT params");
+
+        // Synthetic pink/magenta cast image (R=180, G=110, B=170) -> negative SuggestedTint (pulls green to neutralize pink)
+        byte[] pinkBgra = new byte[10 * 10 * 4];
+        for (int i = 0; i < pinkBgra.Length; i += 4)
+        {
+            pinkBgra[i] = 170;     // B
+            pinkBgra[i + 1] = 110; // G
+            pinkBgra[i + 2] = 180; // R
+            pinkBgra[i + 3] = 255; // A
+        }
+        ColorCastResult pinkRes = ColorCastAnalyzer.AnalyzeBgraBytes(pinkBgra, 10, 10);
+        Require(pinkRes.SuggestedTint < -15, $"Expected negative Tint for pink cast, got {pinkRes.SuggestedTint}");
+        string filter = ColorCastAnalyzer.BuildFfmpegFilter(new PictureLook(0, 0, 0, 0, 0, 0, 0, 0, pinkRes.SuggestedTemp, pinkRes.SuggestedTint));
+        Require(filter.Contains("colorbalance=", StringComparison.Ordinal), $"Expected colorbalance filter, got {filter}");
+
+        string? untrunc = VideoRepairService.FindUntruncExe();
+        Require(!string.IsNullOrEmpty(untrunc) && File.Exists(untrunc), "untrunc.exe not found under LocalAppData");
+
+        string? upscale = EnhanceCopyService.FindUpscaleModel();
+        Require(!string.IsNullOrEmpty(upscale) && Path.GetFileName(upscale).Contains("realplksr", StringComparison.OrdinalIgnoreCase),
+            $"Expected RealPLKSR preferred upscale model, got {upscale}");
+
+        string? fastdvd = EnhanceCopyService.FindFastDvdNetModel();
+        Require(!string.IsNullOrEmpty(fastdvd) && File.Exists(fastdvd), "fastdvdnet.pth not found under LocalAppData");
+        Require(File.Exists(LowbeamPaths.FastDvdNetScript), $"Missing {LowbeamPaths.FastDvdNetScript}");
+
+        string enhCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "EnhanceCopyService.cs"));
+        Require(enhCs.Contains("h264_nvenc", StringComparison.Ordinal), "EnhanceCopyService missing h264_nvenc");
+        Require(enhCs.Contains("\"-map\", \"0:v:0?\"", StringComparison.Ordinal), "CreateCleanVoicesAsync missing -map 0:v:0?");
+
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string name in new[]
+        {
+            "x:Name=\"PicTemp\"",
+            "x:Name=\"PicTint\"",
+            "x:Name=\"WatchAutoColorFixBtn\"",
+            "x:Name=\"WatchExportColorFixBtn\"",
+            "x:Name=\"EnhDenoiseButton\"",
+            "x:Name=\"WatchRepairVideoButton\"",
+            "x:Name=\"PictureTintSlider\"",
+            "x:Name=\"PictureAutoColorFixBtn\"",
+            ">Clip (10s)<"
+        })
+        {
+            Require(xaml.Contains(name, StringComparison.Ordinal), $"MainWindow.xaml missing {name}");
         }
     }
 }

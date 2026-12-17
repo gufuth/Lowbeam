@@ -481,7 +481,7 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private static readonly string ShaderDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Shaders");
 
-    private static readonly string[] ShaderFiles = ["lb_shadows.glsl", "lb_denoise_knlm.glsl", "lb_sharpen_cas.glsl", "lb_clarity.glsl"];
+    private static readonly string[] ShaderFiles = ["lb_whitebalance.glsl", "lb_shadows.glsl", "lb_denoise_knlm.glsl", "lb_sharpen_cas.glsl", "lb_clarity.glsl"];
 
     /// <summary>Loads the GPU picture shaders (shadow lift, denoise, sharpen) and sets their live strengths.</summary>
     private void ApplyPictureShaders()
@@ -497,7 +497,8 @@ internal sealed class MpvEngine : IPlaybackEngine
             Set("deband-grain", F(6 + 18 * band));
         }
 
-        bool anyLook = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0;
+        bool anyLook = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0
+            || Math.Abs(_look.Temp) > 0.01 || Math.Abs(_look.Tint) > 0.01;
         bool skipHeavy = GpuPicker.IsRemoteSession;
         List<string> paths = [];
         if (anyLook)
@@ -526,7 +527,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         if (anyLook)
         {
             Set("glsl-shader-opts",
-                $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)}");
+                $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)},WB_TEMP={F(_look.Temp / 100)},WB_TINT={F(_look.Tint / 100)}");
         }
     }
 

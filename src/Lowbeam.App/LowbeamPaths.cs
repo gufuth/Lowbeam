@@ -100,6 +100,8 @@ internal static class LowbeamPaths
 
     internal static string SpandrelUpscaleScript => Path.Combine(PythonScriptsDir, "spandrel_upscale.py");
 
+    internal static string FastDvdNetScript => Path.Combine(PythonScriptsDir, "fastdvdnet_denoise.py");
+
     internal static string PulseUpscaleScript => Path.Combine(PythonScriptsDir, "pulse_upscale.py");
 
     internal static string KandinskySrScript => Path.Combine(PythonScriptsDir, "kandinsky_sr.py");

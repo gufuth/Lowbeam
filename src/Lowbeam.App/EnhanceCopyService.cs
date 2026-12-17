@@ -25,6 +25,7 @@ internal static class EnhanceCopyService
     [
         new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
         new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
+        new("denoise", "Clean grain (FastDVDnet)", "Removes heavy film grain & noise across 5 frames cleanly without ghosting.", "clean grain", "", "", "fastdvdnet_denoise.py"),
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
         new("voices", "Remove background noise", "Takes hiss, hum, fans and room noise out of the sound so talking is clearer. The picture is kept as it is.", "clean voices", "deepfilter", "deep-filter.exe"),
         // Python tools: about 10 to 15 seconds per picture, so they work on the frame you are looking at.
@@ -52,13 +53,20 @@ internal static class EnhanceCopyService
         {
             return null;
         }
-        return Directory.EnumerateFiles(upscaleDir, "*.pth")
-            .Concat(Directory.EnumerateFiles(upscaleDir, "*.safetensors"))
-            .FirstOrDefault();
+        List<string> files = Directory.EnumerateFiles(upscaleDir, "*.safetensors")
+            .Concat(Directory.EnumerateFiles(upscaleDir, "*.pth"))
+            .ToList();
+        return files.FirstOrDefault(f => Path.GetFileName(f).Contains("realplksr", StringComparison.OrdinalIgnoreCase))
+            ?? files.FirstOrDefault();
+    }
+    internal static string? FindFastDvdNetModel()
+    {
+        string path = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Denoise", "fastdvdnet.pth");
+        return File.Exists(path) ? path : null;
     }
     private static string VenvPythonFor(EnhanceTool tool)
     {
-        if (tool.Id is "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
+        if (tool.Id is "sharper" or "smoother" or "denoise" or "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
         }
@@ -165,6 +173,30 @@ internal static class EnhanceCopyService
 
     internal static string? FindToolFolder(EnhanceTool tool)
     {
+        if (tool.Id == "sharper" &&
+            FindUpscaleModel() is not null &&
+            File.Exists(LowbeamPaths.VisionPython) &&
+            File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+        {
+            return LowbeamPaths.PythonScriptsDir;
+        }
+
+        if (tool.Id == "smoother")
+        {
+            string rifeV426Pkl = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "RIFE", "rife-v4.26", "train_log", "flownet.pkl");
+            if (File.Exists(rifeV426Pkl) && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RifeV426Script))
+            {
+                return LowbeamPaths.PythonScriptsDir;
+            }
+        }
+
+        if (tool.Id == "denoise")
+        {
+            return FindFastDvdNetModel() is not null && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.FastDvdNetScript)
+                ? LowbeamPaths.PythonScriptsDir
+                : null;
+        }
+
         if (tool.Script is not null)
         {
             string scriptPath = tool.Id switch
@@ -174,6 +206,7 @@ internal static class EnhanceCopyService
                 "resemble" => LowbeamPaths.ResembleScript,
                 "mossformer" => LowbeamPaths.MossFormerScript,
                 "faces" => LowbeamPaths.PmrfFacesScript,
+                "denoise" => LowbeamPaths.FastDvdNetScript,
                 _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)
             };
             return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;
@@ -245,7 +278,7 @@ internal static class EnhanceCopyService
             return await CreateAudioPythonToolAsync(tool, LowbeamPaths.MossFormerScript, "Rescuing archival speech (MossFormer2 48 kHz)…", media, startSeconds, seconds, status, cancellation);
         }
 
-        if (tool.Script is not null)
+        if (tool.Script is not null && tool.Id != "denoise")
         {
             return await CreateStillAsync(tool, media, startSeconds, ffmpeg, status, cancellation);
         }
@@ -333,6 +366,13 @@ internal static class EnhanceCopyService
                                 outFps = fps * 2;
                                 break;
                             }
+                        case "denoise":
+                            {
+                                string denoiseModel = FindFastDvdNetModel() ?? throw new InvalidOperationException("FastDVDnet weights are not installed.");
+                                await RunAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.FastDvdNetScript), jobToken,
+                                    LowbeamPaths.FastDvdNetScript, "--input-dir", inDir, "--output-dir", outDir, "--model", denoiseModel, "--sigma", "22");
+                                break;
+                            }
                         default:
                             throw new InvalidOperationException($"Unsupported video enhancement tool: {tool.Id}");
                     }
@@ -357,8 +397,25 @@ internal static class EnhanceCopyService
                         args.AddRange(["-vf", scale]);
                     }
 
-                    args.AddRange(["-threads", HalfTheCores, "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp]);
-                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, args.ToArray());
+                    List<string> nvencArgs =
+                    [
+                        ..args,
+                        "-threads", HalfTheCores, "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "17", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp
+                    ];
+                    try
+                    {
+                        await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, nvencArgs.ToArray());
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        TryDelete(temp);
+                        List<string> cpuArgs =
+                        [
+                            ..args,
+                            "-threads", HalfTheCores, "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp
+                        ];
+                        await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken, cpuArgs.ToArray());
+                    }
                     if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
                     {
                         throw new InvalidDataException("The finished copy was empty.");
@@ -430,10 +487,20 @@ internal static class EnhanceCopyService
 
                     ctx.ReportProgress(80, "Muxing video and cleaned audio…");
                     status("Putting the video back together with the cleaned sound…");
-                    await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
-                        "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
-                        "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-avoid_negative_ts", "make_zero",
-                        "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
+                    bool hasRealVideo = await HasRealVideoAsync(ffmpeg.FfprobePath, media, jobToken);
+                    if (hasRealVideo)
+                    {
+                        await RunAsync(ffmpeg.FfmpegPath, folder: null, jobToken,
+                            "-hide_banner", "-loglevel", "error", "-n", "-ss", ss, "-t", len, "-i", media, "-i", cleaned,
+                            "-map", "0:v:0?", "-map", "1:a:0", "-c:v", "copy", "-avoid_negative_ts", "make_zero",
+                            "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", temp);
+                    }
+                    else
+                    {
+                        target = Path.ChangeExtension(target, ".wav");
+                        temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.wav");
+                        File.Copy(cleaned, temp, overwrite: true);
+                    }
                     if (!File.Exists(temp) || new FileInfo(temp).Length < 1024)
                     {
                         throw new InvalidDataException("The finished copy was empty.");

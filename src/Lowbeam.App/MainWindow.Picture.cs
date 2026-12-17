@@ -38,10 +38,12 @@ public partial class MainWindow
     private string? _picDarkIrResult;
     private CancellationTokenSource? _picDarkIrCancellation;
 
-    private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicGrain, PicSharp, PicBanding, PicClarity];
+    private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicTemp, PicTint, PicGrain, PicSharp, PicBanding, PicClarity];
 
     private PictureLook CurrentLook => new(
-        PicShadows.Value, PicBrightness.Value, PicContrast.Value, PicColour.Value, PicGrain.Value, PicSharp.Value, PicBanding.Value, PicClarity.Value);
+        PicShadows.Value, PicBrightness.Value, PicContrast.Value, PicColour.Value,
+        PicGrain.Value, PicSharp.Value, PicBanding.Value, PicClarity.Value,
+        PicTemp.Value, PicTint.Value);
 
     private bool PictureOpen => LookTabContent.Visibility == Visibility.Visible;
 
@@ -191,6 +193,95 @@ public partial class MainWindow
         {
             PicDarkIrButton.Content = DarkIrIdleText;
         }
+        if (EnhTabClip is not null)
+        {
+            EnhTabClip.Content = $"Clip ({_darkIrSeconds}s)";
+        }
+    }
+
+    private async void WatchAutoColorFix_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || !File.Exists(media) || MediaRegistry.IsAudio(media))
+        {
+            ShowToast("Open a video first.", null);
+            return;
+        }
+
+        WatchAutoColorFixBtn.IsEnabled = false;
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+            double posSec = Math.Max(0, (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000.0);
+            ColorCastResult res = await Task.Run(() => ColorCastAnalyzer.AnalyzeVideoFrameAsync(ffmpeg.FfmpegPath, media, posSec, CancellationToken.None));
+            _picLoading = true;
+            try
+            {
+                PicTemp.Value = res.SuggestedTemp;
+                PicTint.Value = res.SuggestedTint;
+            }
+            finally
+            {
+                _picLoading = false;
+            }
+            UpdatePictureLabels();
+            _engine?.SetPicture(CurrentLook);
+            RefreshBrighterLamp();
+            ActionStatusText.Text = res.Summary;
+            ShowToast(res.Summary, null);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Auto color fix failed: {ex.Message}", null);
+        }
+        finally
+        {
+            WatchAutoColorFixBtn.IsEnabled = true;
+        }
+    }
+
+    private async void WatchExportColorFix_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ownedMediaPath is not { } media || !File.Exists(media) || MediaRegistry.IsAudio(media))
+        {
+            ShowToast("Open a video first.", null);
+            return;
+        }
+        if (CurrentLook.IsNeutral)
+        {
+            ShowToast("Adjust color sliders or click Auto Fix Color Cast first.", null);
+            return;
+        }
+
+        WatchExportColorFixBtn.IsEnabled = false;
+        ActionStatusText.Text = "Exporting color-fixed video copy…";
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+            PictureLook look = CurrentLook;
+            string outPath = await Task.Run(() => ColorCastAnalyzer.ExportColorFixedVideoAsync(ffmpeg.FfmpegPath, media, look, CancellationToken.None));
+            RememberCopy(outPath, "Color-fixed copy");
+            RefreshRecentCopies();
+            ActionStatusText.Text = $"Saved {Path.GetFileName(outPath)}";
+            ShowToast($"Saved color-fixed copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Color export failed: {ex.Message}", null);
+        }
+        finally
+        {
+            WatchExportColorFixBtn.IsEnabled = true;
+        }
     }
 
     private void UpdateRtxSettingsRows()
@@ -269,7 +360,8 @@ public partial class MainWindow
             return;
         }
 
-        if (!DarkIrCopyService.FindRuntime().Ready)
+        bool useCloud = CloudGpuSettingsStore.Load().Enabled;
+        if (!useCloud && !DarkIrCopyService.FindRuntime().Ready)
         {
             PicDarkIrStatus.Text = "The DarkIR model is not on this PC yet.";
             return;
@@ -280,11 +372,13 @@ public partial class MainWindow
         _picDarkIrCancellation = cancellation;
         PicDarkIrButton.Content = "Cancel";
         PicDarkIrProgress.Visibility = Visibility.Visible;
-        PicDarkIrStatus.Text = "Working. This takes a few minutes. Keep watching meanwhile.";
+        PicDarkIrStatus.Text = useCloud
+            ? "Uploading clip to Colab Cloud GPU (0 MB local VRAM)…"
+            : "Working. This takes a few minutes. Keep watching meanwhile.";
         try
         {
             DarkIrResult result = await new DarkIrCopyService().CreateAsync(
-                media, start / 1000d, _darkIrSeconds, TimeSpan.FromMilliseconds(start).ToString("m\\:ss"), cancellation.Token);
+                media, start / 1000d, _darkIrSeconds, TimeSpan.FromMilliseconds(start).ToString("m\\:ss"), cancellation.Token, useCloudGpu: useCloud);
             _picDarkIrResult = result.OutputPath;
             RememberCopy(result.OutputPath, "Brighter (AI)");
             PicDarkIrStatus.Text = $"Ready: {Path.GetFileName(result.OutputPath)}. Your original is untouched.";

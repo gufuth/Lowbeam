@@ -89,6 +89,7 @@ public partial class MainWindow
         PictureMainImage.Source = _originalPictureBitmap;
         PictureShadowsSlider.Value = 0;
         PictureWarmthSlider.Value = 0;
+        if (PictureTintSlider is not null) PictureTintSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
 
         LoadPictureFilmstrip(_currentPicturePath, explicitSelection, forceReload: false, preserveCurrentSequence: preserveCurrentSequence);
@@ -585,10 +586,11 @@ public partial class MainWindow
 
         double shadows = PictureShadowsSlider.Value;
         double warmth = PictureWarmthSlider.Value;
+        double tint = PictureTintSlider?.Value ?? 0;
         double sharp = PictureSharpnessSlider.Value;
-        BitmapSource rendered = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(sharp) < 0.5)
+        BitmapSource rendered = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(tint) < 0.5 && Math.Abs(sharp) < 0.5)
             ? baseSrc
-            : ApplyQuickLightAndColor(baseSrc, shadows, warmth, sharp, previewMaxDim: 1200);
+            : ApplyQuickLightAndColor(baseSrc, shadows, warmth, sharp, previewMaxDim: 1200, tint: tint);
 
         PictureMainImage.Source = rendered;
         if (_enhancedPictureBitmap is not null)
@@ -672,6 +674,7 @@ public partial class MainWindow
         PictureScrollViewer.Visibility = Visibility.Visible;
         PictureShadowsSlider.Value = 0;
         PictureWarmthSlider.Value = 0;
+        if (PictureTintSlider is not null) PictureTintSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
         PictureMainImage.Source = current;
         UpdatePictureMeta();
@@ -703,6 +706,7 @@ public partial class MainWindow
     {
         PictureShadowsSlider.Value = 0;
         PictureWarmthSlider.Value = 0;
+        if (PictureTintSlider is not null) PictureTintSlider.Value = 0;
         PictureSharpnessSlider.Value = 0;
         if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = "0";
         if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = "0";
@@ -722,6 +726,7 @@ public partial class MainWindow
     {
         if (PictureShadowsValueText is not null) PictureShadowsValueText.Text = $"{Math.Round(PictureShadowsSlider.Value):0}";
         if (PictureWarmthValueText is not null) PictureWarmthValueText.Text = $"{Math.Round(PictureWarmthSlider.Value):+0;-0;0}";
+        if (PictureTintValueText is not null && PictureTintSlider is not null) PictureTintValueText.Text = $"{Math.Round(PictureTintSlider.Value):+0;-0;0}";
         if (PictureSharpnessValueText is not null) PictureSharpnessValueText.Text = $"{Math.Round(PictureSharpnessSlider.Value):0}";
         if (!IsLoaded || (_originalPictureBitmap is null && _enhancedPictureBitmap is null))
         {
@@ -740,7 +745,7 @@ public partial class MainWindow
         RenderActivePictureVisual();
     }
 
-    private static BitmapSource ApplyQuickLightAndColor(BitmapSource source, double shadows, double warmth, double sharpness, int previewMaxDim)
+    private static BitmapSource ApplyQuickLightAndColor(BitmapSource source, double shadows, double warmth, double sharpness, int previewMaxDim, double tint = 0)
     {
         BitmapSource work = source;
         if (previewMaxDim > 0 && Math.Max(source.PixelWidth, source.PixelHeight) > previewMaxDim)
@@ -761,6 +766,8 @@ public partial class MainWindow
         double bWarm = 1.0 + Math.Max(0, -warmth) / 100.0 * 0.30;
         if (warmth > 0) bWarm = Math.Max(0.75, 1.0 - warmth / 100.0 * 0.20);
         if (warmth < 0) rWarm = Math.Max(0.75, 1.0 + warmth / 100.0 * 0.20);
+        double gTint = 1.0 - (tint / 100.0 * 0.28);
+        double rbTint = 1.0 + (tint / 100.0 * 0.14);
 
         byte[] output = new byte[pixels.Length];
         Buffer.BlockCopy(pixels, 0, output, 0, pixels.Length);
@@ -780,8 +787,9 @@ public partial class MainWindow
                 b = Math.Min(1.0, b + lift);
             }
 
-            r = Math.Clamp(r * rWarm, 0.0, 1.0);
-            b = Math.Clamp(b * bWarm, 0.0, 1.0);
+            r = Math.Clamp(r * rWarm * rbTint, 0.0, 1.0);
+            g = Math.Clamp(g * gTint, 0.0, 1.0);
+            b = Math.Clamp(b * bWarm * rbTint, 0.0, 1.0);
 
             output[i] = (byte)(b * 255.0);
             output[i + 1] = (byte)(g * 255.0);
@@ -842,10 +850,12 @@ public partial class MainWindow
         BitmapSource baseSrc = _enhancedPictureBitmap is not null
             ? PictureBlendService.Blend(_originalPictureBitmap, _enhancedPictureBitmap, PictureStrengthSlider.Value / 100.0)
             : _originalPictureBitmap;
+        double pTint = PictureTintSlider?.Value ?? 0;
         BitmapSource finalImg = Math.Abs(PictureShadowsSlider.Value) > 0.5 ||
                                 Math.Abs(PictureWarmthSlider.Value) > 0.5 ||
+                                Math.Abs(pTint) > 0.5 ||
                                 Math.Abs(PictureSharpnessSlider.Value) > 0.5
-            ? ApplyQuickLightAndColor(baseSrc, PictureShadowsSlider.Value, PictureWarmthSlider.Value, PictureSharpnessSlider.Value, previewMaxDim: 0)
+            ? ApplyQuickLightAndColor(baseSrc, PictureShadowsSlider.Value, PictureWarmthSlider.Value, PictureSharpnessSlider.Value, previewMaxDim: 0, tint: pTint)
             : baseSrc;
 
         if (_pictureRotationDeg != 0)
@@ -853,6 +863,23 @@ public partial class MainWindow
             finalImg = new TransformedBitmap(finalImg, new RotateTransform(_pictureRotationDeg));
         }
         return finalImg;
+    }
+
+    private void PictureAutoColorFix_Click(object sender, RoutedEventArgs e)
+    {
+        BitmapSource? baseSrc = GetActivePictureBaseBitmap();
+        if (baseSrc is null)
+        {
+            ShowToast("Open a photo first.", null);
+            return;
+        }
+        ColorCastResult res = ColorCastAnalyzer.AnalyzeBitmap(baseSrc);
+        PictureWarmthSlider.Value = Math.Clamp(res.SuggestedTemp * 0.5, -50, 50);
+        if (PictureTintSlider is not null)
+        {
+            PictureTintSlider.Value = Math.Clamp(res.SuggestedTint * 0.5, -50, 50);
+        }
+        ShowToast(res.Summary, null);
     }
 
     private void PictureCopyImage_Click(object sender, RoutedEventArgs e)
