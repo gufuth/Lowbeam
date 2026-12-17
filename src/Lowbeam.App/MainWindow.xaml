@@ -2041,7 +2041,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips background music before listening for speech so loud songs don't drown out dialogue.&#x0a;Tip: Turn ON for music videos, vlogs, or scenes with loud soundtracks.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Smartly strips loud background music while keeping quiet dialogue untouched when no music is playing.&#x0a;Tip: Turn ON for music videos, vlogs, or scenes with loud soundtracks.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2062,7 +2062,7 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local · Bilingual Pro): Strong local bilingual &amp; fast-speech engine with word-level alignment.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2692,7 +2692,7 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local · Bilingual Pro): Strong local bilingual &amp; fast-speech engine with word-level alignment.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2747,7 +2747,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips background music before listening for speech so loud songs don't drown out dialogue.&#x0a;Tip: Turn ON for music clips or recordings with loud background tracks.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Smartly strips loud background music while keeping quiet dialogue untouched when no music is playing.&#x0a;Tip: Turn ON for music clips or recordings with loud background tracks.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>

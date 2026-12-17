@@ -4,13 +4,14 @@ Exits immediately with 0 MB idle VRAM.
 """
 import argparse
 import os
-import subprocess
-import tempfile
+import sys
 import _ort_cuda  # noqa: F401 - register torch/lib CUDA DLLs before onnxruntime
 import numpy as np
 import onnx_asr
-import soundfile as sf
 from silero_vad import get_speech_timestamps, load_silero_vad
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _speech_prep  # noqa: E402
 
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 
@@ -83,69 +84,59 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
-    with tempfile.TemporaryDirectory(prefix="lowbeam_parakeet_") as tmp:
-        wav16 = os.path.join(tmp, "audio16.wav")
-        _extract_16k_mono(args.input, wav16, args.audio_stream)
-        audio, sr = sf.read(wav16, dtype="float32")
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
+    sr = 16000
+    audio = _speech_prep.load_leveled_16k_mono(args.input, quiet=args.quiet, audio_stream=args.audio_stream)
 
-        total_sec = len(audio) / float(sr)
-        if total_sec < 0.1:
-            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-            with open(args.output, "w", encoding="utf-8") as f:
-                f.write("")
-            return 0
-
-        vad_model = load_silero_vad()
-        vad_audio = audio
-        if args.quiet:
-            rms = float(np.sqrt(np.mean(audio * audio))) if audio.size else 0.0
-            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-            if rms > 1e-4 and peak < 0.18:
-                gain = min(6.0, 0.25 / rms)
-                vad_audio = np.clip(audio * gain, -1.0, 1.0)
-        speech_segs = get_speech_timestamps(
-            vad_audio, vad_model, sampling_rate=sr,
-            threshold=0.14 if args.quiet else 0.24,
-            min_speech_duration_ms=160 if args.quiet else 250,
-            min_silence_duration_ms=300 if args.quiet else 400,
-            max_speech_duration_s=24.0,
-        )
-        if not speech_segs:
-            speech_segs = [{"start": 0, "end": len(audio)}]
-
-        ort = _ort_cuda.get_ort()
-        providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
-        model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers).with_timestamps()
-        print(f"ENGINE=parakeet_tdt_v3 ({providers[0]})", flush=True)
-
-        all_cues: list[tuple[float, float, str]] = []
-        for idx, seg in enumerate(speech_segs):
-            s_idx = max(0, int(seg["start"]) - int(0.12 * sr))
-            e_idx = min(len(audio), int(seg["end"]) + int(0.15 * sr))
-            chunk = audio[s_idx:e_idx]
-            if len(chunk) < int(0.15 * sr):
-                continue
-            res = model.recognize(chunk, sample_rate=sr)
-            base_sec = s_idx / float(sr)
-            seg_end_sec = e_idx / float(sr)
-            if hasattr(res, "tokens") and hasattr(res, "timestamps") and res.tokens:
-                all_cues.extend(_group_tokens_to_cues(list(res.tokens), list(res.timestamps), base_sec, seg_end_sec))
-            elif hasattr(res, "text") and res.text and res.text.strip():
-                all_cues.append((base_sec, seg_end_sec, res.text.strip()))
-            elif isinstance(res, str) and res.strip():
-                all_cues.append((base_sec, seg_end_sec, res.strip()))
-
-            if (idx + 1) % 5 == 0 or idx + 1 == len(speech_segs):
-                pct = min(95, 10 + int(((idx + 1) / len(speech_segs)) * 85))
-                print(f"PROGRESS {pct}", flush=True)
-
+    total_sec = len(audio) / float(sr)
+    if total_sec < 0.1:
         os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
         with open(args.output, "w", encoding="utf-8") as f:
-            for i, (st, en, txt) in enumerate(all_cues, 1):
-                f.write(f"{i}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(en)}\n{txt}\n\n")
-        print("PROGRESS 100", flush=True)
+            f.write("")
+        return 0
+
+    vad_model = load_silero_vad()
+    speech_segs = get_speech_timestamps(
+        audio, vad_model, sampling_rate=sr,
+        threshold=0.18 if args.quiet else 0.26,
+        min_speech_duration_ms=160 if args.quiet else 250,
+        min_silence_duration_ms=280 if args.quiet else 380,
+        max_speech_duration_s=24.0,
+    )
+    if not speech_segs:
+        speech_segs = [{"start": 0, "end": len(audio)}]
+
+    ort = _ort_cuda.get_ort()
+    providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
+    model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers).with_timestamps()
+    print(f"ENGINE=parakeet_tdt_v3 ({providers[0]})", flush=True)
+
+    all_cues: list[tuple[float, float, str]] = []
+    for idx, seg in enumerate(speech_segs):
+        s_idx = max(0, int(seg["start"]) - int(0.12 * sr))
+        e_idx = min(len(audio), int(seg["end"]) + int(0.15 * sr))
+        chunk = audio[s_idx:e_idx]
+        if len(chunk) < int(0.15 * sr):
+            continue
+        chunk = _speech_prep.level_chunk_for_asr(chunk, args.quiet, sr=sr)
+        res = model.recognize(chunk, sample_rate=sr)
+        base_sec = s_idx / float(sr)
+        seg_end_sec = e_idx / float(sr)
+        if hasattr(res, "tokens") and hasattr(res, "timestamps") and res.tokens:
+            all_cues.extend(_group_tokens_to_cues(list(res.tokens), list(res.timestamps), base_sec, seg_end_sec))
+        elif hasattr(res, "text") and res.text and res.text.strip():
+            all_cues.append((base_sec, seg_end_sec, res.text.strip()))
+        elif isinstance(res, str) and res.strip():
+            all_cues.append((base_sec, seg_end_sec, res.strip()))
+
+        if (idx + 1) % 5 == 0 or idx + 1 == len(speech_segs):
+            pct = min(95, 10 + int(((idx + 1) / len(speech_segs)) * 85))
+            print(f"PROGRESS {pct}", flush=True)
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+    with open(args.output, "w", encoding="utf-8") as f:
+        for i, (st, en, txt) in enumerate(all_cues, 1):
+            f.write(f"{i}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(en)}\n{txt}\n\n")
+    print("PROGRESS 100", flush=True)
     return 0
 
 

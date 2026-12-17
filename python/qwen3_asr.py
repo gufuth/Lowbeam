@@ -9,6 +9,7 @@ import argparse
 import gc
 import os
 import re
+import sys
 import time
 from typing import Iterable
 
@@ -16,6 +17,9 @@ import numpy as np
 import soundfile as sf
 import torch
 from qwen_asr import Qwen3ASRModel
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _speech_prep  # noqa: E402
 
 LANG_NAME_MAP: dict[str, str | None] = {
     "auto": None,
@@ -60,41 +64,59 @@ def _write_srt(cues: list[tuple[float, float, str]], out_path: str) -> None:
     os.replace(tmp, out_path)
 
 
-def _split_audio_windows(audio: np.ndarray, sr: int, max_sec: float = 24.0, min_sec: float = 8.0) -> list[tuple[float, float, np.ndarray]]:
+def _split_audio_windows(
+    audio: np.ndarray,
+    sr: int,
+    max_sec: float = 24.0,
+    min_sec: float = 8.0,
+    overlap_sec: float = 0.75,
+) -> list[tuple[float, float, float, float, np.ndarray]]:
     total_samples = len(audio)
     if total_samples == 0:
         return []
     total_sec = total_samples / sr
     if total_sec <= max_sec:
-        return [(0.0, total_sec, audio)]
+        return [(0.0, total_sec, 0.0, total_sec, audio)]
 
-    windows: list[tuple[float, float, np.ndarray]] = []
+    windows: list[tuple[float, float, float, float, np.ndarray]] = []
     hop = max(1, int(0.1 * sr))
+    overlap_samples = int(overlap_sec * sr)
     rms_frames = np.array([
         float(np.sqrt(np.mean(np.square(audio[i : i + hop]))))
         for i in range(0, total_samples, hop)
     ])
 
     cur_sample = 0
+    prev_non_silent = False
     while cur_sample < total_samples:
         target_end = min(total_samples, cur_sample + int(max_sec * sr))
+        keep_start_s = cur_sample / sr
+        slice_start = max(0, cur_sample - overlap_samples) if (cur_sample > 0 and prev_non_silent) else cur_sample
+
         if target_end >= total_samples:
-            windows.append((cur_sample / sr, total_samples / sr, audio[cur_sample:total_samples]))
+            slice_end_s = total_samples / sr
+            windows.append((slice_start / sr, slice_end_s, keep_start_s, slice_end_s, audio[slice_start:total_samples]))
             break
 
         search_start_frame = int((cur_sample + int(min_sec * sr)) / hop)
         search_end_frame = min(len(rms_frames) - 1, int(target_end / hop))
         if search_end_frame > search_start_frame:
             quiet_rel = int(np.argmin(rms_frames[search_start_frame : search_end_frame + 1]))
-            cut_sample = min(total_samples, (search_start_frame + quiet_rel) * hop)
+            cut_frame = search_start_frame + quiet_rel
+            cut_sample = min(total_samples, cut_frame * hop)
+            cut_non_silent = float(rms_frames[cut_frame]) > 0.015
         else:
             cut_sample = target_end
+            cut_non_silent = True
 
         if cut_sample <= cur_sample:
             cut_sample = target_end
 
-        windows.append((cur_sample / sr, cut_sample / sr, audio[cur_sample:cut_sample]))
+        keep_end_s = cut_sample / sr
+        slice_end = min(total_samples, cut_sample + overlap_samples) if cut_non_silent else cut_sample
+        windows.append((slice_start / sr, slice_end / sr, keep_start_s, keep_end_s, audio[slice_start:slice_end]))
         cur_sample = cut_sample
+        prev_non_silent = cut_non_silent
 
     return windows
 
@@ -104,11 +126,23 @@ def _cues_from_timestamps(
     time_stamps: Iterable[object] | None,
     offset_s: float,
     win_end_s: float,
+    keep_start_s: float | None = None,
+    keep_end_s: float | None = None,
 ) -> list[tuple[float, float, str]]:
+    def _in_keep(st: float, en: float) -> bool:
+        mid = 0.5 * (st + en)
+        if keep_start_s is not None and mid < keep_start_s:
+            return False
+        if keep_end_s is not None and mid >= keep_end_s:
+            return False
+        return True
+
     items = list(time_stamps) if time_stamps else []
     if not items:
         clean = text.strip()
-        return [(offset_s, win_end_s, clean)] if clean else []
+        ks = keep_start_s if keep_start_s is not None else offset_s
+        ke = keep_end_s if keep_end_s is not None else win_end_s
+        return [(ks, ke, clean)] if clean else []
 
     cues: list[tuple[float, float, str]] = []
     buf_tokens: list[str] = []
@@ -121,6 +155,8 @@ def _cues_from_timestamps(
             continue
         t_start = offset_s + float(getattr(tok, "start_time", 0.0) or 0.0)
         t_end = offset_s + float(getattr(tok, "end_time", t_start - offset_s + 0.3) or (t_start - offset_s + 0.3))
+        if not _in_keep(t_start, t_end):
+            continue
         if cue_start is None:
             cue_start = t_start
         buf_tokens.append(t_text)
@@ -142,7 +178,9 @@ def _cues_from_timestamps(
             cues.append((cue_start, min(win_end_s + 0.5, max(cue_end, cue_start + 0.45)), joined))
 
     if not cues and text.strip():
-        cues.append((offset_s, win_end_s, text.strip()))
+        ks = keep_start_s if keep_start_s is not None else offset_s
+        ke = keep_end_s if keep_end_s is not None else win_end_s
+        cues.append((ks, ke, text.strip()))
     return cues
 
 
@@ -156,23 +194,10 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
-    audio, sr = sf.read(args.input, dtype="float32", always_2d=False)
-    if audio.ndim > 1:
-        audio = np.mean(audio, axis=1).astype(np.float32)
-    if sr != 16000:
-        # Fallback linear resample if non-16k wav is passed directly.
-        n_out = max(1, int(round(len(audio) * (16000.0 / sr))))
-        audio = np.interp(np.linspace(0, len(audio) - 1, n_out), np.arange(len(audio)), audio).astype(np.float32)
-        sr = 16000
+    sr = 16000
+    audio = _speech_prep.load_leveled_16k_mono(args.input, quiet=args.quiet)
 
-    if args.quiet and audio.size:
-        rms = float(np.sqrt(np.mean(np.square(audio))))
-        peak = float(np.max(np.abs(audio)))
-        if rms > 1e-4 and peak < 0.18:
-            gain = min(5.5, 0.24 / rms)
-            audio = np.clip(audio * gain, -1.0, 1.0)
-
-    windows = _split_audio_windows(audio, sr, max_sec=24.0, min_sec=8.0)
+    windows = _split_audio_windows(audio, sr, max_sec=24.0, min_sec=8.0, overlap_sec=0.75)
     if not windows:
         _write_srt([], args.output)
         print("PROGRESS=100", flush=True)
@@ -181,7 +206,7 @@ def main() -> int:
     # Process from viewer start position first if provided.
     order = list(range(len(windows)))
     if args.start_sec > 0:
-        start_idx = next((i for i, (_, e, _) in enumerate(windows) if e >= args.start_sec), 0)
+        start_idx = next((i for i, (_, _, _, ke, _) in enumerate(windows) if ke >= args.start_sec), 0)
         order = order[start_idx:] + order[:start_idx]
 
     lang_name = LANG_NAME_MAP.get(args.language, None)
@@ -199,19 +224,20 @@ def main() -> int:
             forced_aligner="Qwen/Qwen3-ForcedAligner-0.6B",
             forced_aligner_kwargs={"dtype": dtype, "device_map": device_map},
             max_inference_batch_size=1,
-            max_new_tokens=512,
+            max_new_tokens=768,
         )
 
         cues_by_win: dict[int, list[tuple[float, float, str]]] = {}
         last_live = 0.0
         for step, win_idx in enumerate(order):
-            start_s, end_s, chunk = windows[win_idx]
+            start_s, end_s, keep_s, keep_e, chunk = windows[win_idx]
             rms = float(np.sqrt(np.mean(np.square(chunk)))) if chunk.size else 0.0
             if rms < 1e-4:
                 cues_by_win[win_idx] = []
             else:
+                leveled_chunk = _speech_prep.level_chunk_for_asr(chunk, args.quiet, sr=sr)
                 res_list = model.transcribe(
-                    audio=(chunk, sr),
+                    audio=(leveled_chunk, sr),
                     language=lang_name,
                     return_time_stamps=True,
                 )
@@ -222,6 +248,8 @@ def main() -> int:
                         getattr(r0, "time_stamps", None),
                         start_s,
                         end_s,
+                        keep_start_s=keep_s,
+                        keep_end_s=keep_e,
                     )
                 else:
                     cues_by_win[win_idx] = []

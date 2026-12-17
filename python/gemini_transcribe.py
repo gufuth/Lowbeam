@@ -17,6 +17,9 @@ from typing import Any
 
 import requests
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _speech_prep  # noqa: E402
+
 API_BASE = "https://generativelanguage.googleapis.com"
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 LANG_MAP = {
@@ -90,8 +93,13 @@ def extract_words_from_response(data: dict[str, Any]) -> tuple[list[dict[str, An
         has_timing = any(k in node for k in ("start_time", "start_offset", "end_time", "end_offset", "timestamp"))
         if has_timing and ("word" in node or "text" in node):
             text = str(node.get("word") if "word" in node else node.get("text", "")).strip()
-            st = _parse_time_val(node.get("start_time") or node.get("start_offset"))
-            et = _parse_time_val(node.get("end_time") or node.get("end_offset") or node.get("timestamp"))
+            st_raw = node["start_time"] if "start_time" in node and node["start_time"] is not None else node.get("start_offset")
+            et_raw = (
+                node["end_time"] if "end_time" in node and node["end_time"] is not None
+                else (node["end_offset"] if "end_offset" in node and node["end_offset"] is not None else node.get("timestamp"))
+            )
+            st = _parse_time_val(st_raw)
+            et = _parse_time_val(et_raw)
             if text and st is not None:
                 words.append({"word": text, "start": st, "end": et if et is not None else st + 0.25, "speaker": spk})
             return
@@ -163,7 +171,7 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
 
         gap = st - cue_end
         projected_len = sum(len(x) + 1 for x in buf) + len(token)
-        if spk != cur_spk or gap > 0.65 or len(buf) >= 10 or projected_len > 68 or (et - cue_start) > 5.5:
+        if spk != cur_spk or gap > 0.70 or len(buf) >= 14 or projected_len > 78 or (et - cue_start) > 6.0:
             _flush()
             cue_start = st
             cur_spk = spk
@@ -187,16 +195,12 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
 
 
 def _compress_to_mp3(input_path: str, mp3_path: str, ffmpeg_override: str = "", quiet: bool = False) -> float:
-    if ffmpeg_override and os.path.exists(ffmpeg_override):
-        ffmpeg = ffmpeg_override
-    elif os.path.exists(FFMPEG):
-        ffmpeg = FFMPEG
-    else:
-        ffmpeg = "ffmpeg"
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn"]
-    if quiet:
-        cmd += ["-af", "dynaudnorm=f=150:g=15:m=12"]
-    cmd += ["-ac", "1", "-ar", "16000", "-b:a", "64k", mp3_path]
+    ffmpeg = _speech_prep.resolve_ffmpeg(ffmpeg_override)
+    cmd = [
+        ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn",
+        "-af", _speech_prep.speech_level_filter(quiet=quiet),
+        "-ac", "1", "-ar", "16000", "-b:a", "128k", mp3_path,
+    ]
     subprocess.run(cmd, check=True)
     if os.path.isabs(ffmpeg):
         probe_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"

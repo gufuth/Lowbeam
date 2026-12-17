@@ -540,7 +540,7 @@ internal static class EnhanceCopyService
     /// <summary>Voices alone (music and effects removed) for the subtitle writer. Returns the voice file, or null when the
     /// tool is not installed, the graphics card is busy, the film is too long, or the separation fails.</summary>
     internal static async Task<string?> SeparateVoiceForSubtitlesAsync(
-        string media, double seconds, string outDir, CancellationToken cancellation)
+        string media, double seconds, string outDir, CancellationToken cancellation, bool forAsr = false)
     {
         EnhanceTool? tool = Tools.FirstOrDefault(t => t.Id == "stems");
         if (tool is null || WhyNot(tool) is not null || seconds < 1 || seconds > SubtitleVoiceMaxSeconds)
@@ -571,8 +571,13 @@ internal static class EnhanceCopyService
                         script, "--input", media, "--start", "0", "--seconds",
                         seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--mode", "speech_effects",
                         "--engine", StemEngine);
+                    string asrVoice = Path.Combine(work, "asr_voice.wav");
                     string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = Path.Combine(work, "voice.wav");
+                    if (forAsr && File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096)
+                    {
+                        return asrVoice;
+                    }
                     if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)
                     {
                         return speechFx;
@@ -595,6 +600,17 @@ internal static class EnhanceCopyService
         string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{StemEngine}")))[..16];
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lowbeam", "cache", "music_off", key);
+    }
+
+    internal static string? MusicOffCachedAsrVoice(string media)
+    {
+        string asrVoice = Path.Combine(MusicOffCacheFolder(media), "voices", "asr_voice.wav");
+        string music = MusicOffMusicPath(media);
+        if (File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096 && File.Exists(music))
+        {
+            return asrVoice;
+        }
+        return MusicOffCachedVoice(media);
     }
 
     internal static string? MusicOffCachedVoice(string media)

@@ -512,8 +512,8 @@ internal static class LocalTranscriptionWorkerValidator
 
 internal sealed class LocalTranscriptionService
 {
-    // 4: upgraded quiet-speech pre-VAD gain, 5.1 center+surround balance, and bilingual chunking.
-    private const int SchemaVersion = 4;
+    // 5: speech-safe loudness leveling, music-adaptive ASR voice stem, and fast-speech overlap fixes.
+    private const int SchemaVersion = 5;
     private const long HardToHearContextMilliseconds = 3_000;
     private const long MaximumHardToHearRangeMilliseconds = 10 * 60 * 1_000;
     private static readonly TimeSpan ExtractionTimeout = TimeSpan.FromHours(2);
@@ -603,9 +603,9 @@ internal sealed class LocalTranscriptionService
             {
                 progress?.Report(new("audio", 0.1, "Removing music & singing first"));
                 double audioSeconds = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
-                string? cachedVoice = EnhanceCopyService.MusicOffCachedVoice(fullMediaPath);
+                string? cachedVoice = EnhanceCopyService.MusicOffCachedAsrVoice(fullMediaPath);
                 string? voiceOnly = cachedVoice ?? await EnhanceCopyService.SeparateVoiceForSubtitlesAsync(
-                    fullMediaPath, audioSeconds, EnhanceCopyService.MusicOffCacheFolder(fullMediaPath), cancellationToken);
+                    fullMediaPath, audioSeconds, EnhanceCopyService.MusicOffCacheFolder(fullMediaPath), cancellationToken, forAsr: true);
                 if (voiceOnly is not null)
                 {
                     string voiceWave = Path.Combine(jobDirectory, "voice16k.wav");
@@ -924,7 +924,7 @@ internal sealed class LocalTranscriptionService
         {
             progress?.Report(new("transcribing", 0.25, "Uploading audio to Gemini Transcribe 1…"));
             (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
-                wavePath, finalSrtPath, options, apiKey, ffmpegPath, progress, cancellationToken, allowEmpty: false);
+                wavePath, finalSrtPath, options, apiKey, ffmpegPath, progress, cancellationToken, allowEmpty: false, skipClean: false);
             if (!ok)
             {
                 throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
@@ -1007,7 +1007,7 @@ internal sealed class LocalTranscriptionService
             {
                 try
                 {
-                    const double overlapPadSeconds = 2.0;
+                    const double overlapPadSeconds = 3.0;
                     double padLeft = Math.Min(overlapPadSeconds, start);
                     double paddedStart = start - padLeft;
                     double paddedLength = Math.Min(total - paddedStart, length + padLeft + overlapPadSeconds);
@@ -1019,7 +1019,7 @@ internal sealed class LocalTranscriptionService
                         $"Gemini Transcribe 1 · listening to {FormatClock(start)}–{FormatClock(start + length)}…"));
 
                     (bool ok, string? err) = await TryRunGeminiTranscribeAsync(
-                        chunkWave, chunkSrt, options, apiKey, ffmpegPath, progress: null, cancellationToken, allowEmpty: true);
+                        chunkWave, chunkSrt, options, apiKey, ffmpegPath, progress: null, cancellationToken, allowEmpty: true, skipClean: true);
                     if (!ok)
                     {
                         string msg = string.IsNullOrWhiteSpace(err) ? "Gemini Transcribe 1 chunk failed." : err;
@@ -1119,7 +1119,8 @@ internal sealed class LocalTranscriptionService
         string? ffmpegPath,
         IProgress<LocalTranscriptionProgress>? progress,
         CancellationToken cancellationToken,
-        bool allowEmpty = false)
+        bool allowEmpty = false,
+        bool skipClean = false)
     {
         try
         {
@@ -1186,6 +1187,10 @@ internal sealed class LocalTranscriptionService
                     if (allowEmpty && string.IsNullOrWhiteSpace(raw))
                     {
                         WriteTextAtomically(outputSrtPath, string.Empty);
+                        return (true, null);
+                    }
+                    if (skipClean)
+                    {
                         return (true, null);
                     }
                     string cleaned = SubtitleCleaner.Clean(raw);
@@ -2201,7 +2206,7 @@ internal sealed class LocalTranscriptionService
         }
         if (options.RemoveMusic)
         {
-            parts.Add($"voices-only-stem-v4-{EnhanceCopyService.StemEngine}");
+            parts.Add($"voices-only-stem-v5-{EnhanceCopyService.StemEngine}");
         }
         if (options.TranslateToEnglish)
         {
@@ -2211,14 +2216,14 @@ internal sealed class LocalTranscriptionService
         if (options.RelaxedSpeechFiltering)
         {
             // Catch quiet speech changed meaning on 21 Nov (soft speech detection, not detection off).
-            parts.Add("catch-quiet-v2");
+            parts.Add("catch-quiet-v3");
         }
         parts.Add(options.EffectiveEngine switch
         {
-            LocalTranscriptionEngine.GeminiTranscribe1 => "gemini-transcribe-1-v1",
-            LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3",
-            LocalTranscriptionEngine.Qwen3Asr => "qwen3-asr-1.7b-v1",
-            LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => "fw-large-v3-v1",
+            LocalTranscriptionEngine.GeminiTranscribe1 => "gemini-transcribe-1-v2",
+            LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3-v2",
+            LocalTranscriptionEngine.Qwen3Asr => "qwen3-asr-1.7b-v2",
+            LocalTranscriptionEngine.FasterWhisperLargeV3 when ShouldUseFasterWhisper(options) => "fw-large-v3-v2",
             _ => "whisper-cpp-turbo-v1",
         });
 

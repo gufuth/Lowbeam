@@ -113,6 +113,54 @@ def load_msst_model(model_type: str, config_path: str, ckpt_path: str, device: t
     return model, config, demix
 
 
+def _build_asr_voice_stem(
+    raw_audio: np.ndarray,
+    speech_fx: np.ndarray,
+    music: np.ndarray,
+    sr: int,
+) -> tuple[np.ndarray, float]:
+    """Blend separated speech+FX only where actual music is loud; keep raw audio where quiet speech lives."""
+    total_samples = raw_audio.shape[0]
+    if total_samples == 0:
+        return raw_audio.astype(np.float32, copy=False), 0.0
+
+    win = max(1, int(0.5 * sr))
+    hop = max(1, int(0.1 * sr))
+    raw_mono_sq = np.mean(np.square(raw_audio.astype(np.float32, copy=False)), axis=1)
+    mus_mono_sq = np.mean(np.square(music.astype(np.float32, copy=False)), axis=1)
+
+    csum_raw = np.concatenate(([0.0], np.cumsum(raw_mono_sq, dtype=np.float64)))
+    csum_mus = np.concatenate(([0.0], np.cumsum(mus_mono_sq, dtype=np.float64)))
+
+    starts = np.arange(0, total_samples, hop, dtype=np.int64)
+    ends = np.minimum(total_samples, starts + win)
+    lengths = np.maximum(1, ends - starts)
+
+    raw_rms = np.sqrt(np.maximum(0.0, (csum_raw[ends] - csum_raw[starts]) / lengths))
+    mus_rms = np.sqrt(np.maximum(0.0, (csum_mus[ends] - csum_mus[starts]) / lengths))
+
+    music_db = 20.0 * np.log10(np.maximum(mus_rms, 1e-7))
+    music_ratio = mus_rms / np.maximum(raw_rms, 1e-7)
+
+    a_db = np.clip((music_db - (-34.0)) / 10.0, 0.0, 1.0)
+    a_ratio = np.clip((music_ratio - 0.25) / 0.20, 0.0, 1.0)
+    alpha_frame = (a_db * a_ratio).astype(np.float32)
+
+    if alpha_frame.size >= 5:
+        alpha_frame = np.convolve(alpha_frame, np.ones(5, dtype=np.float32) / 5.0, mode="same")
+
+    active_pct = float(np.mean(alpha_frame > 0.1) * 100.0)
+    if alpha_frame.size == 1:
+        alpha = np.full((total_samples, 1), float(alpha_frame[0]), dtype=np.float32)
+    else:
+        frame_centers = np.minimum(total_samples - 1, starts + (win // 2)).astype(np.float64)
+        sample_idx = np.arange(total_samples, dtype=np.float64)
+        alpha = np.interp(sample_idx, frame_centers, alpha_frame).astype(np.float32).reshape(total_samples, 1)
+
+    blended = alpha * speech_fx + (1.0 - alpha) * raw_audio
+    return np.clip(blended, -1.0, 1.0).astype(np.float32, copy=False), active_pct
+
+
 def chunked_separate(
     wav_path: str,
     outdir: str,
@@ -215,10 +263,15 @@ def chunked_separate(
 
     voice_path = os.path.join(outdir, "voice.wav")
     speech_fx_path = os.path.join(outdir, "speech_effects.wav")
+    asr_voice_path = os.path.join(outdir, "asr_voice.wav")
     music_path = os.path.join(outdir, "music.wav")
+
+    asr_voice_out, music_active_pct = _build_asr_voice_stem(audio, speech_fx_out, music_out, sr)
+    print(f"ASR_MUSIC_ACTIVE_PCT={music_active_pct:.1f}", flush=True)
 
     sf.write(voice_path, np.clip(speech_out, -1.0, 1.0), sr, subtype="PCM_16")
     sf.write(speech_fx_path, np.clip(speech_fx_out, -1.0, 1.0), sr, subtype="PCM_16")
+    sf.write(asr_voice_path, asr_voice_out, sr, subtype="PCM_16")
     sf.write(music_path, np.clip(music_out, -1.0, 1.0), sr, subtype="PCM_16")
 
     if use_deepfilter:

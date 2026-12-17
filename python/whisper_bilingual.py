@@ -16,6 +16,9 @@ import time
 import numpy as np
 import soundfile as sf
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _speech_prep  # noqa: E402
+
 
 def _register_cuda_dlls() -> None:
     candidates: list[str] = []
@@ -47,9 +50,13 @@ FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 
 _HALLUCINATION_RE = re.compile(
     r"^(?:"
-    r"thank you(?:\s+very\s+much)?\.?|"
-    r"thanks for watching\.?|"
-    r"please subscribe\.?|"
+    r"thank you(?:\s+very\s+much)?[.!]?|"
+    r"thanks for watching[.!]?|"
+    r"please subscribe[.!]?|"
+    r"(?:muchas\s+)?gracias[.!]?|"
+    r"de nada[.!]?|"
+    r"merci(?:\s+beaucoup)?[.!]?|"
+    r"obrigad[oa][.!]?|"
     r"subt[ií]tulos\s+(?:realizados\s+)?por.*|"
     r"amara\.org.*|"
     r"you|"
@@ -159,13 +166,16 @@ def _transcribe_chunk(
         task="transcribe",
         beam_size=5,
         best_of=5,
-        temperature=[0.0, 0.2, 0.4],
+        temperature=[0.0, 0.2],
         initial_prompt=initial_prompt,
         condition_on_previous_text=False,
         vad_filter=False,
-        no_speech_threshold=0.25 if quiet else 0.38,
-        log_prob_threshold=-1.5 if quiet else -1.2,
-        compression_ratio_threshold=2.2,
+        no_speech_threshold=0.58 if quiet else 0.52,
+        log_prob_threshold=-1.15 if quiet else -1.0,
+        compression_ratio_threshold=2.45,
+        repetition_penalty=1.08,
+        no_repeat_ngram_size=4,
+        hallucination_silence_threshold=1.5,
         word_timestamps=True,
     )
     return list(segments_gen), info
@@ -178,21 +188,36 @@ def _mean_logprob(segments: list) -> float:
     return sum(vals) / max(1, len(vals))
 
 
-def _segments_to_cues(segments: list, base_sec: float, seg_end_sec: float) -> list[tuple[float, float, str]]:
+def _segments_to_cues(
+    segments: list,
+    base_sec: float,
+    seg_end_sec: float,
+    keep_start_sec: float | None = None,
+    keep_end_sec: float | None = None,
+) -> list[tuple[float, float, str]]:
+    def _in_keep(st: float, en: float) -> bool:
+        mid = 0.5 * (st + en)
+        if keep_start_sec is not None and mid < keep_start_sec:
+            return False
+        if keep_end_sec is not None and mid >= keep_end_sec:
+            return False
+        return True
+
     cues: list[tuple[float, float, str]] = []
     for seg in segments:
         text = (seg.text or "").strip()
         if not text:
             continue
         no_speech = float(getattr(seg, "no_speech_prob", 0.0))
-        if no_speech > 0.55 and _HALLUCINATION_RE.match(text):
+        if no_speech > 0.40 and _HALLUCINATION_RE.match(text):
             continue
 
         words = getattr(seg, "words", None) or []
         if not words or len(text) <= 74:
             s_t = max(base_sec, base_sec + float(seg.start))
             e_t = min(seg_end_sec + 0.25, max(s_t + 0.25, base_sec + float(seg.end)))
-            cues.append((s_t, e_t, text))
+            if _in_keep(s_t, e_t):
+                cues.append((s_t, e_t, text))
             continue
 
         cur_tokens: list[str] = []
@@ -202,6 +227,8 @@ def _segments_to_cues(segments: list, base_sec: float, seg_end_sec: float) -> li
             tok = w.word or ""
             w_start = base_sec + float(w.start)
             w_end = base_sec + float(w.end)
+            if not _in_keep(w_start, w_end):
+                continue
             if cur_start is None:
                 cur_start = w_start
             cur_tokens.append(tok)
@@ -233,30 +260,23 @@ def main() -> int:
     args = ap.parse_args()
 
     sr = 16000
-    audio = _load_16k_mono(args.input)
+    audio = _speech_prep.load_leveled_16k_mono(args.input, quiet=args.quiet)
     total_sec = len(audio) / float(sr)
     if total_sec < 0.1:
         _write_srt_atomic(args.output, [])
         return 0
 
     vad_model = load_silero_vad()
-    vad_audio = audio
-    if args.quiet:
-        rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size else 0.0
-        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-        if rms > 1e-4 and peak < 0.18:
-            gain = min(6.0, 0.25 / rms)
-            vad_audio = np.clip(audio * gain, -1.0, 1.0)
-    max_speech_s = 6.0 if args.language == "bilingual_en_es" else (12.0 if args.quiet else 13.0)
+    max_speech_s = 14.0 if args.language == "bilingual_en_es" else (20.0 if args.quiet else 18.0)
     speech_segs = get_speech_timestamps(
-        vad_audio,
+        audio,
         vad_model,
         sampling_rate=sr,
-        threshold=0.14 if args.quiet else 0.24,
-        neg_threshold=0.10 if args.quiet else 0.15,
-        min_speech_duration_ms=140 if args.quiet else 180,
-        min_silence_duration_ms=300 if args.quiet else 350,
-        speech_pad_ms=400 if args.quiet else 360,
+        threshold=0.18 if args.quiet else 0.26,
+        neg_threshold=0.12 if args.quiet else 0.16,
+        min_speech_duration_ms=160 if args.quiet else 200,
+        min_silence_duration_ms=280 if args.quiet else 340,
+        speech_pad_ms=350,
         max_speech_duration_s=max_speech_s,
     )
 
@@ -274,10 +294,34 @@ def main() -> int:
         _write_srt_atomic(args.output, [])
         return 0
 
+    # Annotate owned midpoint boundaries so forced-split continuous speech gets 0.35s overlap without duplicates.
+    annotated_segs: list[dict] = []
+    overlap_samples = int(0.35 * sr)
+    tight_gap_samples = int(0.15 * sr)
+    for i, seg in enumerate(speech_segs):
+        raw_s = int(seg["start"])
+        raw_e = int(seg["end"])
+        prev_e = int(speech_segs[i - 1]["end"]) if i > 0 else -10 * sr
+        next_s = int(speech_segs[i + 1]["start"]) if i + 1 < len(speech_segs) else len(audio) + 10 * sr
+        tight_prev = (raw_s - prev_e) < tight_gap_samples
+        tight_next = (next_s - raw_e) < tight_gap_samples
+        s_idx = max(0, raw_s - (overlap_samples if tight_prev else int(0.12 * sr)))
+        e_idx = min(len(audio), raw_e + (overlap_samples if tight_next else int(0.15 * sr)))
+        keep_s = (0.5 * (prev_e + raw_s) / float(sr)) if tight_prev else None
+        keep_e = (0.5 * (raw_e + next_s) / float(sr)) if tight_next else None
+        annotated_segs.append({
+            "start": raw_s,
+            "end": raw_e,
+            "s_idx": s_idx,
+            "e_idx": e_idx,
+            "keep_s": keep_s,
+            "keep_e": keep_e,
+        })
+
     # Transcribe from the user's current playback position forward first, then wrap around.
     start_sample = max(0, int((max(0.0, args.start_sec) - 2.0) * sr))
-    ahead = [s for s in speech_segs if int(s["end"]) > start_sample]
-    behind = [s for s in speech_segs if int(s["end"]) <= start_sample]
+    ahead = [s for s in annotated_segs if int(s["end"]) > start_sample]
+    behind = [s for s in annotated_segs if int(s["end"]) <= start_sample]
     ordered_segs = ahead + behind
 
     model = _load_model()
@@ -289,19 +333,15 @@ def main() -> int:
     total_segs = len(ordered_segs)
 
     for idx, seg in enumerate(ordered_segs):
-        s_idx = max(0, int(seg["start"]) - int(0.12 * sr))
-        e_idx = min(len(audio), int(seg["end"]) + int(0.15 * sr))
+        s_idx = int(seg["s_idx"])
+        e_idx = int(seg["e_idx"])
         chunk = audio[s_idx:e_idx]
         if len(chunk) < int(0.15 * sr):
             continue
 
-        # Per-utterance SNR-preserving linear gain so whispered/quiet speech is crisp without boosting silence.
-        peak = float(np.max(np.abs(chunk)))
-        if 1e-4 < peak < 0.28:
-            gain = min(8.0, 0.72 / peak)
-            chunk = np.clip(chunk * gain, -0.98, 0.98).astype(np.float32, copy=False)
+        chunk = _speech_prep.level_chunk_for_asr(chunk, args.quiet, sr=sr)
 
-        bilingual_prompt = "Spoken dialogue in English and Spanish (bilingual)." if args.language == "bilingual_en_es" else None
+        bilingual_prompt = None
         segs, info = _transcribe_chunk(model, chunk, fixed_lang, args.quiet, bilingual_prompt)
         if args.language == "bilingual_en_es":
             det_lang = getattr(info, "language", "")
@@ -313,7 +353,7 @@ def main() -> int:
 
         base_sec = s_idx / float(sr)
         seg_end_sec = e_idx / float(sr)
-        new_cues = _segments_to_cues(segs, base_sec, seg_end_sec)
+        new_cues = _segments_to_cues(segs, base_sec, seg_end_sec, seg["keep_s"], seg["keep_e"])
         if new_cues:
             all_cues.extend(new_cues)
 

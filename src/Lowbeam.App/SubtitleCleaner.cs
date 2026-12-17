@@ -162,7 +162,7 @@ internal static partial class SubtitleCleaner
             if (string.Equals(words[i], words[i - 1], StringComparison.Ordinal))
             {
                 run++;
-                if (run >= 3)
+                if (run >= 5)
                 {
                     return true;
                 }
@@ -181,7 +181,9 @@ internal static partial class SubtitleCleaner
     private static List<(double Start, double End, string Text)> RegroupWords(
         List<(double Start, double End, string Text)> cues)
     {
-        if (cues.Count < 8 || cues.Average(c => c.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length) > 1.6)
+        if (cues.Count < 8 ||
+            cues.Average(c => c.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length) > 1.6 ||
+            cues.Average(c => Math.Max(0, c.End - c.Start)) > 0.75)
         {
             return cues;
         }

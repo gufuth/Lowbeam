@@ -303,7 +303,8 @@ internal static class Program
             ("CloudGpu notebook and UI controls meet contracts", CloudGpuNotebookAndUiControlsMeetContracts),
             ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks),
             ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks),
-            ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks)
+            ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks),
+            ("Subtitle quiet speech & fast speech pipeline regression checks", SubtitleQuietAndFastSpeechRegressionChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3592,6 +3593,103 @@ assert not errs, f'Shader errors: {{errs}}'
             string err = p.StandardError.ReadToEnd();
             p.WaitForExit(15_000);
             Require(p.ExitCode == 0, $"lb_whitebalance.glsl failed in libmpv: {err}");
+        }
+    }
+
+    private static void SubtitleQuietAndFastSpeechRegressionChecks()
+    {
+        // 1. SubtitleCleaner preserves 3x natural emphasis ("Sí, sí, sí." / "No, no, no!") and drops 5x loops
+        string naturalSrt = """
+            1
+            00:00:01,000 --> 00:00:02,200
+            Sí, sí, sí.
+
+            2
+            00:00:02,500 --> 00:00:03,700
+            No, no, no!
+
+            3
+            00:00:04,000 --> 00:00:05,500
+            no no no no no
+            """;
+        string cleaned = SubtitleCleaner.Clean(naturalSrt);
+        Require(cleaned.Contains("Sí, sí, sí.", StringComparison.Ordinal), "SubtitleCleaner dropped natural 3x Spanish emphasis");
+        Require(cleaned.Contains("No, no, no!", StringComparison.Ordinal), "SubtitleCleaner dropped natural 3x emphasis");
+        Require(!cleaned.Contains("no no no no no", StringComparison.Ordinal), "SubtitleCleaner failed to drop 5x repetition loop");
+
+        // Short phrase-level turns (> 0.75s avg) must not be merged by RegroupWords
+        StringBuilder phraseSrt = new();
+        for (int i = 0; i < 9; i++)
+        {
+            double s = i * 1.1;
+            phraseSrt.AppendLine((i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
+            phraseSrt.AppendLine($"00:00:{(int)s:00},{(int)((s % 1) * 1000):000} --> 00:00:{(int)(s + 0.9):00},{(int)(((s + 0.9) % 1) * 1000):000}");
+            phraseSrt.AppendLine($"Turn{i}");
+            phraseSrt.AppendLine();
+        }
+        string phraseCleaned = SubtitleCleaner.Clean(phraseSrt.ToString());
+        int phraseCues = phraseCleaned.Split("-->", StringSplitOptions.None).Length - 1;
+        Require(phraseCues == 9, $"Expected 9 unmerged phrase cues, got {phraseCues}");
+
+        // 2. Python unit checks in .venv-audio & .venv-qwen (no live API calls)
+        string pyDir = Path.Combine(LowbeamPaths.RepoRoot, "python").Replace('\\', '/');
+        string audioTest = $@"
+import os, sys, tempfile, numpy as np, soundfile as sf
+sys.path.insert(0, r'{pyDir}')
+import _speech_prep, audio_separate, gemini_transcribe
+
+sr = 16000
+t = np.linspace(0, 3.0, 3 * sr, endpoint=False, dtype=np.float32)
+speech = 0.018 * np.sin(2 * np.pi * 220.0 * t)
+speech[sr:sr+80] = 0.95  # 0 dB transient spike
+with tempfile.TemporaryDirectory() as tmp:
+    in_wav = os.path.join(tmp, 'in.wav')
+    sf.write(in_wav, speech, sr, subtype='FLOAT')
+    leveled = _speech_prep.load_leveled_16k_mono(in_wav, quiet=True)
+    assert float(np.max(np.abs(leveled))) <= 0.96, 'leveled peak exceeded 0.96'
+    q_in = float(np.sqrt(np.mean(speech[sr+8000:]**2)))
+    q_out = float(np.sqrt(np.mean(leveled[sr+8000:]**2)))
+    assert q_out > q_in * 1.5, f'quiet speech was not lifted by speechnorm: in={{q_in:.4f}} out={{q_out:.4f}}'
+    chunk_out = _speech_prep.level_chunk_for_asr(leveled[sr+8000:], quiet=True)
+    c_out = float(np.sqrt(np.mean(chunk_out**2)))
+    assert c_out > q_in * 4.0 and float(np.max(np.abs(chunk_out))) <= 0.96, f'chunk leveler failed: {{c_out:.4f}}'
+
+    mp3 = os.path.join(tmp, 'out.mp3')
+    dur = gemini_transcribe._compress_to_mp3(in_wav, mp3, quiet=True)
+    assert os.path.exists(mp3) and os.path.getsize(mp3) > 1000 and dur > 2.5, f'bad mp3 dur={{dur}}'
+
+raw = np.full((16000, 2), 0.1, dtype=np.float32)
+fx = np.zeros_like(raw)
+mus_quiet = np.full_like(raw, 0.0005)
+out_q, pct_q = audio_separate._build_asr_voice_stem(raw, fx, mus_quiet, 16000)
+assert pct_q == 0.0 and np.allclose(out_q, raw, atol=1e-4), f'quiet music altered raw: pct={{pct_q}}'
+
+mus_loud = np.full_like(raw, 0.15)
+out_l, pct_l = audio_separate._build_asr_voice_stem(raw, fx, mus_loud, 16000)
+assert pct_l > 90.0 and float(np.max(np.abs(out_l))) < 0.05, f'loud music not attenuated: pct={{pct_l}}'
+
+words, _ = gemini_transcribe.extract_words_from_response({{'words': [{{'word': 'Hola', 'start_time': 0.0, 'end_time': 0.3}}]}})
+assert len(words) == 1 and words[0]['start'] == 0.0, f'falsy-zero dropped word: {{words}}'
+";
+        foreach (string pyExe in new[] { LowbeamPaths.AudioPython, LowbeamPaths.QwenPython })
+        {
+            if (!File.Exists(pyExe)) continue;
+            string scriptToRun = pyExe == LowbeamPaths.QwenPython
+                ? $"import sys; sys.path.insert(0, r'{pyDir}'); import _speech_prep; assert hasattr(_speech_prep, 'load_leveled_16k_mono')"
+                : audioTest;
+            ProcessStartInfo psi = new()
+            {
+                FileName = pyExe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(scriptToRun);
+            using Process p = Process.Start(psi) ?? throw new InvalidOperationException($"Could not start {pyExe}");
+            string err = p.StandardError.ReadToEnd();
+            p.WaitForExit(30_000);
+            Require(p.ExitCode == 0, $"Python speech prep check failed in {pyExe}: {err}");
         }
     }
 }
