@@ -336,12 +336,25 @@ public partial class MainWindow
             {
                 return;
             }
-            if (admission?.Ready != true && _subEngine != LocalTranscriptionEngine.GeminiTranscribe1)
+            if (admission?.Ready != true && _subEngine == LocalTranscriptionEngine.WhisperCppTurbo)
             {
+                TranscriptStatusText.Text = admission?.Summary ?? "Whisper Turbo runtime is not ready.";
+                ActionStatusText.Text = TranscriptStatusText.Text;
+                if (force)
+                {
+                    ShowToast(TranscriptStatusText.Text, null);
+                }
                 return;
             }
+            string fallbackEngineId = _subEngine switch
+            {
+                LocalTranscriptionEngine.GeminiTranscribe1 => "gemini-transcribe-1",
+                LocalTranscriptionEngine.Qwen3Asr => "qwen3-asr-1.7b",
+                LocalTranscriptionEngine.ParakeetV3 => "parakeet-v3",
+                _ => "faster-whisper-large-v3"
+            };
             LocalTranscriptionWorkerManifest manifest = admission?.Manifest ?? new LocalTranscriptionWorkerManifest(
-                "gemini-transcribe-1", "1", string.Empty, 0, string.Empty, string.Empty, "Gemini Transcribe 1", 0, string.Empty, []);
+                fallbackEngineId, "1", string.Empty, 0, string.Empty, string.Empty, fallbackEngineId, 0, string.Empty, []);
 
             SetSoundTranscriptionProgress(true, "Preparing transcription…");
             Progress<LocalTranscriptionProgress> progress = new(update =>
@@ -446,10 +459,7 @@ public partial class MainWindow
             {
                 TranscriptStatusText.Text = $"Subtitles could not be written: {exception.Message}";
                 ActionStatusText.Text = $"Subtitles failed: {exception.Message}";
-                if (_subEngine == LocalTranscriptionEngine.GeminiTranscribe1 || force)
-                {
-                    ShowToast(exception.Message, null);
-                }
+                ShowToast(exception.Message, null);
             }
         }
         finally

@@ -1125,10 +1125,19 @@
                         <Button.ContextMenu>
                             <ContextMenu x:Name="SubsLanguageMenu" Placement="Left" Background="#181B20" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource EdgeBrush}" BorderThickness="1" Padding="4">
                                 <MenuItem Header="Auto-detect" Tag="Auto" IsCheckable="True" IsChecked="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Bilingual (EN / ES)" Tag="BilingualEnEs" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="English" Tag="English" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="Spanish" Tag="Spanish" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="French" Tag="French" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="Portuguese (Brazil)" Tag="Portuguese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Japanese" Tag="Japanese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Korean" Tag="Korean" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="German" Tag="German" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Italian" Tag="Italian" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Chinese" Tag="Chinese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Russian" Tag="Russian" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Arabic" Tag="Arabic" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                <MenuItem Header="Hindi" Tag="Hindi" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                 <MenuItem Header="Translate to English" Tag="Translate" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                             </ContextMenu>
                         </Button.ContextMenu>
@@ -1973,7 +1982,15 @@
                                                 <ComboBoxItem Content="English" Tag="English" />
                                                 <ComboBoxItem Content="Spanish" Tag="Spanish" />
                                                 <ComboBoxItem Content="French" Tag="French" />
-                                                <ComboBoxItem Content="Portuguese" Tag="Portuguese" />
+                                                <ComboBoxItem Content="Portuguese (Brazil)" Tag="Portuguese" />
+                                                <ComboBoxItem Content="Japanese" Tag="Japanese" />
+                                                <ComboBoxItem Content="Korean" Tag="Korean" />
+                                                <ComboBoxItem Content="German" Tag="German" />
+                                                <ComboBoxItem Content="Italian" Tag="Italian" />
+                                                <ComboBoxItem Content="Chinese" Tag="Chinese" />
+                                                <ComboBoxItem Content="Russian" Tag="Russian" />
+                                                <ComboBoxItem Content="Arabic" Tag="Arabic" />
+                                                <ComboBoxItem Content="Hindi" Tag="Hindi" />
                                             </ComboBox>
                                         </StackPanel>
                                         <Grid Margin="0,0,0,10">
@@ -2024,6 +2041,7 @@
                                             </StackPanel>
                                             <ComboBox x:Name="WatchSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Choose which speech engine writes subtitles." >
                                                 <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
+                                                <ComboBoxItem Content="Qwen3-ASR 1.7B (Bilingual Pro)" Tag="qwen3_asr" />
                                                 <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
                                                 <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
                                                 <ComboBoxItem Content="Gemini Transcribe 1 (Cloud · Ultra)" Tag="gemini_transcribe_1" />
@@ -2096,12 +2114,14 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Studio (SubRoformer): Highest quality separation for music-heavy clips.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos with very good voice/music separation.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
-                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
+                                            <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; SC-Former runs fastest.">
+                                                <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
+                                                <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
+                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
                                             </ComboBox>
                                         </StackPanel>
@@ -2142,6 +2162,7 @@
                                             <Button x:Name="PicLen30" Style="{StaticResource SoftButton}" Height="26" Margin="2,0,2,0" Click="PicLen_Click" Tag="30">30s</Button>
                                             <Button x:Name="PicLen60" Style="{StaticResource SoftButton}" Height="26" Margin="3,0,0,0" Click="PicLen_Click" Tag="60">60s</Button>
                                         </UniformGrid>
+                                        <CheckBox x:Name="WatchCloudGpuToggle" Content="Use Cloud GPU (Colab) for heavy video" Margin="0,0,0,8" Foreground="{StaticResource TextBrush}" FontSize="11" AutomationProperties.Name="Use Cloud GPU for heavy video jobs" Click="WatchCloudGpuToggle_Click" ToolTip="Off = runs locally on your RTX 4070 Super. On = sends DarkIR, ProPainter, Bigger &amp; sharper, and Smoother motion to your Colab Cloud GPU via rclone (0 MB local VRAM)." />
                                         <Button x:Name="PicDarkIrButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch" Height="32" Click="PicDarkIr_Click">Brighten next 10 seconds with AI</Button>
                                         <ProgressBar x:Name="PicDarkIrProgress" Height="3" Margin="0,8,0,0" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
                                         <TextBlock x:Name="PicDarkIrStatus" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="Everything stays on this PC." />
@@ -2306,29 +2327,56 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <UniformGrid Grid.Row="0" Rows="1" Columns="3" Margin="0,0,0,8">
+                        <Grid Grid.Row="0" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
+                                <TextBlock x:Name="WatchTextEngineBadgeText" Text="Whisper Large-v3 · Auto-detect" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </Border>
+                            <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="↻ Redo" Click="RedoSubtitles_Click" ToolTip="Re-generate subtitles using the active engine and language." />
+                        </Grid>
+
+                        <UniformGrid Grid.Row="1" Rows="1" Columns="3" Margin="0,0,0,8">
                             <Button x:Name="WatchTextModeOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Original" Click="SoundTranscriptOriginal_Click" />
                             <Button x:Name="WatchTextModeEnglishBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="View or translate subtitles into English locally via Gemma." />
                             <Button x:Name="WatchTextModeBothBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show Original and English side-by-side." />
                         </UniformGrid>
 
-                        <Border Grid.Row="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,8">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="11" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                <TextBox x:Name="WatchTextFilterBox" Grid.Column="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" CaretBrush="{StaticResource PrimaryBrush}" FontSize="12" VerticalAlignment="Center"
-                                         TextChanged="WatchTextFilterBox_TextChanged" ToolTip="Filter transcript lines…" />
-                            </Grid>
-                        </Border>
+                        <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                            <Border Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,4">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE721;" FontFamily="Segoe Fluent Icons" FontSize="11" Foreground="{StaticResource DimTextBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                    <TextBox x:Name="WatchTextFilterBox" Grid.Column="1" Background="Transparent" BorderThickness="0" Foreground="{StaticResource TextBrush}" CaretBrush="{StaticResource PrimaryBrush}" FontSize="12" VerticalAlignment="Center"
+                                             TextChanged="WatchTextFilterBox_TextChanged" ToolTip="Filter transcript lines…" />
+                                </Grid>
+                            </Border>
+                            <Border x:Name="WatchTranscribeProgressPanel" Visibility="Collapsed" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,6,0,0">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="WatchTranscribeProgressText" Text="Transcribing…" Foreground="{StaticResource TextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                        <Button x:Name="WatchTranscribeCancelBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="22" Padding="8,0" Margin="6,0,0,0" Content="Cancel" Click="WatchTranscribeCancelBtn_Click" />
+                                    </Grid>
+                                    <ProgressBar x:Name="WatchTranscribeProgressBar" IsIndeterminate="True" Height="4" Background="#0F1012" Foreground="{StaticResource PrimaryBrush}" BorderThickness="0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
 
-                        <Grid Grid.Row="2">
+                        <Grid Grid.Row="3">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="*" />
@@ -2407,12 +2455,12 @@
                                 <StackPanel>
                                     <TextBlock Text="No transcript loaded yet" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,4" />
                                     <TextBlock Text="Generate subtitles or open a video with captions to read and translate line by line here." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
-                                    <Button Style="{StaticResource QuickActionRectButton}" Height="30" Content="Generate Subtitles Now" Click="SoundTranscribeNow_Click" />
+                                    <Button x:Name="WatchTranscribeNowBtn" Style="{StaticResource QuickActionRectButton}" Height="30" Content="Generate Subtitles Now" Click="SoundTranscribeNow_Click" />
                                 </StackPanel>
                             </Border>
                         </Grid>
 
-                        <UniformGrid Grid.Row="3" Rows="1" Columns="2" Margin="0,10,0,0">
+                        <UniformGrid Grid.Row="4" Rows="1" Columns="2" Margin="0,10,0,0">
                             <Button x:Name="WatchTextCopyAllBtn" Style="{StaticResource SoftButton}" Height="30" Margin="0,0,4,0" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy all visible lines to clipboard." />
                             <Button Style="{StaticResource SoftButton}" Height="30" Margin="4,0,0,0" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save as .txt, .srt, .md, or .json." />
                         </UniformGrid>
@@ -2598,6 +2646,7 @@
                                             </StackPanel>
                                             <ComboBox x:Name="SoundSubEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundSubEngineCombo_SelectionChanged" SelectedIndex="0" ToolTip="Choose which speech engine writes transcripts &amp; subtitles.">
                                                 <ComboBoxItem Content="Whisper Large-v3 (Best)" Tag="fw_large_v3" />
+                                                <ComboBoxItem Content="Qwen3-ASR 1.7B (Bilingual Pro)" Tag="qwen3_asr" />
                                                 <ComboBoxItem Content="Whisper Turbo (Fast)" Tag="whisper_turbo" />
                                                 <ComboBoxItem Content="Parakeet v3 (Ultra-Fast)" Tag="parakeet_v3" />
                                                 <ComboBoxItem Content="Gemini Transcribe 1 (Cloud · Ultra)" Tag="gemini_transcribe_1" />
@@ -2616,7 +2665,15 @@
                                                 <ComboBoxItem Content="English" Tag="English" />
                                                 <ComboBoxItem Content="Spanish" Tag="Spanish" />
                                                 <ComboBoxItem Content="French" Tag="French" />
-                                                <ComboBoxItem Content="Portuguese" Tag="Portuguese" />
+                                                <ComboBoxItem Content="Portuguese (Brazil)" Tag="Portuguese" />
+                                                <ComboBoxItem Content="Japanese" Tag="Japanese" />
+                                                <ComboBoxItem Content="Korean" Tag="Korean" />
+                                                <ComboBoxItem Content="German" Tag="German" />
+                                                <ComboBoxItem Content="Italian" Tag="Italian" />
+                                                <ComboBoxItem Content="Chinese" Tag="Chinese" />
+                                                <ComboBoxItem Content="Russian" Tag="Russian" />
+                                                <ComboBoxItem Content="Arabic" Tag="Arabic" />
+                                                <ComboBoxItem Content="Hindi" Tag="Hindi" />
                                             </ComboBox>
                                         </StackPanel>
                                         <Grid Margin="0,0,0,10">
@@ -2719,12 +2776,14 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Studio (SubRoformer): Highest quality separation for music-heavy clips.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings with very good voice/music separation.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="SubRoformer gives cleanest vocal separation; SC-Former (40 MB) runs much faster.">
-                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" IsSelected="True" />
+                                            <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; SC-Former runs fastest.">
+                                                <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
+                                                <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
+                                                <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
                                                 <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
                                             </ComboBox>
                                         </StackPanel>
@@ -3597,10 +3656,19 @@
                                         </Style>
                                     </ContextMenu.Resources>
                                     <MenuItem Header="Auto-detect" Tag="Auto" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Bilingual (EN / ES)" Tag="BilingualEnEs" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                     <MenuItem Header="English" Tag="English" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                     <MenuItem Header="Spanish" Tag="Spanish" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                     <MenuItem Header="French" Tag="French" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                     <MenuItem Header="Portuguese (Brazil)" Tag="Portuguese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Japanese" Tag="Japanese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Korean" Tag="Korean" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="German" Tag="German" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Italian" Tag="Italian" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Chinese" Tag="Chinese" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Russian" Tag="Russian" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Arabic" Tag="Arabic" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
+                                    <MenuItem Header="Hindi" Tag="Hindi" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" />
                                     <MenuItem Header="Translate to English" Tag="Translate" IsCheckable="True" Click="TranscriptionLanguageMenuItem_Click" ToolTip="Listens in any language and writes English subtitles. English is the only language it can translate into." />
                                 </ContextMenu>
                             </Button.ContextMenu>
@@ -3904,6 +3972,33 @@
                                         <Button x:Name="SettingsOpenAiStudioButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Open AI Studio…" Click="SettingsOpenAiStudio_Click" />
                                     </WrapPanel>
                                 </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="0,18,0,0" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="CLOUD GPU OFFLOAD (COLAB VIA RCLONE)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Stays 100% local unless enabled. When enabled, DarkIR, ProPainter, Bigger &amp; sharper (Spandrel), and Smoother motion (RIFE) transfer clips via rclone (0 MB idle RAM) to your Google Colab worker notebook.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="Google Colab Cloud GPU (Optional Heavy Video Offload)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SettingsCloudGpuStatusText" Margin="0,8,0,10" Text="Checking rclone remote…" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
+                                <CheckBox x:Name="SettingsCloudGpuEnabledToggle" Content="Enable Cloud GPU for DarkIR, ProPainter, Upscale &amp; Smoother" Margin="0,0,0,10" Foreground="{StaticResource TextBrush}" FontSize="12" AutomationProperties.Name="Enable Cloud GPU in settings" Click="SettingsCloudGpuEnabledToggle_Click" />
+                                <TextBlock Text="Colab Worker Notebook URL (optional)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,0,4" />
+                                <TextBox x:Name="SettingsCloudGpuNotebookUrlBox" MaxWidth="460" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" AutomationProperties.Name="Colab worker notebook URL" ToolTip="Optional: paste your Google Colab link to lowbeam_cloud_worker.ipynb so Open Colab Worker launches it directly." />
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="SettingsTestCloudGpuButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save &amp; Test rclone" Click="SettingsTestCloudGpu_Click" AutomationProperties.Name="Save Cloud GPU settings and test rclone" />
+                                    <Button x:Name="SettingsOpenColabWorkerButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Open Colab Worker…" Click="SettingsOpenColabWorker_Click" AutomationProperties.Name="Open Lowbeam Colab Cloud Worker notebook" />
+                                    <Button x:Name="SettingsOpenCloudNotebookFolderButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Open Notebook Folder" Click="SettingsOpenCloudNotebookFolder_Click" AutomationProperties.Name="Open local Colab notebook folder" />
+                                </WrapPanel>
                             </StackPanel>
                         </Grid>
                     </Border>

@@ -42,6 +42,14 @@ internal enum LocalTranscriptionLanguage
     Spanish,
     French,
     Portuguese,
+    Japanese,
+    Korean,
+    German,
+    Italian,
+    Chinese,
+    Russian,
+    Arabic,
+    Hindi,
     Translate
 }
 
@@ -50,7 +58,8 @@ internal enum LocalTranscriptionEngine
     FasterWhisperLargeV3,
     WhisperCppTurbo,
     ParakeetV3,
-    GeminiTranscribe1
+    GeminiTranscribe1,
+    Qwen3Asr
 }
 
 internal sealed record LocalTranscriptionOptions(
@@ -73,6 +82,14 @@ internal sealed record LocalTranscriptionOptions(
         LocalTranscriptionLanguage.Spanish => "es",
         LocalTranscriptionLanguage.French => "fr",
         LocalTranscriptionLanguage.Portuguese => "pt",
+        LocalTranscriptionLanguage.Japanese => "ja",
+        LocalTranscriptionLanguage.Korean => "ko",
+        LocalTranscriptionLanguage.German => "de",
+        LocalTranscriptionLanguage.Italian => "it",
+        LocalTranscriptionLanguage.Chinese => "zh",
+        LocalTranscriptionLanguage.Russian => "ru",
+        LocalTranscriptionLanguage.Arabic => "ar",
+        LocalTranscriptionLanguage.Hindi => "hi",
         LocalTranscriptionLanguage.Translate => "translate",
         _ => "auto"
     };
@@ -89,6 +106,14 @@ internal sealed record LocalTranscriptionOptions(
         LocalTranscriptionLanguage.Spanish => "Spanish",
         LocalTranscriptionLanguage.French => "French",
         LocalTranscriptionLanguage.Portuguese => "Portuguese (Brazil)",
+        LocalTranscriptionLanguage.Japanese => "Japanese",
+        LocalTranscriptionLanguage.Korean => "Korean",
+        LocalTranscriptionLanguage.German => "German",
+        LocalTranscriptionLanguage.Italian => "Italian",
+        LocalTranscriptionLanguage.Chinese => "Chinese",
+        LocalTranscriptionLanguage.Russian => "Russian",
+        LocalTranscriptionLanguage.Arabic => "Arabic",
+        LocalTranscriptionLanguage.Hindi => "Hindi",
         LocalTranscriptionLanguage.Translate => "Translate to English",
         _ => "Auto-detect"
     };
@@ -257,7 +282,8 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
         string wavePath,
         string outputSrtPath,
         CancellationToken cancellationToken,
-        GpuJobContext? gpuCtx = null)
+        GpuJobContext? gpuCtx = null,
+        LocalTranscriptionOptions? options = null)
     {
         try
         {
@@ -275,6 +301,15 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             psi.ArgumentList.Add(wavePath);
             psi.ArgumentList.Add("--output");
             psi.ArgumentList.Add(outputSrtPath);
+            if (options is not null)
+            {
+                psi.ArgumentList.Add("--language");
+                psi.ArgumentList.Add(options.LanguageCode);
+                if (options.RelaxedSpeechFiltering)
+                {
+                    psi.ArgumentList.Add("--quiet");
+                }
+            }
 
             using Process p = new() { StartInfo = psi };
             if (!p.Start())
@@ -477,8 +512,8 @@ internal static class LocalTranscriptionWorkerValidator
 
 internal sealed class LocalTranscriptionService
 {
-    // 3: older caches could hold transcripts with silent holes from a failed stretch; start clean.
-    private const int SchemaVersion = 3;
+    // 4: upgraded quiet-speech pre-VAD gain, 5.1 center+surround balance, and bilingual chunking.
+    private const int SchemaVersion = 4;
     private const long HardToHearContextMilliseconds = 3_000;
     private const long MaximumHardToHearRangeMilliseconds = 10 * 60 * 1_000;
     private static readonly TimeSpan ExtractionTimeout = TimeSpan.FromHours(2);
@@ -525,7 +560,7 @@ internal sealed class LocalTranscriptionService
             throw new InvalidOperationException(_ffmpeg.Summary);
         }
 
-        if (options.EffectiveEngine != LocalTranscriptionEngine.GeminiTranscribe1)
+        if (options.EffectiveEngine == LocalTranscriptionEngine.WhisperCppTurbo)
         {
             LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(_manifest);
             if (!admission.Ready)
@@ -618,55 +653,70 @@ internal sealed class LocalTranscriptionService
                     progress, cancellationToken, onPartial, livePath, startMilliseconds);
                 transcribed = true;
             }
+            else if (options.EffectiveEngine == LocalTranscriptionEngine.Qwen3Asr)
+            {
+                transcribed = await TryRunQwen3AsrAsync(
+                    wavePath, workerOutputPath, livePath, options, startMilliseconds,
+                    progress, cancellationToken, onPartial);
+                if (!transcribed)
+                {
+                    throw new InvalidOperationException("Qwen3-ASR 1.7B could not produce subtitles (check .venv-qwen runtime).");
+                }
+            }
             else if (ShouldUseFasterWhisper(options))
             {
                 transcribed = await TryRunFasterWhisperBilingualAsync(
                     wavePath, workerOutputPath, livePath, options, startMilliseconds,
                     progress, cancellationToken, onPartial);
+                if (!transcribed)
+                {
+                    throw new InvalidOperationException("Whisper Large-v3 could not produce subtitles.");
+                }
             }
             else if (options.EffectiveEngine == LocalTranscriptionEngine.ParakeetV3 &&
-                options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.English or LocalTranscriptionLanguage.Spanish or LocalTranscriptionLanguage.French or LocalTranscriptionLanguage.Portuguese &&
+                options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.English or LocalTranscriptionLanguage.Spanish or LocalTranscriptionLanguage.French or LocalTranscriptionLanguage.Portuguese or LocalTranscriptionLanguage.German or LocalTranscriptionLanguage.Italian &&
                 File.Exists(LowbeamPaths.AudioPython) &&
                 File.Exists(LowbeamPaths.ParakeetAsrScript))
             {
                 usedParakeet = true;
                 progress?.Report(new("transcribing", 0.25, "Transcribing with Parakeet v3"));
-                try
-                {
-                    transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
-                        "Parakeet v3 subtitles",
-                        Path.GetFileName(fullMediaPath),
-                        async (ctx, jobCt) =>
+                transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
+                    "Parakeet v3 subtitles",
+                    Path.GetFileName(fullMediaPath),
+                    async (ctx, jobCt) =>
+                    {
+                        if (!await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
+                            wavePath, workerOutputPath, jobCt, ctx, options))
                         {
-                            if (!await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
-                                wavePath, workerOutputPath, jobCt, ctx))
-                            {
-                                throw new InvalidOperationException("Parakeet v3 did not produce a valid transcript.");
-                            }
-                            return true;
-                        },
-                        cancellationToken);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    transcribed = false;
-                }
+                            throw new InvalidOperationException("Parakeet v3 did not produce a valid transcript.");
+                        }
+                        return true;
+                    },
+                    cancellationToken);
             }
 
             if (!transcribed)
             {
+                LocalTranscriptionAdmission admission = LocalTranscriptionWorkerValidator.Validate(_manifest);
+                if (!admission.Ready)
+                {
+                    throw new InvalidOperationException(admission.Summary);
+                }
                 LocalTranscriptionOptions fallbackOptions = usedParakeet
                     ? options with { Engine = LocalTranscriptionEngine.WhisperCppTurbo, UseFastAsr = false }
                     : options;
                 failedStretches = await TranscribeInChunksAsync(
-                    wavePath, jobDirectory, workerOutputPath, fallbackOptions, detectPerChunk: false,
+                    wavePath, jobDirectory, workerOutputPath, fallbackOptions,
+                    detectPerChunk: options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.BilingualEnEs,
                     progress, cancellationToken, onPartial, livePath, startMilliseconds);
             }
             cancellationToken.ThrowIfCancellationRequested();
 
             string? translationWarning = null;
             string? savedNativeSrt = null;
-            if (options.TranslateToEnglish && File.Exists(workerOutputPath))
+            if (options.TranslateToEnglish &&
+                options.Language != LocalTranscriptionLanguage.English &&
+                File.Exists(workerOutputPath))
             {
                 try
                 {
@@ -676,7 +726,8 @@ internal sealed class LocalTranscriptionService
                         nativeSrt,
                         Path.GetFileName(fullMediaPath),
                         (pct, status) => progress?.Report(new("translating", 0.78 + (0.10 * pct / 100.0), status)),
-                        cancellationToken);
+                        cancellationToken,
+                        preserveEnglish: options.Language == LocalTranscriptionLanguage.BilingualEnEs);
                     if (!string.IsNullOrWhiteSpace(translatedSrt))
                     {
                         savedNativeSrt = nativeSrt;
@@ -1072,15 +1123,7 @@ internal sealed class LocalTranscriptionService
     {
         try
         {
-            string languageArg = options.Language switch
-            {
-                LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
-                LocalTranscriptionLanguage.English => "en",
-                LocalTranscriptionLanguage.Spanish => "es",
-                LocalTranscriptionLanguage.French => "fr",
-                LocalTranscriptionLanguage.Portuguese => "pt",
-                _ => "auto"
-            };
+            string languageArg = options.LanguageCode == "translate" ? "auto" : options.LanguageCode;
             ProcessStartInfo psi = new()
             {
                 FileName = LowbeamPaths.AudioPython,
@@ -1098,6 +1141,10 @@ internal sealed class LocalTranscriptionService
             psi.ArgumentList.Add(outputSrtPath);
             psi.ArgumentList.Add("--language");
             psi.ArgumentList.Add(languageArg);
+            if (options.RelaxedSpeechFiltering)
+            {
+                psi.ArgumentList.Add("--quiet");
+            }
             if (!string.IsNullOrWhiteSpace(ffmpegPath) && File.Exists(ffmpegPath))
             {
                 psi.ArgumentList.Add("--ffmpeg");
@@ -1197,15 +1244,7 @@ internal sealed class LocalTranscriptionService
                 Path.GetFileName(wavePath),
                 async (ctx, jobCt) =>
                 {
-                    string languageArg = options.Language switch
-                    {
-                        LocalTranscriptionLanguage.BilingualEnEs => "bilingual_en_es",
-                        LocalTranscriptionLanguage.English => "en",
-                        LocalTranscriptionLanguage.Spanish => "es",
-                        LocalTranscriptionLanguage.French => "fr",
-                        LocalTranscriptionLanguage.Portuguese => "pt",
-                        _ => "auto"
-                    };
+                    string languageArg = options.LanguageCode == "translate" ? "auto" : options.LanguageCode;
                     ProcessStartInfo psi = new()
                     {
                         FileName = LowbeamPaths.AudioPython,
@@ -1284,6 +1323,111 @@ internal sealed class LocalTranscriptionService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             return false;
+        }
+    }
+
+    private static async Task<bool> TryRunQwen3AsrAsync(
+        string wavePath,
+        string outputSrtPath,
+        string livePath,
+        LocalTranscriptionOptions options,
+        long startMilliseconds,
+        IProgress<LocalTranscriptionProgress>? progress,
+        CancellationToken cancellationToken,
+        Action<string>? onPartial)
+    {
+        if (!File.Exists(LowbeamPaths.QwenPython) || !File.Exists(LowbeamPaths.Qwen3AsrScript))
+        {
+            return false;
+        }
+        try
+        {
+            return await GpuJobCoordinator.Shared.EnqueueAsync(
+                $"Qwen3-ASR 1.7B ({options.LanguageLabel})",
+                Path.GetFileName(wavePath),
+                async (ctx, jobCt) =>
+                {
+                    string languageArg = options.LanguageCode == "translate" ? "auto" : options.LanguageCode;
+                    ProcessStartInfo psi = new()
+                    {
+                        FileName = LowbeamPaths.QwenPython,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        WorkingDirectory = Path.GetDirectoryName(LowbeamPaths.Qwen3AsrScript) ?? LowbeamPaths.RepoRoot
+                    };
+                    psi.ArgumentList.Add(LowbeamPaths.Qwen3AsrScript);
+                    psi.ArgumentList.Add("--input");
+                    psi.ArgumentList.Add(wavePath);
+                    psi.ArgumentList.Add("--output");
+                    psi.ArgumentList.Add(outputSrtPath);
+                    psi.ArgumentList.Add("--live-output");
+                    psi.ArgumentList.Add(livePath);
+                    psi.ArgumentList.Add("--language");
+                    psi.ArgumentList.Add(languageArg);
+                    psi.ArgumentList.Add("--start-sec");
+                    psi.ArgumentList.Add((Math.Max(0, startMilliseconds) / 1_000d).ToString("0.###", CultureInfo.InvariantCulture));
+                    if (options.RelaxedSpeechFiltering)
+                    {
+                        psi.ArgumentList.Add("--quiet");
+                    }
+
+                    using Process process = new() { StartInfo = psi };
+                    if (!process.Start())
+                    {
+                        throw new InvalidOperationException("Could not start Qwen3-ASR 1.7B.");
+                    }
+                    WhisperCppTranscriptionWorker.LowerPriority(process);
+                    ctx.TrackProcess(process);
+                    progress?.Report(new("transcribing", 0.18, $"Listening carefully with Qwen3-ASR 1.7B ({options.LanguageLabel})"));
+                    try
+                    {
+                        Task<string> errTask = process.StandardError.ReadToEndAsync(jobCt);
+                        while (true)
+                        {
+                            string? line = await process.StandardOutput.ReadLineAsync(jobCt);
+                            if (line is null)
+                            {
+                                break;
+                            }
+                            if (line.StartsWith("PROGRESS=", StringComparison.Ordinal) &&
+                                int.TryParse(line.AsSpan("PROGRESS=".Length), NumberStyles.Integer, CultureInfo.InvariantCulture, out int pct))
+                            {
+                                double frac = 0.18 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.58;
+                                progress?.Report(new("transcribing", frac, $"Transcribing {options.LanguageLabel} with Qwen3-ASR ({pct}%)"));
+                            }
+                            else if (line == "LIVE_UPDATED" && File.Exists(livePath))
+                            {
+                                onPartial?.Invoke(livePath);
+                            }
+                        }
+                        await process.WaitForExitAsync(jobCt);
+                        string err = (await errTask).Trim();
+                        if (process.ExitCode == 0 && File.Exists(outputSrtPath))
+                        {
+                            string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
+                            WriteTextAtomically(outputSrtPath, cleaned);
+                            return true;
+                        }
+                        throw new InvalidOperationException(string.IsNullOrWhiteSpace(err)
+                            ? $"Qwen3-ASR 1.7B exited with code {process.ExitCode}."
+                            : $"Qwen3-ASR 1.7B failed: {err}");
+                    }
+                    finally
+                    {
+                        if (!process.HasExited)
+                        {
+                            try { process.Kill(entireProcessTree: true); } catch { }
+                        }
+                        ctx.UntrackProcess(process);
+                    }
+                },
+                cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new InvalidOperationException(ex.Message, ex);
         }
     }
 
@@ -1880,7 +2024,7 @@ internal sealed class LocalTranscriptionService
         List<string> chain = [];
         if (!plainMix && await HasSurroundAudioAsync(mediaPath, audioStreamIndex, cancellationToken))
         {
-            chain.Add("pan=mono|c0=1.0*c2+0.2*c0+0.2*c1");
+            chain.Add("pan=mono|c0=0.707*c2+0.5*c0+0.5*c1");
         }
 
         // Measured 11 Nov on a quiet phone clip: every loudness-levelling step (dynaudnorm) made the speech

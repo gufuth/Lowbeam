@@ -31,6 +31,11 @@ def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
                 return c_path, w_path
         return None
 
+    if engine in ("auto", "bs_roformer") and mode in ("instrumental", "speech_effects"):
+        pair = _pair("model_bs_roformer_ep_317_sdr_12.9755.yaml", "model_bs_roformer_ep_317_sdr_12.9755.ckpt")
+        if pair is not None:
+            return "bs_roformer", pair[0], pair[1]
+
     if engine in ("auto", "sub_roformer") and mode in ("instrumental", "speech_effects"):
         pair = _pair("subroformer_base_4stem.yaml", "sub_roformer_base_4stem.ckpt")
         if pair is not None:
@@ -41,7 +46,10 @@ def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
         if pair is not None:
             return "sc_former", pair[0], pair[1]
 
-    if engine in ("auto", "sub_roformer", "mel_band_roformer") and mode == "instrumental":
+    if engine in ("bandit_dnr", "bandit") and os.path.exists(BANDIT_CFG) and os.path.exists(BANDIT_CKPT):
+        return "bandit", BANDIT_CFG, BANDIT_CKPT
+
+    if engine in ("auto", "sub_roformer", "mel_band_roformer") and mode in ("instrumental", "speech_effects"):
         for d in (LEGACY_MSST_WEIGHTS, AUDIO_MODELS_DIR):
             if not os.path.isdir(d):
                 continue
@@ -237,7 +245,7 @@ def main() -> int:
     parser.add_argument("--chunk-sec", type=float, default=60.0)
     parser.add_argument("--overlap-sec", type=float, default=2.0)
     parser.add_argument("--deepfilter", action="store_true")
-    parser.add_argument("--engine", choices=["auto", "sub_roformer", "sc_former", "mel_band_roformer", "bandit"], default="auto")
+    parser.add_argument("--engine", choices=["auto", "bs_roformer", "bandit_dnr", "sub_roformer", "sc_former", "mel_band_roformer", "bandit"], default="auto")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_sep_") as tmp:

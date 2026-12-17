@@ -51,6 +51,7 @@ public partial class MainWindow
             SyncSpokenLangCombo();
             SyncSubEngineCombo();
             SyncStemEngineCombos();
+            SyncCloudGpuUi();
             SetDrawerOpen(_inspectorOpen);
             SyncToggleInspectorPill();
         }
@@ -454,7 +455,7 @@ public partial class MainWindow
             if (File.Exists(path))
             {
                 string raw = File.ReadAllText(path).Trim();
-                if (raw is "sub_roformer" or "sc_former")
+                if (raw is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer")
                 {
                     return raw;
                 }
@@ -463,12 +464,14 @@ public partial class MainWindow
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
-        return "sub_roformer";
+        return "bs_roformer";
     }
 
     internal static void SaveStemEngine(string engine, string? customPath = null)
     {
-        string normalized = engine == "sc_former" ? "sc_former" : "sub_roformer";
+        string normalized = engine is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer"
+            ? engine
+            : "bs_roformer";
         string path = customPath ?? StemEngineFile;
         try
         {
@@ -482,7 +485,9 @@ public partial class MainWindow
 
     private void SyncStemEngineCombos()
     {
-        string targetTag = EnhanceCopyService.StemEngine == "sc_former" ? "sc_former" : "sub_roformer";
+        string targetTag = EnhanceCopyService.StemEngine is "bs_roformer" or "bandit_dnr" or "sub_roformer" or "sc_former" or "mel_band_roformer"
+            ? EnhanceCopyService.StemEngine
+            : "bs_roformer";
         bool prev = _syncingSubtitleUi;
         _syncingSubtitleUi = true;
         try
@@ -516,6 +521,7 @@ public partial class MainWindow
             LocalTranscriptionEngine.WhisperCppTurbo => "whisper_turbo",
             LocalTranscriptionEngine.ParakeetV3 => "parakeet_v3",
             LocalTranscriptionEngine.GeminiTranscribe1 => "gemini_transcribe_1",
+            LocalTranscriptionEngine.Qwen3Asr => "qwen3_asr",
             _ => "fw_large_v3"
         };
         bool prev = _syncingSubtitleUi;
@@ -570,6 +576,7 @@ public partial class MainWindow
             "whisper_turbo" => LocalTranscriptionEngine.WhisperCppTurbo,
             "parakeet_v3" => LocalTranscriptionEngine.ParakeetV3,
             "gemini_transcribe_1" => LocalTranscriptionEngine.GeminiTranscribe1,
+            "qwen3_asr" => LocalTranscriptionEngine.Qwen3Asr,
             _ => LocalTranscriptionEngine.FasterWhisperLargeV3
         };
         if (_subEngine == picked)
@@ -609,6 +616,7 @@ public partial class MainWindow
                 LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
                 LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
                 LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
+                LocalTranscriptionEngine.Qwen3Asr => "Qwen3-ASR 1.7B",
                 _ => "Whisper Large-v3"
             };
             RegenerateSubtitles($"Subtitle engine switched to {label}: updating subtitles…", allowOverrideExternal: true);
@@ -806,6 +814,191 @@ public partial class MainWindow
         catch (Exception ex)
         {
             ShowToast($"Could not open browser: {ex.Message}", null);
+        }
+    }
+
+    private bool _syncingCloudGpuUi;
+
+    private void SyncCloudGpuUi()
+    {
+        CloudGpuSettings settings = CloudGpuSettingsStore.Load();
+        bool prev = _syncingCloudGpuUi;
+        _syncingCloudGpuUi = true;
+        try
+        {
+            if (WatchCloudGpuToggle is not null)
+            {
+                WatchCloudGpuToggle.IsChecked = settings.Enabled;
+            }
+
+            if (SettingsCloudGpuEnabledToggle is not null)
+            {
+                SettingsCloudGpuEnabledToggle.IsChecked = settings.Enabled;
+            }
+
+            if (SettingsCloudGpuNotebookUrlBox is not null)
+            {
+                SettingsCloudGpuNotebookUrlBox.Text = settings.NotebookUrl;
+            }
+
+            if (PicDarkIrStatus is not null && _picDarkIrCancellation is null)
+            {
+                PicDarkIrStatus.Text = settings.Enabled
+                    ? "Cloud GPU (Colab via rclone) · 0 MB local VRAM."
+                    : "Everything stays on this PC.";
+            }
+
+            if (EnhStatus is not null && _enhCancellation is null)
+            {
+                EnhStatus.Text = settings.Enabled
+                    ? "Cloud GPU enabled for heavy video jobs."
+                    : "One GPU job at a time.";
+            }
+        }
+        finally
+        {
+            _syncingCloudGpuUi = prev;
+        }
+    }
+
+    private void RefreshCloudGpuSettingsUi()
+    {
+        SyncCloudGpuUi();
+        CloudGpuSettings settings = CloudGpuSettingsStore.Load();
+        _ = Task.Run(async () =>
+        {
+            CloudGpuHealth health = await CloudGpuService.InspectAsync(settings).ConfigureAwait(false);
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                if (SettingsCloudGpuStatusText is not null)
+                {
+                    SettingsCloudGpuStatusText.Text = health.Summary;
+                }
+            });
+        });
+    }
+
+    private void ApplyCloudGpuEnabled(bool enabled)
+    {
+        CloudGpuSettings current = CloudGpuSettingsStore.Load();
+        CloudGpuSettingsStore.Save(current with { Enabled = enabled });
+        SyncCloudGpuUi();
+        if (SettingsStatusText is not null)
+        {
+            SettingsStatusText.Text = enabled
+                ? "Cloud GPU offload enabled for DarkIR, ProPainter, Bigger & sharper, and Smoother motion."
+                : "Cloud GPU offload disabled — all jobs run 100% locally.";
+        }
+        if (ActionStatusText is not null)
+        {
+            ActionStatusText.Text = enabled
+                ? "Cloud GPU (Colab via rclone) enabled"
+                : "Local GPU mode active";
+        }
+    }
+
+    private void WatchCloudGpuToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingCloudGpuUi || WatchCloudGpuToggle is null)
+        {
+            return;
+        }
+
+        ApplyCloudGpuEnabled(WatchCloudGpuToggle.IsChecked == true);
+    }
+
+    private void SettingsCloudGpuEnabledToggle_Click(object sender, RoutedEventArgs e)
+    {
+        if (_syncingCloudGpuUi || SettingsCloudGpuEnabledToggle is null)
+        {
+            return;
+        }
+
+        ApplyCloudGpuEnabled(SettingsCloudGpuEnabledToggle.IsChecked == true);
+    }
+
+    private async void SettingsTestCloudGpu_Click(object sender, RoutedEventArgs e)
+    {
+        string url = SettingsCloudGpuNotebookUrlBox?.Text?.Trim() ?? string.Empty;
+        CloudGpuSettings updated = CloudGpuSettingsStore.Load() with { NotebookUrl = url };
+        CloudGpuSettingsStore.Save(updated);
+        SyncCloudGpuUi();
+
+        if (SettingsCloudGpuStatusText is not null)
+        {
+            SettingsCloudGpuStatusText.Text = "Testing rclone and ensuring LowbeamCloud folders…";
+        }
+
+        try
+        {
+            CloudGpuHealth health = await Task.Run(() => CloudGpuService.InspectAsync(updated));
+            if (health.Ready)
+            {
+                await Task.Run(() => CloudGpuService.EnsureRemoteFoldersAsync(updated));
+                if (SettingsCloudGpuStatusText is not null)
+                {
+                    SettingsCloudGpuStatusText.Text = health.Summary;
+                }
+                SettingsStatusText.Text = "Verified rclone Google Drive remote and LowbeamCloud folders.";
+                ShowToast("Cloud GPU rclone remote verified.", null);
+            }
+            else
+            {
+                if (SettingsCloudGpuStatusText is not null)
+                {
+                    SettingsCloudGpuStatusText.Text = health.Summary;
+                }
+                SettingsStatusText.Text = health.Summary;
+                ShowToast(health.Summary, null);
+            }
+        }
+        catch (Exception ex)
+        {
+            if (SettingsCloudGpuStatusText is not null)
+            {
+                SettingsCloudGpuStatusText.Text = ex.Message;
+            }
+            SettingsStatusText.Text = $"Cloud GPU test failed: {ex.Message}";
+        }
+    }
+
+    private void SettingsOpenColabWorker_Click(object sender, RoutedEventArgs e)
+    {
+        string raw = SettingsCloudGpuNotebookUrlBox?.Text?.Trim() ?? CloudGpuSettingsStore.Load().NotebookUrl;
+        string targetUrl = Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri) &&
+            (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            ? uri.AbsoluteUri
+            : "https://colab.research.google.com/";
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(targetUrl)
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not open Colab: {ex.Message}", null);
+        }
+    }
+
+    private void SettingsOpenCloudNotebookFolder_Click(object sender, RoutedEventArgs e)
+    {
+        string colabDir = Path.Combine(LowbeamPaths.RepoRoot, "colab");
+        if (!Directory.Exists(colabDir))
+        {
+            colabDir = LowbeamPaths.RepoRoot;
+        }
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{colabDir}\"")
+            {
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not open folder: {ex.Message}", null);
         }
     }
 

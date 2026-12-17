@@ -150,7 +150,8 @@ internal static partial class LocalLlmTranslationService
         string srtText,
         string mediaName,
         Action<double, string>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool preserveEnglish = false)
     {
         TimedTextDocument doc = TimedTextService.ParseSubRipText(srtText);
         if (doc.Cues.Count == 0)
@@ -180,7 +181,7 @@ internal static partial class LocalLlmTranslationService
                         .ToList();
 
                     IReadOnlyList<string> translatedTexts = await TranslateBatchWithFallbackAsync(
-                        http, batch, priorContext, jobToken).ConfigureAwait(false);
+                        http, batch, priorContext, jobToken, preserveEnglish).ConfigureAwait(false);
 
                     for (int j = 0; j < count; j++)
                     {
@@ -311,9 +312,10 @@ internal static partial class LocalLlmTranslationService
         HttpClient http,
         IReadOnlyList<TimedTextCue> batch,
         IReadOnlyList<string> priorContext,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool preserveEnglish = false)
     {
-        string raw = await CallChatCompletionAsync(http, batch, priorContext, ct).ConfigureAwait(false);
+        string raw = await CallChatCompletionAsync(http, batch, priorContext, ct, preserveEnglish).ConfigureAwait(false);
         if (TryParseNumberedTranslations(raw, batch.Count, out List<string> parsed))
         {
             return parsed;
@@ -330,7 +332,7 @@ internal static partial class LocalLlmTranslationService
                 IReadOnlyList<string> subCtx = i == 0
                     ? priorContext
                     : batch.Skip(Math.Max(0, i - ContextLines)).Take(Math.Min(ContextLines, i)).Select(c => c.Text.Replace('\r', ' ').Replace('\n', ' ')).ToList();
-                string subRaw = await CallChatCompletionAsync(http, sub, subCtx, ct).ConfigureAwait(false);
+                string subRaw = await CallChatCompletionAsync(http, sub, subCtx, ct, preserveEnglish).ConfigureAwait(false);
                 if (ExtractNumberedMap(subRaw).Count == 0)
                 {
                     throw new InvalidOperationException("Local Gemma translator did not return numbered English lines.");
@@ -351,7 +353,8 @@ internal static partial class LocalLlmTranslationService
         HttpClient http,
         IReadOnlyList<TimedTextCue> batch,
         IReadOnlyList<string> priorContext,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool preserveEnglish = false)
     {
         StringBuilder userPrompt = new();
         userPrompt.AppendLine("Translate each numbered subtitle line below into natural, accurate English.");
@@ -360,6 +363,10 @@ internal static partial class LocalLlmTranslationService
         userPrompt.AppendLine("- Keep the exact count of lines ([1] through [" + batch.Count.ToString(CultureInfo.InvariantCulture) + "]).");
         userPrompt.AppendLine("- Do NOT translate or include the prior context lines.");
         userPrompt.AppendLine("- Keep sound cues like [Music] or [Footsteps] as-is.");
+        if (preserveEnglish)
+        {
+            userPrompt.AppendLine("- If a line or phrase is already in English, keep it unchanged (do not reword or alter English speech).");
+        }
         if (priorContext.Count > 0)
         {
             userPrompt.AppendLine();

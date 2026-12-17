@@ -297,7 +297,11 @@ internal static class Program
             ("Large photo folders, VideoSurfaceHost drop hook, and transport Next/Prev tooltips work", PicturesExplicitBatchAndLargeFolderNavigationWork),
             ("VideoSurfaceHost accepts real COM OLE CF_HDROP and WM_DROPFILES drops", VideoSurfaceHostAcceptsOleAndWmDropFiles),
             ("Queue return honesty, PageDown/Up suppression, and dropped photo batch preservation helpers exist", PlayQueueEntryAndPictureBatchPreservationChecks),
-            ("Phase 2 UI bleed-through, Scenes gating, ToolRow clipping, and MossFormer2 chunking checks pass", Phase2UiVisualsAndMossFormerChecks)
+            ("Phase 2 UI bleed-through, Scenes gating, ToolRow clipping, and MossFormer2 chunking checks pass", Phase2UiVisualsAndMossFormerChecks),
+            ("CloudGpuSettingsStore round-trips and defaults to local", CloudGpuSettingsStoreRoundTripsAndDefaultsToLocal),
+            ("CloudGpuService parses real rclone progress lines", CloudGpuRcloneProgressParserHandlesRealStatsLines),
+            ("CloudGpu notebook and UI controls meet contracts", CloudGpuNotebookAndUiControlsMeetContracts),
+            ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -2730,11 +2734,11 @@ internal static class Program
             "Should keep speaker badge when cue text has no Speaker N: prefix");
 
         string stemPath = Path.Combine(root, "stem-engine.txt");
-        Require(MainWindow.LoadStemEngine(stemPath) == "sub_roformer", "Default stem engine should be sub_roformer");
+        Require(MainWindow.LoadStemEngine(stemPath) == "bs_roformer", "Default stem engine should be bs_roformer");
         MainWindow.SaveStemEngine("sc_former", stemPath);
         Require(MainWindow.LoadStemEngine(stemPath) == "sc_former", "Stem engine round trip failed for sc_former");
         MainWindow.SaveStemEngine("unknown_value", stemPath);
-        Require(MainWindow.LoadStemEngine(stemPath) == "sub_roformer", "Invalid stem engine should normalize to sub_roformer");
+        Require(MainWindow.LoadStemEngine(stemPath) == "bs_roformer", "Invalid stem engine should normalize to bs_roformer");
 
         Exception? failure = null;
         Thread thread = new(() =>
@@ -3259,4 +3263,155 @@ internal static class Program
 
     [DllImport("kernel32")]
     private static extern bool GlobalUnlock(nint hMem);
+
+    private static void CloudGpuSettingsStoreRoundTripsAndDefaultsToLocal()
+    {
+        CloudGpuSettings defaults = new();
+        Require(!defaults.Enabled, "Cloud GPU must default to local (Enabled=false)");
+
+        string tempDir = Path.Combine(Path.GetTempPath(), "lowbeam_cloud_test_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string settingsPath = Path.Combine(tempDir, "cloud-gpu.json");
+            CloudGpuSettings missingLoaded = CloudGpuSettingsStore.Load(settingsPath);
+            Require(!missingLoaded.Enabled, "Missing settings file should default to Enabled=false");
+
+            CloudGpuSettings custom = new(
+                Enabled: true,
+                RcloneRemote: "gdrive:",
+                RemoteFolder: "/LowbeamCloud/",
+                NotebookUrl: " https://colab.research.google.com/drive/abc ",
+                PollIntervalSeconds: 99,
+                TimeoutMinutes: 1);
+
+            CloudGpuSettingsStore.Save(settingsPath, custom);
+            CloudGpuSettings loaded = CloudGpuSettingsStore.Load(settingsPath);
+            Require(loaded.Enabled, "Saved Enabled=true did not round-trip");
+            Require(loaded.RcloneRemote == "gdrive", "RcloneRemote should trim trailing colon");
+            Require(loaded.RemoteFolder == "LowbeamCloud", "RemoteFolder should trim slashes");
+            Require(loaded.NotebookUrl == "https://colab.research.google.com/drive/abc", "NotebookUrl should trim whitespace");
+            Require(loaded.PollIntervalSeconds == 30, "PollIntervalSeconds should clamp to 30");
+            Require(loaded.TimeoutMinutes == 5, "TimeoutMinutes should clamp to 5");
+
+            foreach (string toolId in new[] { "darkir", "propainter", "sharper", "smoother" })
+            {
+                string json = CloudGpuService.BuildJobManifestJson("job-1", toolId, "sample.mp4", toolId == "propainter", 10.5);
+                using JsonDocument doc = JsonDocument.Parse(json);
+                Require(doc.RootElement.GetProperty("tool").GetString() == toolId, $"Manifest missing tool={toolId}");
+                Require(doc.RootElement.GetProperty("input_file").GetString() == "input.mp4", "Manifest missing input_file");
+            }
+
+            bool threw = false;
+            try
+            {
+                _ = CloudGpuService.BuildJobManifestJson("job-bad", "unknown_tool", "sample.mp4", false, 5);
+            }
+            catch (ArgumentException)
+            {
+                threw = true;
+            }
+            Require(threw, "Unknown Cloud GPU tool ID must throw ArgumentException");
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static void CloudGpuRcloneProgressParserHandlesRealStatsLines()
+    {
+        Require(CloudGpuService.TryParseRcloneProgress("12.34 MiB / 25.00 MiB, 49%, 5.2 MiB/s, ETA 2s", out double p49) && Math.Abs(p49 - 49) < 0.01,
+            "Failed to parse 49% from rclone stats line");
+        Require(CloudGpuService.TryParseRcloneProgress("100%", out double p100) && Math.Abs(p100 - 100) < 0.01,
+            "Failed to parse 100%");
+        Require(CloudGpuService.TryParseRcloneProgress("0%", out double p0) && Math.Abs(p0) < 0.01,
+            "Failed to parse 0%");
+        Require(!CloudGpuService.TryParseRcloneProgress("NOTICE: transferring files", out _),
+            "Plain text without % should return false");
+    }
+
+    private static void CloudGpuNotebookAndUiControlsMeetContracts()
+    {
+        string repoRoot = LowbeamPaths.RepoRoot;
+        string nbPath = Path.Combine(repoRoot, "colab", "lowbeam_cloud_worker.ipynb");
+        Require(File.Exists(nbPath), $"Missing Colab worker notebook: {nbPath}");
+        string nbJson = File.ReadAllText(nbPath);
+        using JsonDocument doc = JsonDocument.Parse(nbJson);
+        Require(doc.RootElement.GetProperty("nbformat").GetInt32() == 4, "Notebook nbformat must be 4");
+        Require(nbJson.Contains("MIN_VRAM_GB", StringComparison.Ordinal), "Notebook missing MIN_VRAM_GB guard");
+        Require(nbJson.Contains("runtime.unassign()", StringComparison.Ordinal), "Notebook missing runtime.unassign()");
+        foreach (string toolId in new[] { "darkir", "propainter", "sharper", "smoother" })
+        {
+            Require(nbJson.Contains(toolId, StringComparison.Ordinal), $"Notebook missing handler for {toolId}");
+        }
+
+        string xamlPath = Path.Combine(repoRoot, "src", "Lowbeam.App", "MainWindow.xaml");
+        string xaml = File.ReadAllText(xamlPath);
+        foreach (string name in new[]
+        {
+            "x:Name=\"WatchCloudGpuToggle\"",
+            "x:Name=\"SettingsCloudGpuEnabledToggle\"",
+            "x:Name=\"SettingsTestCloudGpuButton\"",
+            "x:Name=\"SettingsOpenColabWorkerButton\""
+        })
+        {
+            Require(xaml.Contains(name, StringComparison.Ordinal), $"MainWindow.xaml missing {name}");
+        }
+    }
+
+    private static void Phase3VocalClarityAndSubtitlesChecks()
+    {
+        Require(EnhanceCopyService.StemEngine == "bs_roformer", $"Default StemEngine should be bs_roformer, got {EnhanceCopyService.StemEngine}");
+        string tmpDir = Path.Combine(Path.GetTempPath(), "lowbeam_p3_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string stemFile = Path.Combine(tmpDir, "stem-engine.txt");
+            Require(MainWindow.LoadStemEngine(stemFile) == "bs_roformer", "Missing stem-engine.txt must default to bs_roformer");
+            MainWindow.SaveStemEngine("bandit_dnr", stemFile);
+            Require(MainWindow.LoadStemEngine(stemFile) == "bandit_dnr", "bandit_dnr must persist");
+            MainWindow.SaveStemEngine("bs_roformer", stemFile);
+            Require(MainWindow.LoadStemEngine(stemFile) == "bs_roformer", "bs_roformer must persist");
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, recursive: true);
+        }
+
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Japanese).LanguageCode == "ja", "Japanese code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Korean).LanguageCode == "ko", "Korean code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.German).LanguageCode == "de", "German code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Italian).LanguageCode == "it", "Italian code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Chinese).LanguageCode == "zh", "Chinese code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Russian).LanguageCode == "ru", "Russian code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Arabic).LanguageCode == "ar", "Arabic code mismatch");
+        Require(new LocalTranscriptionOptions(LocalTranscriptionLanguage.Hindi).LanguageCode == "hi", "Hindi code mismatch");
+        Require(new LocalTranscriptionOptions(Engine: LocalTranscriptionEngine.Qwen3Asr).EffectiveEngine == LocalTranscriptionEngine.Qwen3Asr, "Qwen3Asr engine enum mismatch");
+        Require(File.Exists(LowbeamPaths.QwenPython), $"Missing .venv-qwen python: {LowbeamPaths.QwenPython}");
+        Require(File.Exists(LowbeamPaths.Qwen3AsrScript), $"Missing qwen3_asr.py: {LowbeamPaths.Qwen3AsrScript}");
+
+        string serviceCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "LocalTranscriptionService.cs"));
+        Require(serviceCs.Contains("pan=mono|c0=0.707*c2+0.5*c0+0.5*c1", StringComparison.Ordinal), "5.1 downmix fix missing");
+        Require(serviceCs.Contains("options.Language != LocalTranscriptionLanguage.English", StringComparison.Ordinal), "English-skip Gemma guard missing");
+        Require(serviceCs.Contains("preserveEnglish: options.Language == LocalTranscriptionLanguage.BilingualEnEs", StringComparison.Ordinal), "Bilingual preserveEnglish flag missing");
+
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string expected in new[]
+        {
+            "Tag=\"bs_roformer\"",
+            "Tag=\"bandit_dnr\"",
+            "Tag=\"qwen3_asr\"",
+            "x:Name=\"WatchTextEngineBadgeText\"",
+            "x:Name=\"WatchTranscribeProgressPanel\"",
+            "x:Name=\"WatchTranscribeCancelBtn\"",
+            "x:Name=\"WatchTranscribeNowBtn\""
+        })
+        {
+            Require(xaml.Contains(expected, StringComparison.Ordinal), $"MainWindow.xaml missing {expected}");
+        }
+    }
 }

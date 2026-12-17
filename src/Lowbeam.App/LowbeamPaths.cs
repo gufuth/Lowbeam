@@ -75,6 +75,19 @@ internal static class LowbeamPaths
         }
     }
 
+    internal static string QwenPython
+    {
+        get
+        {
+            string? overridePath = Environment.GetEnvironmentVariable("LOWBEAM_QWEN_PYTHON");
+            if (!string.IsNullOrWhiteSpace(overridePath) && File.Exists(overridePath))
+            {
+                return overridePath;
+            }
+            return Path.Combine(RepoRoot, ".venv-qwen", "Scripts", "python.exe");
+        }
+    }
+
     internal static string AudioSeparateScript => Path.Combine(PythonScriptsDir, "audio_separate.py");
 
     internal static string CedTaggerScript => Path.Combine(PythonScriptsDir, "ced_tagger.py");
@@ -104,6 +117,8 @@ internal static class LowbeamPaths
     internal static string ParakeetAsrScript => Path.Combine(PythonScriptsDir, "parakeet_asr.py");
 
     internal static string WhisperBilingualScript => Path.Combine(PythonScriptsDir, "whisper_bilingual.py");
+
+    internal static string Qwen3AsrScript => Path.Combine(PythonScriptsDir, "qwen3_asr.py");
 
     internal static string GeminiTranscribeScript => Path.Combine(PythonScriptsDir, "gemini_transcribe.py");
 

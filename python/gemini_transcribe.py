@@ -21,9 +21,18 @@ API_BASE = "https://generativelanguage.googleapis.com"
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 LANG_MAP = {
     "en": ["en-US"],
-    "es": ["es-ES"],
+    "es": ["es-419", "es-ES"],
+    "bilingual_en_es": ["en-US", "es-419"],
     "fr": ["fr-FR"],
     "pt": ["pt-BR"],
+    "ja": ["ja-JP"],
+    "ko": ["ko-KR"],
+    "de": ["de-DE"],
+    "it": ["it-IT"],
+    "zh": ["zh-CN"],
+    "ru": ["ru-RU"],
+    "ar": ["ar-XA"],
+    "hi": ["hi-IN"],
 }
 
 
@@ -177,17 +186,18 @@ def build_srt_from_words(words: list[dict[str, Any]], offset_sec: float = -0.04)
     return "\r\n\r\n".join(blocks) + ("\r\n" if blocks else "")
 
 
-def _compress_to_mp3(input_path: str, mp3_path: str, ffmpeg_override: str = "") -> float:
+def _compress_to_mp3(input_path: str, mp3_path: str, ffmpeg_override: str = "", quiet: bool = False) -> float:
     if ffmpeg_override and os.path.exists(ffmpeg_override):
         ffmpeg = ffmpeg_override
     elif os.path.exists(FFMPEG):
         ffmpeg = FFMPEG
     else:
         ffmpeg = "ffmpeg"
-    subprocess.run(
-        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "64k", mp3_path],
-        check=True,
-    )
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", input_path, "-vn"]
+    if quiet:
+        cmd += ["-af", "dynaudnorm=f=150:g=15:m=12"]
+    cmd += ["-ac", "1", "-ar", "16000", "-b:a", "64k", mp3_path]
+    subprocess.run(cmd, check=True)
     if os.path.isabs(ffmpeg):
         probe_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
         candidate = os.path.join(os.path.dirname(ffmpeg), probe_name)
@@ -273,6 +283,7 @@ def main() -> int:
     ap.add_argument("--terms", default="")
     ap.add_argument("--ffmpeg", default="")
     ap.add_argument("--allow-empty", action="store_true")
+    ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
     try:
@@ -289,7 +300,7 @@ def main() -> int:
     remote_name = ""
     try:
         mp3_path = os.path.join(tmp, "audio.mp3")
-        dur_sec = _compress_to_mp3(args.input, mp3_path, args.ffmpeg)
+        dur_sec = _compress_to_mp3(args.input, mp3_path, args.ffmpeg, quiet=args.quiet)
         print("PROGRESS=15", flush=True)
         remote_name, file_uri = _upload_file(mp3_path, api_key)
         print("PROGRESS=45", flush=True)

@@ -79,6 +79,8 @@ def main() -> int:
     ap.add_argument("--input", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--audio-stream", type=int, default=0)
+    ap.add_argument("--language", default="auto")
+    ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_parakeet_") as tmp:
@@ -96,7 +98,20 @@ def main() -> int:
             return 0
 
         vad_model = load_silero_vad()
-        speech_segs = get_speech_timestamps(audio, vad_model, sampling_rate=sr, min_speech_duration_ms=250, min_silence_duration_ms=400, max_speech_duration_s=24.0)
+        vad_audio = audio
+        if args.quiet:
+            rms = float(np.sqrt(np.mean(audio * audio))) if audio.size else 0.0
+            peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+            if rms > 1e-4 and peak < 0.18:
+                gain = min(6.0, 0.25 / rms)
+                vad_audio = np.clip(audio * gain, -1.0, 1.0)
+        speech_segs = get_speech_timestamps(
+            vad_audio, vad_model, sampling_rate=sr,
+            threshold=0.14 if args.quiet else 0.24,
+            min_speech_duration_ms=160 if args.quiet else 250,
+            min_silence_duration_ms=300 if args.quiet else 400,
+            max_speech_duration_s=24.0,
+        )
         if not speech_segs:
             speech_segs = [{"start": 0, "end": len(audio)}]
 

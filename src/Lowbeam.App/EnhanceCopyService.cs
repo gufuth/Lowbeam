@@ -43,7 +43,7 @@ internal static class EnhanceCopyService
 
     internal static double ResembleMix { get; set; } = 0.75;
     internal static bool ResembleChainMossFormer { get; set; }
-    internal static string StemEngine { get; set; } = "sub_roformer";
+    internal static string StemEngine { get; set; } = "bs_roformer";
 
     internal static string? FindUpscaleModel()
     {
@@ -204,8 +204,31 @@ internal static class EnhanceCopyService
 
     internal static async Task<string> CreateAsync(
         EnhanceTool tool, string media, double startSeconds, double seconds,
-        FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
+        FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation,
+        bool useCloudGpu = false)
     {
+        if (useCloudGpu && tool.Id is "sharper" or "smoother")
+        {
+            string dir = Path.GetDirectoryName(media)!;
+            string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}).mp4");
+            for (int n = 2; File.Exists(target); n++)
+            {
+                target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
+            }
+
+            return await CloudGpuService.RunCloudVideoJobAsync(
+                tool.Id,
+                tool.Label,
+                media,
+                startSeconds,
+                Math.Clamp(seconds, 1, 600),
+                target,
+                maskPath: null,
+                ffmpeg,
+                status,
+                cancellation).ConfigureAwait(false);
+        }
+
         string? folder = FindToolFolder(tool) ?? throw new InvalidOperationException(WhyNot(tool));
         if (tool.Id == "stems")
         {

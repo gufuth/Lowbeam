@@ -189,13 +189,19 @@ public partial class MainWindow
             LocalTranscriptionEngine.WhisperCppTurbo => "Whisper Turbo",
             LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
             LocalTranscriptionEngine.GeminiTranscribe1 => "Gemini Transcribe 1",
+            LocalTranscriptionEngine.Qwen3Asr => "Qwen3-ASR 1.7B",
             _ => "Whisper Large-v3"
         };
         string baseLang = new LocalTranscriptionOptions(_transcriptionLanguage).LanguageLabel;
         string langPart = _showingEnglishTranslation || _translateToEnglish
             ? $"{baseLang} → English"
             : baseLang;
-        SoundLangBadgeText.Text = $"{engineName} · {langPart}";
+        string badge = $"{engineName} · {langPart}";
+        SoundLangBadgeText.Text = badge;
+        if (WatchTextEngineBadgeText is not null)
+        {
+            WatchTextEngineBadgeText.Text = badge;
+        }
     }
 
     private void SetSoundTranscriptionProgress(bool active, string? detail = null)
@@ -212,6 +218,26 @@ public partial class MainWindow
         {
             SoundTranscribeNowBtn.Content = active ? "Cancel" : "Transcribe Audio";
         }
+        if (WatchTranscribeProgressPanel is not null)
+        {
+            WatchTranscribeProgressPanel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (WatchTranscribeProgressText is not null && !string.IsNullOrWhiteSpace(detail))
+        {
+            WatchTranscribeProgressText.Text = detail;
+        }
+        if (WatchTranscribeNowBtn is not null)
+        {
+            WatchTranscribeNowBtn.IsEnabled = !active;
+            WatchTranscribeNowBtn.Content = active ? "Transcribing…" : "Generate Subtitles Now";
+        }
+    }
+
+    private void WatchTranscribeCancelBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _autoTranscriptCancellation?.Cancel();
+        SetSoundTranscriptionProgress(false);
+        ActionStatusText.Text = "Subtitle generation cancelled";
     }
 
     private void RefreshSoundModeButtons()
@@ -347,13 +373,37 @@ public partial class MainWindow
         return $"[{detectedSpeaker}] ";
     }
 
+    private static T? FindVisualChild<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T found)
+            {
+                return found;
+            }
+            T? nested = FindVisualChild<T>(child);
+            if (nested is not null)
+            {
+                return nested;
+            }
+        }
+        return null;
+    }
+
     private void RefreshTranscriptViews()
     {
+        ScrollViewer? watchScroll = WatchTranscriptTabList is not null ? FindVisualChild<ScrollViewer>(WatchTranscriptTabList) : null;
+        ScrollViewer? soundScroll = SoundTranscriptList is not null ? FindVisualChild<ScrollViewer>(SoundTranscriptList) : null;
+        double savedWatchOffset = watchScroll?.VerticalOffset ?? 0;
+        double savedSoundOffset = soundScroll?.VerticalOffset ?? 0;
+
         _activeSoundCueIndex = -1;
         _soundCueRows.Clear();
         _watchTextRows.Clear();
-        SoundTranscriptList.ItemsSource = _soundCueRows;
-        WatchTranscriptTabList.ItemsSource = _watchTextRows;
+        if (SoundTranscriptList is not null) { SoundTranscriptList.ItemsSource = _soundCueRows; }
+        if (WatchTranscriptTabList is not null) { WatchTranscriptTabList.ItemsSource = _watchTextRows; }
 
         TimedTextDocument? nativeDoc = _nativeTranscriptDoc ?? _transcriptDocument;
         TimedTextDocument? englishDoc = _translatedTranscriptDoc
@@ -368,9 +418,9 @@ public partial class MainWindow
 
         bool hasCues = primary is { Cues.Count: > 0 };
         WatchTextEmptyPanel.Visibility = hasCues ? Visibility.Collapsed : Visibility.Visible;
-        WatchTranscriptTabList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed;
+        if (WatchTranscriptTabList is not null) { WatchTranscriptTabList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed; }
         SoundTranscriptEmptyPanel.Visibility = hasCues ? Visibility.Collapsed : Visibility.Visible;
-        SoundTranscriptList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed;
+        if (SoundTranscriptList is not null) { SoundTranscriptList.Visibility = hasCues ? Visibility.Visible : Visibility.Collapsed; }
         WatchTextCopyAllBtn.IsEnabled = hasCues;
         SoundCopyAllBtn.IsEnabled = hasCues;
 
@@ -434,6 +484,17 @@ public partial class MainWindow
             {
                 _watchTextRows.Add(row);
             }
+        }
+
+        if (savedWatchOffset > 0 && watchScroll is not null)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                watchScroll.ScrollToVerticalOffset(Math.Min(savedWatchOffset, watchScroll.ScrollableHeight)));
+        }
+        if (savedSoundOffset > 0 && soundScroll is not null)
+        {
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
+                soundScroll.ScrollToVerticalOffset(Math.Min(savedSoundOffset, soundScroll.ScrollableHeight)));
         }
     }
 

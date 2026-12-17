@@ -151,6 +151,7 @@ def _transcribe_chunk(
     chunk: np.ndarray,
     lang: str | None,
     quiet: bool,
+    initial_prompt: str | None = None,
 ) -> tuple[list, object]:
     segments_gen, info = model.transcribe(
         chunk,
@@ -159,6 +160,7 @@ def _transcribe_chunk(
         beam_size=5,
         best_of=5,
         temperature=[0.0, 0.2, 0.4],
+        initial_prompt=initial_prompt,
         condition_on_previous_text=False,
         vad_filter=False,
         no_speech_threshold=0.25 if quiet else 0.38,
@@ -225,7 +227,7 @@ def main() -> int:
     ap.add_argument("--input", required=True)
     ap.add_argument("--output", required=True)
     ap.add_argument("--live-output", default="")
-    ap.add_argument("--language", default="auto", choices=["auto", "bilingual_en_es", "en", "es", "fr", "pt"])
+    ap.add_argument("--language", default="auto", choices=["auto", "bilingual_en_es", "en", "es", "fr", "pt", "ja", "ko", "de", "it", "zh", "ru", "ar", "hi"])
     ap.add_argument("--quiet", action="store_true")
     ap.add_argument("--start-sec", type=float, default=0.0)
     args = ap.parse_args()
@@ -238,8 +240,16 @@ def main() -> int:
         return 0
 
     vad_model = load_silero_vad()
+    vad_audio = audio
+    if args.quiet:
+        rms = float(np.sqrt(np.mean(np.square(audio)))) if audio.size else 0.0
+        peak = float(np.max(np.abs(audio))) if audio.size else 0.0
+        if rms > 1e-4 and peak < 0.18:
+            gain = min(6.0, 0.25 / rms)
+            vad_audio = np.clip(audio * gain, -1.0, 1.0)
+    max_speech_s = 6.0 if args.language == "bilingual_en_es" else (12.0 if args.quiet else 13.0)
     speech_segs = get_speech_timestamps(
-        audio,
+        vad_audio,
         vad_model,
         sampling_rate=sr,
         threshold=0.14 if args.quiet else 0.24,
@@ -247,7 +257,7 @@ def main() -> int:
         min_speech_duration_ms=140 if args.quiet else 180,
         min_silence_duration_ms=300 if args.quiet else 350,
         speech_pad_ms=400 if args.quiet else 360,
-        max_speech_duration_s=12.0 if args.quiet else 13.0,
+        max_speech_duration_s=max_speech_s,
     )
 
     if not speech_segs:
@@ -291,13 +301,14 @@ def main() -> int:
             gain = min(8.0, 0.72 / peak)
             chunk = np.clip(chunk * gain, -0.98, 0.98).astype(np.float32, copy=False)
 
-        segs, info = _transcribe_chunk(model, chunk, fixed_lang, args.quiet)
+        bilingual_prompt = "Spoken dialogue in English and Spanish (bilingual)." if args.language == "bilingual_en_es" else None
+        segs, info = _transcribe_chunk(model, chunk, fixed_lang, args.quiet, bilingual_prompt)
         if args.language == "bilingual_en_es":
             det_lang = getattr(info, "language", "")
             det_prob = float(getattr(info, "language_probability", 1.0))
             if det_lang not in ("en", "es") or det_prob < 0.75:
-                es_segs, _ = _transcribe_chunk(model, chunk, "es", args.quiet)
-                en_segs, _ = _transcribe_chunk(model, chunk, "en", args.quiet)
+                es_segs, _ = _transcribe_chunk(model, chunk, "es", args.quiet, bilingual_prompt)
+                en_segs, _ = _transcribe_chunk(model, chunk, "en", args.quiet, bilingual_prompt)
                 segs = es_segs if _mean_logprob(es_segs) >= _mean_logprob(en_segs) else en_segs
 
         base_sec = s_idx / float(sr)
@@ -310,7 +321,7 @@ def main() -> int:
         print(f"PROGRESS={pct}", flush=True)
 
         now = time.monotonic()
-        if args.live_output and all_cues and (idx == 1 or (now - last_live_write) >= 4.0):
+        if args.live_output and all_cues and (idx == 0 or (now - last_live_write) >= 4.0):
             if _write_srt_atomic(args.live_output, all_cues, best_effort=True):
                 print("LIVE_UPDATED", flush=True)
                 last_live_write = now
