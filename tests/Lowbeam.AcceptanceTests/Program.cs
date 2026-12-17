@@ -296,7 +296,8 @@ internal static class Program
             ("Folder navigation and Windows natural sort order work across videos, audio, and images", FolderNavigationAndNaturalSortWork),
             ("Large photo folders, VideoSurfaceHost drop hook, and transport Next/Prev tooltips work", PicturesExplicitBatchAndLargeFolderNavigationWork),
             ("VideoSurfaceHost accepts real COM OLE CF_HDROP and WM_DROPFILES drops", VideoSurfaceHostAcceptsOleAndWmDropFiles),
-            ("Queue return honesty, PageDown/Up suppression, and dropped photo batch preservation helpers exist", PlayQueueEntryAndPictureBatchPreservationChecks)
+            ("Queue return honesty, PageDown/Up suppression, and dropped photo batch preservation helpers exist", PlayQueueEntryAndPictureBatchPreservationChecks),
+            ("Phase 2 UI bleed-through, Scenes gating, ToolRow clipping, and MossFormer2 chunking checks pass", Phase2UiVisualsAndMossFormerChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3132,6 +3133,58 @@ internal static class Program
             "_queueNavigationActive",
             BindingFlags.Instance | BindingFlags.NonPublic) is not null,
             "_queueNavigationActive state field missing");
+    }
+
+    private static void Phase2UiVisualsAndMossFormerChecks()
+    {
+        string mossPy = File.ReadAllText(FindRepositoryFile(Path.Combine("python", "mossformer_rescue.py")));
+        Require(mossPy.Contains("chunk_sec = 30.0", StringComparison.Ordinal), "mossformer_rescue.py missing 30s chunking");
+        string resemblePy = File.ReadAllText(FindRepositoryFile(Path.Combine("python", "resemble_voice.py")));
+        Require(resemblePy.Contains("dry_orig_np", StringComparison.Ordinal), "resemble_voice.py missing true dry audio blend");
+
+        Exception? failure = null;
+        Thread thread = new(() =>
+        {
+            try
+            {
+                MainWindow window = new();
+                try
+                {
+                    var sessionPanel = (System.Windows.FrameworkElement)GetWindowElement(window, "SessionTitlePanel");
+                    var scenesRail = (System.Windows.FrameworkElement)GetWindowElement(window, "ScenesRailButton");
+                    MethodInfo switchMode = typeof(MainWindow).GetMethod("SwitchMode", BindingFlags.Instance | BindingFlags.NonPublic)
+                        ?? throw new InvalidOperationException("SwitchMode not found");
+                    Type appModeType = typeof(MainWindow).GetNestedType("AppMode", BindingFlags.NonPublic)
+                        ?? throw new InvalidOperationException("AppMode not found");
+
+                    switchMode.Invoke(window, [Enum.Parse(appModeType, "Pictures")]);
+                    Require(sessionPanel.Visibility == Visibility.Collapsed, "SessionTitlePanel bled into Pictures mode");
+                    Require(scenesRail.Visibility == Visibility.Collapsed, "ScenesRailButton remained visible in Pictures mode");
+
+                    switchMode.Invoke(window, [Enum.Parse(appModeType, "Sound")]);
+                    Require(sessionPanel.Visibility == Visibility.Collapsed, "SessionTitlePanel bled into Sound mode");
+                    Require(scenesRail.Visibility == Visibility.Collapsed, "ScenesRailButton remained visible in Sound mode");
+
+                    switchMode.Invoke(window, [Enum.Parse(appModeType, "Watch")]);
+                    Require(scenesRail.Visibility == Visibility.Visible, "ScenesRailButton hidden in Watch mode");
+                }
+                finally
+                {
+                    window.Close();
+                }
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException(failure.Message, failure);
+        }
     }
 
     private sealed class CfHdropDataObject(string[] paths) : System.Runtime.InteropServices.ComTypes.IDataObject

@@ -223,14 +223,14 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource EdgeBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
                     <Border x:Name="Surface" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9">
-                        <ContentPresenter Margin="18,0,44,0" HorizontalAlignment="Left" VerticalAlignment="Center" />
+                        <ContentPresenter Margin="12,0,12,0" HorizontalAlignment="Left" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{StaticResource PrimaryBrush}" /><Setter TargetName="Surface" Property="Background" Value="#21252C" /></Trigger>
@@ -2159,8 +2159,8 @@
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhSharperButton" Tag="sharper" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Bigger and sharper</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhSmootherButton" Tag="smoother" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Smoother motion</Button></Grid>
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background noise</Button></Grid>
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Studio voice restore (Resemble AI)</Button></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click">Erase object in video (ProPainter)</Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Rebuilds muffled speech via Resemble Enhance on GPU."><TextBlock Text="Studio Voice Restore" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over an object to erase it in the video clip via ProPainter."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button></Grid>
@@ -2744,7 +2744,7 @@
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
                                 <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Uses Resemble Enhance on GPU to restore crisp studio speech quality.">
-                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Studio Voice Restore (Resemble)" VerticalAlignment="Center" /></StackPanel>
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundResembleBtnText" Text="Studio Voice Restore" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
                                 </Button>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,8" Margin="0,0,0,8">
                                     <StackPanel>
@@ -2758,7 +2758,7 @@
                                     </StackPanel>
                                 </Border>
                                 <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
-                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Archival De-Reverb (MossFormer2)" VerticalAlignment="Center" /></StackPanel>
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundMossFormerBtnText" Text="Archival De-Reverb" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
                                 </Button>
                                 <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Summarize Recording (Local AI)" VerticalAlignment="Center" /></StackPanel>

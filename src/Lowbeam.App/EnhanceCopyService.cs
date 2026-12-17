@@ -613,16 +613,18 @@ internal static class EnhanceCopyService
                 using Process proc = new() { StartInfo = psi };
                 if (!proc.Start())
                 {
-                    throw new InvalidOperationException("Could not start Resemble Enhance worker.");
+                    throw new InvalidOperationException($"Could not start {tool.Label} worker.");
                 }
+                try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 ctx.TrackProcess(proc);
+                string progressLabel = tool.Id == "mossformer" ? "Cleaning reverb & noise (MossFormer2)…" : "Restoring studio voice (Resemble)…";
                 Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
                 while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
                 {
                     if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
                         double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
                     {
-                        ctx.ReportProgress(pct, "Restoring studio voice…");
+                        ctx.ReportProgress(pct, progressLabel);
                     }
                 }
                 await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
@@ -630,7 +632,7 @@ internal static class EnhanceCopyService
                 ctx.UntrackProcess(proc);
                 if (proc.ExitCode != 0 || !File.Exists(target))
                 {
-                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "Resemble Enhance failed." : err.Trim());
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? $"{tool.Label} failed." : err.Trim());
                 }
                 ctx.ReportProgress(100, "Done");
                 return target;

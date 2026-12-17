@@ -869,6 +869,11 @@ public partial class MainWindow : Window
 
     private async void ScenesRailButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_activeMode != AppMode.Watch)
+        {
+            ActionStatusText.Text = "Scenes are for videos — switch to Watch mode first.";
+            return;
+        }
         CloseLibrary();
         CloseHistory();
         CloseTranscript();
@@ -4533,6 +4538,11 @@ public partial class MainWindow : Window
         else if (control && !shift && e.Key is Key.D4 or Key.NumPad4)
         {
             e.Handled = true;
+            if (_activeMode != AppMode.Watch)
+            {
+                ActionStatusText.Text = "Scenes are for videos — switch to Watch mode first.";
+                return;
+            }
             CloseLibrary();
             CloseHistory();
             CloseTranscript();

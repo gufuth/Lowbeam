@@ -238,6 +238,12 @@ public partial class MainWindow
                 {
                     WatchTextFilterBox.Text = string.Empty;
                 }
+                _liveNoiseReduction = false;
+                if (WatchRemoveNoiseToggle is not null)
+                {
+                    WatchRemoveNoiseToggle.IsChecked = false;
+                }
+                _engine.NoiseReduction = false;
                 ClearTranscriptDocument(
                     "No subtitles loaded yet",
                     "Turn on Auto Subtitles or click Generate Subtitles.",
@@ -567,7 +573,7 @@ public partial class MainWindow
         NumericControlReadback? state = playing ? report.Candidates[0].ControlReadback : null;
         _videoPlaying = playing;
         UpdateVideoStageVisibility();
-        SessionTitlePanel.Visibility = playing ? Visibility.Collapsed : Visibility.Visible;
+        SessionTitlePanel.Visibility = (_activeMode == AppMode.Watch && !playing) ? Visibility.Visible : Visibility.Collapsed;
         ConnectionText.Text = playing
             ? $"{(state?.PlayStatusCode == 2 ? "PLAYING" : state?.PlayStatusCode == 1 ? "PAUSED" : "ENDED")}  |  {Path.GetFileName(_ownedMediaPath)}"
             : "READY";

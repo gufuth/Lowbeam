@@ -103,16 +103,39 @@ def main() -> int:
         extract_cmd.extend(["-vn", "-ac", "1", "-ar", "44100", "-c:a", "pcm_f32le", wav_in])
         subprocess.run(extract_cmd, check=True)
 
-        print("PROGRESS 30", flush=True)
+        print("PROGRESS 20", flush=True)
+        dry_orig_np, dry_orig_sr = sf.read(wav_in, dtype="float32", always_2d=False)
+        if dry_orig_np.ndim > 1:
+            dry_orig_np = dry_orig_np.mean(axis=1)
+
         work_in = wav_in
         if args.chain_mossformer:
             mf_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mossformer_rescue.py")
             if os.path.isfile(mf_script):
                 mf_wav = os.path.join(tmp, "mf.wav")
-                subprocess.run([sys.executable, mf_script, "--input", wav_in, "--output", mf_wav], check=True)
+                mf_proc = subprocess.Popen(
+                    [sys.executable, mf_script, "--input", wav_in, "--output", mf_wav],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                assert mf_proc.stdout is not None
+                for mf_line in mf_proc.stdout:
+                    mf_line = mf_line.strip()
+                    if mf_line.startswith("PROGRESS "):
+                        try:
+                            sub_pct = float(mf_line.split()[1])
+                            mapped = 20 + int(round((sub_pct / 100.0) * 25.0))
+                            print(f"PROGRESS {mapped}", flush=True)
+                        except (ValueError, IndexError):
+                            pass
+                mf_err = mf_proc.stderr.read() if mf_proc.stderr is not None else ""
+                if mf_proc.wait() != 0:
+                    raise RuntimeError(f"MossFormer2 pre-clean failed: {mf_err.strip()}")
                 if os.path.isfile(mf_wav):
                     work_in = mf_wav
 
+        print("PROGRESS 45", flush=True)
         audio_np, sr = sf.read(work_in, dtype="float32", always_2d=False)
         if audio_np.ndim > 1:
             audio_np = audio_np.mean(axis=1)
@@ -197,8 +220,8 @@ def main() -> int:
             hwav_np[mask] = out_acc[:target_out_len][mask] / wt_acc[:target_out_len][mask]
 
         if mix < 0.999:
-            dry_np = audio_np
-            if int(new_sr) != sr:
+            dry_np = dry_orig_np
+            if int(new_sr) != dry_orig_sr:
                 dry_t = torch.from_numpy(dry_np)[None, None, :]
                 dry_np = torch.nn.functional.interpolate(dry_t, size=len(hwav_np), mode="linear", align_corners=False)[0, 0].numpy()
             n = min(len(hwav_np), len(dry_np))

@@ -33,7 +33,10 @@ public partial class MainWindow
         SoundMusicButton.Content = _stemMusicOn ? "Music · on" : "Music · off";
         SoundVoiceButton.Foreground = (Brush)FindResource(_stemVoiceOn ? "TextBrush" : "DimTextBrush");
         SoundMusicButton.Foreground = (Brush)FindResource(_stemMusicOn ? "TextBrush" : "DimTextBrush");
-        WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+        if (!_stemsBusy)
+        {
+            WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+        }
         RefreshSoundModeButtons();
         MusicOffButton.Tag = _stemMusicOn ? "Music" : "Music off";
         MusicBarButton.Tag = _stemsBusy ? "Splitting…" : _stemMusicOn ? "Music on" : "Music off";
@@ -67,14 +70,14 @@ public partial class MainWindow
             return true;
         }
 
+        if (_stemsBusy)
+        {
+            ActionStatusText.Text = "Still splitting voice and music — please wait a moment.";
+            return false;
+        }
+
         if (EnhanceCopyService.MusicOffCachedVoice(media) is not { } voicePath)
         {
-            if (_stemsBusy)
-            {
-                ActionStatusText.Text = "Already splitting this video. Watch the Jobs card.";
-                return false;
-            }
-
             double seconds = (_engine.Read()?.LengthMilliseconds ?? 0) / 1000d;
             _stemsBusy = true;
             using CancellationTokenSource cancellation = new();
@@ -132,6 +135,7 @@ public partial class MainWindow
     {
         if (_engine is null || StemTracks() is not { Voice: { } v, Music: { } m, Original: { } o })
         {
+            RefreshStemUi();
             return;
         }
 
@@ -148,10 +152,14 @@ public partial class MainWindow
 
     private async Task ToggleStemAsync(bool voice)
     {
+        bool wasBusy = _stemsBusy;
         if (!await EnsureStemsAsync())
         {
             RefreshStemUi();
-            ShowToast("Could not split voice and music tracks for this file.", null);
+            if (!wasBusy)
+            {
+                ShowToast("Could not split voice and music tracks for this file.", null);
+            }
             return;
         }
 

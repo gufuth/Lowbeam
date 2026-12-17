@@ -524,8 +524,16 @@ public partial class MainWindow
         EnhanceCopyService.ResembleChainMossFormer = SoundResembleChainToggle.IsChecked == true;
     }
 
+    private CancellationTokenSource? _soundAudioEnhanceCts;
+
     private async void SoundResemble_Click(object sender, RoutedEventArgs e)
     {
+        if (_soundAudioEnhanceCts is not null)
+        {
+            _soundAudioEnhanceCts.Cancel();
+            ActionStatusText.Text = "Cancelling audio restoration…";
+            return;
+        }
         if (_ownedMediaPath is not { } media || !File.Exists(media))
         {
             ShowToast("Open an audio or video file first.", null);
@@ -542,7 +550,10 @@ public partial class MainWindow
             return;
         }
 
-        SoundResembleBtn.IsEnabled = false;
+        using CancellationTokenSource cts = new();
+        _soundAudioEnhanceCts = cts;
+        SoundMossFormerBtn.IsEnabled = false;
+        SoundResembleBtnText.Text = "Cancel Studio Restore";
         try
         {
             FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
@@ -554,9 +565,13 @@ public partial class MainWindow
             string outPath = await EnhanceCopyService.CreateAsync(
                 tool, media, 0, 0, ffmpeg,
                 msg => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
-                CancellationToken.None);
+                cts.Token);
             RememberCopy(outPath, tool.Label);
             ShowToast($"Saved Resemble AI copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast("Studio Voice Restore cancelled.", null);
         }
         catch (Exception ex)
         {
@@ -564,12 +579,20 @@ public partial class MainWindow
         }
         finally
         {
-            SoundResembleBtn.IsEnabled = true;
+            _soundAudioEnhanceCts = null;
+            SoundMossFormerBtn.IsEnabled = true;
+            SoundResembleBtnText.Text = "Studio Voice Restore";
         }
     }
 
     private async void SoundMossFormer_Click(object sender, RoutedEventArgs e)
     {
+        if (_soundAudioEnhanceCts is not null)
+        {
+            _soundAudioEnhanceCts.Cancel();
+            ActionStatusText.Text = "Cancelling archival de-reverb…";
+            return;
+        }
         if (_ownedMediaPath is not { } media || !File.Exists(media))
         {
             ShowToast("Open an audio or video file first.", null);
@@ -586,7 +609,10 @@ public partial class MainWindow
             return;
         }
 
-        SoundMossFormerBtn.IsEnabled = false;
+        using CancellationTokenSource cts = new();
+        _soundAudioEnhanceCts = cts;
+        SoundResembleBtn.IsEnabled = false;
+        SoundMossFormerBtnText.Text = "Cancel Archival De-Reverb";
         try
         {
             FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
@@ -598,9 +624,13 @@ public partial class MainWindow
             string outPath = await EnhanceCopyService.CreateAsync(
                 tool, media, 0, 0, ffmpeg,
                 msg => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
-                CancellationToken.None);
+                cts.Token);
             RememberCopy(outPath, tool.Label);
             ShowToast($"Saved archival clean copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (OperationCanceledException)
+        {
+            ShowToast("Archival De-Reverb cancelled.", null);
         }
         catch (Exception ex)
         {
@@ -608,7 +638,9 @@ public partial class MainWindow
         }
         finally
         {
-            SoundMossFormerBtn.IsEnabled = true;
+            _soundAudioEnhanceCts = null;
+            SoundResembleBtn.IsEnabled = true;
+            SoundMossFormerBtnText.Text = "Archival De-Reverb";
         }
     }
 

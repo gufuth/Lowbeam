@@ -42,6 +42,11 @@ public partial class MainWindow
             WatchCatchQuietToggle.IsChecked = _subsCatchQuiet;
             SoundCatchQuietToggle.IsChecked = _subsCatchQuiet;
             WatchRemoveMusicToggle.IsChecked = !_stemMusicOn;
+            _liveNoiseReduction = false;
+            if (WatchRemoveNoiseToggle is not null)
+            {
+                WatchRemoveNoiseToggle.IsChecked = false;
+            }
             EnhanceCopyService.StemEngine = LoadStemEngine();
             SyncSpokenLangCombo();
             SyncSubEngineCombo();
@@ -117,6 +122,14 @@ public partial class MainWindow
 
         PicturesStage.Visibility = mode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
         SoundStage.Visibility = mode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
+        if (ScenesRailButton is not null)
+        {
+            ScenesRailButton.Visibility = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (mode != AppMode.Watch && SessionTitlePanel is not null)
+        {
+            SessionTitlePanel.Visibility = Visibility.Collapsed;
+        }
 
         if (!_fullscreen && !_focusMode)
         {
@@ -856,10 +869,6 @@ public partial class MainWindow
         ActionStatusText.Text = _liveNoiseReduction
             ? "Live background noise reduction ON."
             : "Live background noise reduction OFF.";
-        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
-        {
-            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
-        }
     }
 
     private void LiveUpscaler_Click(object sender, RoutedEventArgs e)
