@@ -1,5 +1,7 @@
 # Acceptance Results
 
+> **Historical (v1, PotPlayer era).** These results predate the switch to `libmpv` (`DECISIONS.md` D-008). Current results: `STATUS.md` (94/94 acceptance checks).
+
 ## M0 Inventory and continuity
 
 Date: 2026-11-05
