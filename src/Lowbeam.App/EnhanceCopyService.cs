@@ -16,6 +16,8 @@ internal sealed record EnhanceTool(string Id, string Label, string Plain, string
 internal static class EnhanceCopyService
 {
     internal const double MaxSeconds = 60;
+    internal const double MaxVideoSeconds = 600;
+    internal const double MaxAudioSeconds = 3600;
 
     // Leave half the processor free so the film keeps playing while a copy is made.
     private static readonly string HalfTheCores = Math.Max(2, Environment.ProcessorCount / 2).ToString(CultureInfo.InvariantCulture);
@@ -24,6 +26,7 @@ internal static class EnhanceCopyService
     internal static readonly IReadOnlyList<EnhanceTool> Tools =
     [
         new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
+        new("seedvr2", "Potato Video Rescue (SeedVR2 3B)", "ByteDance SeedVR2 3B diffusion restorer for rescuing blurry or compressed footage without ghosting (slow).", "seedvr2", "", "", "seedvr2_rescue.py"),
         new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
         new("denoise", "Clean grain (FastDVDnet)", "Removes heavy film grain & noise across 5 frames cleanly without ghosting.", "clean grain", "", "", "fastdvdnet_denoise.py"),
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
@@ -42,7 +45,7 @@ internal static class EnhanceCopyService
 
     private static string ToolsRoot => LowbeamPaths.ToolsRoot;
 
-    internal static double ResembleMix { get; set; } = 0.75;
+    internal static double ResembleMix { get; set; } = 0.45;
     internal static bool ResembleChainMossFormer { get; set; }
     internal static string StemEngine { get; set; } = "bs_roformer";
 
@@ -59,6 +62,20 @@ internal static class EnhanceCopyService
         return files.FirstOrDefault(f => Path.GetFileName(f).Contains("realplksr", StringComparison.OrdinalIgnoreCase))
             ?? files.FirstOrDefault();
     }
+    internal static string? FindSeedVr2Repo()
+    {
+        string repo = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SeedVR2", "repo");
+        return File.Exists(Path.Combine(repo, "inference_cli.py")) ? repo : null;
+    }
+
+    internal static string? FindSeedVr2Model()
+    {
+        string modelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SeedVR2", "models", "SEEDVR2");
+        string dit = Path.Combine(modelsDir, "seedvr2_ema_3b-Q4_K_M.gguf");
+        string vae = Path.Combine(modelsDir, "ema_vae_fp16.safetensors");
+        return File.Exists(dit) && File.Exists(vae) ? dit : null;
+    }
+
     internal static string? FindFastDvdNetModel()
     {
         string path = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Denoise", "fastdvdnet.pth");
@@ -199,6 +216,14 @@ internal static class EnhanceCopyService
                 : null;
         }
 
+        if (tool.Id == "seedvr2")
+        {
+            return FindSeedVr2Repo() is not null && FindSeedVr2Model() is not null &&
+                   File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SeedVr2Script)
+                ? LowbeamPaths.PythonScriptsDir
+                : null;
+        }
+
         if (tool.Script is not null)
         {
             string scriptPath = tool.Id switch
@@ -282,6 +307,11 @@ internal static class EnhanceCopyService
             return await CreateAudioPythonToolAsync(tool, LowbeamPaths.MossFormerScript, "Rescuing archival speech (MossFormer2 48 kHz)…", media, startSeconds, seconds, status, cancellation);
         }
 
+        if (tool.Id == "seedvr2")
+        {
+            return await CreateSeedVr2Async(tool, media, startSeconds, seconds, status, cancellation);
+        }
+
         if (tool.Script is not null && tool.Id != "denoise")
         {
             return await CreateStillAsync(tool, media, startSeconds, ffmpeg, status, cancellation);
@@ -309,7 +339,7 @@ internal static class EnhanceCopyService
                 string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
                 try
                 {
-                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    seconds = Math.Clamp(seconds, 1, MaxVideoSeconds);
                     string inDir = Path.Combine(work, "in");
                     string outDir = Path.Combine(work, "out");
                     Directory.CreateDirectory(inDir);
@@ -467,7 +497,7 @@ internal static class EnhanceCopyService
                 string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + ext);
                 try
                 {
-                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    seconds = Math.Clamp(seconds, 1, MaxAudioSeconds);
                     string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
                     string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
                     string inDir = Path.Combine(work, "in");
@@ -683,7 +713,7 @@ internal static class EnhanceCopyService
                     target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}){ext}");
                 }
 
-                double clipSec = seconds > 0 ? Math.Clamp(seconds, 1, MaxSeconds) : 0;
+                double clipSec = seconds > 0 ? Math.Clamp(seconds, 1, MaxAudioSeconds) : 0;
                 List<string> args =
                 [
                     scriptPath,
@@ -753,6 +783,72 @@ internal static class EnhanceCopyService
             p => p).ConfigureAwait(false);
     }
 
+    private static async Task<string> CreateSeedVr2Async(
+        EnhanceTool tool, string media, double startSeconds, double seconds,
+        Action<string> status, CancellationToken cancellation)
+    {
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string dir = Path.GetDirectoryName(media)!;
+                string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
+                }
+
+                double clipSec = seconds > 0 ? Math.Clamp(seconds, 1, MaxVideoSeconds) : 0;
+                List<string> args =
+                [
+                    LowbeamPaths.SeedVr2Script,
+                    "--input", media,
+                    "--output", target,
+                    "--start", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
+                    "--seconds", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                ];
+
+                status("SeedVR2 3B rescuing video frames (this takes a few minutes)…");
+                ctx.ReportProgress(10, "Starting SeedVR2 3B…");
+                ProcessStartInfo psi = new()
+                {
+                    FileName = LowbeamPaths.VisionPython,
+                    WorkingDirectory = LowbeamPaths.PythonScriptsDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                foreach (string a in args) psi.ArgumentList.Add(a);
+
+                using Process proc = new() { StartInfo = psi };
+                if (!proc.Start()) throw new InvalidOperationException("Could not start SeedVR2 3B worker.");
+                try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+                ctx.TrackProcess(proc);
+                Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+                while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
+                {
+                    if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
+                        double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                    {
+                        ctx.ReportProgress(pct, "SeedVR2 3B rescuing video…");
+                    }
+                }
+                await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
+                string err = await errTask.ConfigureAwait(false);
+                ctx.UntrackProcess(proc);
+                if (proc.ExitCode != 0 || !File.Exists(target))
+                {
+                    throw new InvalidOperationException(string.IsNullOrWhiteSpace(err) ? "SeedVR2 3B failed." : err.Trim());
+                }
+                ctx.ReportProgress(100, "Done");
+                return target;
+            },
+            cancellation,
+            p => p).ConfigureAwait(false);
+    }
+
     private static async Task<string> CreateStemsAsync(
         EnhanceTool tool, string media, double startSeconds, double seconds,
         FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
@@ -770,7 +866,7 @@ internal static class EnhanceCopyService
                 string temp = string.Empty;
                 try
                 {
-                    seconds = Math.Clamp(seconds, 1, MaxSeconds);
+                    seconds = Math.Clamp(seconds, 1, MaxAudioSeconds);
                     string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
                     string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
                     Directory.CreateDirectory(work);
@@ -1063,5 +1159,162 @@ internal static class EnhanceCopyService
         }
 
         return stdout;
+    }
+
+    internal static readonly string[] CanonicalPipelineOrder =
+        ["denoise", "darkir", "sharper", "seedvr2", "smoother", "voices", "mossformer"];
+
+    internal static List<string> OrderPipelineTools(IEnumerable<string> selectedToolIds)
+    {
+        HashSet<string> set = new(selectedToolIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
+        if (set.Contains("sharper") && set.Contains("seedvr2"))
+        {
+            set.Remove("sharper");
+        }
+        List<string> ordered = [];
+        foreach (string id in CanonicalPipelineOrder)
+        {
+            if (set.Contains(id))
+            {
+                ordered.Add(id);
+            }
+        }
+        return ordered;
+    }
+
+    internal static async Task<string> CreatePipelineAsync(
+        IReadOnlyList<string> selectedToolIds,
+        string media,
+        double startSeconds,
+        double durationSeconds,
+        bool isWholeVideo,
+        FfmpegRuntimeValidation ffmpeg,
+        Action<string> status,
+        CancellationToken cancellation,
+        bool useCloudGpu = false)
+    {
+        List<string> ordered = OrderPipelineTools(selectedToolIds);
+        if (ordered.Count == 0)
+        {
+            throw new ArgumentException("Pick 1 or more fixes first.");
+        }
+
+        if (ordered.Count == 1)
+        {
+            string singleId = ordered[0];
+            if (singleId == "darkir")
+            {
+                double darkSec = Math.Clamp(Math.Round(durationSeconds), 1, DarkIrCopyService.MaxSeconds);
+                DarkIrResult dr = await new DarkIrCopyService().CreateAsync(
+                    media, startSeconds, darkSec,
+                    TimeSpan.FromSeconds(Math.Max(0, startSeconds)).ToString("m\\:ss", CultureInfo.InvariantCulture),
+                    cancellation, useCloudGpu: useCloudGpu).ConfigureAwait(false);
+                return dr.OutputPath;
+            }
+            EnhanceTool singleTool = Tools.First(t => t.Id == singleId);
+            return await CreateAsync(singleTool, media, startSeconds, durationSeconds, ffmpeg, status, cancellation, useCloudGpu).ConfigureAwait(false);
+        }
+
+        string pipeWork = Path.Combine(Path.GetTempPath(), "lowbeam_enh_pipe_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(pipeWork);
+        try
+        {
+            string stage0 = Path.Combine(pipeWork, "stage_0.mp4");
+            status($"Preparing section for {ordered.Count} tandem fixes…");
+            if (isWholeVideo && startSeconds <= 0.05)
+            {
+                try
+                {
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
+                        "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                        "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", stage0).ConfigureAwait(false);
+                }
+                catch when (!cancellation.IsCancellationRequested)
+                {
+                    await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
+                        "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                        "-c:v", "libx264", "-crf", "15", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", stage0).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                string ss = Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+                string len = Math.Clamp(durationSeconds, 1, MaxVideoSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+                await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", ss, "-i", media, "-t", len,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-c:v", "libx264", "-crf", "15", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", stage0).ConfigureAwait(false);
+            }
+
+            string currentPath = stage0;
+            List<string> suffixes = [];
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                string stepId = ordered[i];
+                string nextPath;
+                if (stepId == "darkir")
+                {
+                    suffixes.Add("Brighter AI");
+                    int stepIdx = i + 1;
+                    status($"Step {stepIdx}/{ordered.Count}: Brightening dark scenes (DarkIR)…");
+                    double darkSec = Math.Clamp(Math.Round(durationSeconds), 1, DarkIrCopyService.MaxSeconds);
+                    DarkIrResult dr = await new DarkIrCopyService().CreateAsync(
+                        currentPath, 0, darkSec, "pipeline", cancellation, useCloudGpu: useCloudGpu).ConfigureAwait(false);
+                    nextPath = dr.OutputPath;
+                }
+                else
+                {
+                    EnhanceTool stepTool = Tools.First(t => t.Id == stepId);
+                    suffixes.Add(stepTool.Suffix);
+                    int stepIdx = i + 1;
+                    nextPath = await CreateAsync(
+                        stepTool, currentPath, 0, durationSeconds, ffmpeg,
+                        msg => status($"Step {stepIdx}/{ordered.Count}: {stepTool.Label} — {msg}"),
+                        cancellation, useCloudGpu: useCloudGpu).ConfigureAwait(false);
+                }
+
+                if (!File.Exists(nextPath))
+                {
+                    throw new InvalidDataException($"Pipeline step {stepId} produced no output file.");
+                }
+
+                if (!string.Equals(currentPath, nextPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    TryDelete(currentPath);
+                }
+                currentPath = nextPath;
+            }
+
+            string origDir = Path.GetDirectoryName(media)!;
+            string origStem = Path.GetFileNameWithoutExtension(media);
+            string tag = string.Join('+', suffixes);
+            string target = Path.Combine(origDir, $"{origStem} ({tag}).mp4");
+            for (int n = 2; File.Exists(target); n++)
+            {
+                target = Path.Combine(origDir, $"{origStem} ({tag} {n}).mp4");
+            }
+
+            try
+            {
+                File.Move(currentPath, target, overwrite: false);
+            }
+            catch (IOException)
+            {
+                File.Copy(currentPath, target, overwrite: false);
+                TryDelete(currentPath);
+            }
+
+            return target;
+        }
+        finally
+        {
+            RemoveFolder(pipeWork);
+        }
     }
 }

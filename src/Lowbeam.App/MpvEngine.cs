@@ -553,7 +553,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             double videoHeight = Num("video-params/h") ?? 0;
             double screenHeight = Num("osd-dimensions/h") ?? 0;
             double scale = videoHeight > 0 && screenHeight > 0
-                ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1, 4)
+                ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1.5, 4)
                 : 2;
             _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format=nv12";
         }

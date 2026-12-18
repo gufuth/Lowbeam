@@ -4,14 +4,145 @@ using System.Windows.Controls;
 
 namespace Lowbeam.App;
 
-/// <summary>"Make a better copy": one simple button per AI tool in the Brighter drawer. Saves a new
-/// improved copy of the next N seconds beside the video; the original is never touched.</summary>
+internal enum EnhanceScopeMode
+{
+    Preview10s,
+    MarkedRange,
+    WholeVideo
+}
+
+/// <summary>"Make a better copy": unified range markers + one button per AI tool. Original is never touched.</summary>
 public partial class MainWindow
 {
     private CancellationTokenSource? _enhCancellation;
     private string? _enhResult;
     private EnhanceTool? _enhActiveTool;
     private string? _propainterResult;
+    private EnhanceScopeMode _videoEnhanceScope = EnhanceScopeMode.Preview10s;
+    private EnhanceScopeMode _audioEnhanceScope = EnhanceScopeMode.WholeVideo;
+
+    internal static (double StartSec, double DurationSec) ComputeEnhanceRange(
+        EnhanceScopeMode scope,
+        long? clipInMs,
+        long? clipOutMs,
+        double currentPosSec,
+        double totalDurationSec,
+        double previewSec = 10.0)
+    {
+        if (scope == EnhanceScopeMode.MarkedRange && (clipInMs is not null || clipOutMs is not null))
+        {
+            double start = Math.Max(0.0, (clipInMs ?? 0L) / 1000.0);
+            double end = clipOutMs is long oMs
+                ? oMs / 1000.0
+                : (totalDurationSec > start ? totalDurationSec : start + previewSec);
+            return (start, Math.Max(1.0, end - start));
+        }
+
+        if (scope == EnhanceScopeMode.WholeVideo || (scope == EnhanceScopeMode.MarkedRange && totalDurationSec > 0))
+        {
+            return (0.0, totalDurationSec > 0 ? totalDurationSec : previewSec);
+        }
+
+        double cur = Math.Max(0.0, currentPosSec);
+        double dur = totalDurationSec > 0
+            ? Math.Min(previewSec, Math.Max(1.0, totalDurationSec - cur))
+            : previewSec;
+        return (cur, dur);
+    }
+
+    private (double StartSec, double DurationSec) ResolveScopeRange(EnhanceScopeMode scope)
+    {
+        double posSec = (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000.0;
+        double totalSec = Math.Max(0.0, TimelineSlider?.Maximum ?? 0) / 1000.0;
+        return ComputeEnhanceRange(scope, _clipIn, _clipOut, posSec, totalSec, _darkIrSeconds);
+    }
+
+    private string FormatScopeSummary(EnhanceScopeMode scope)
+    {
+        double totalSec = Math.Max(0.0, TimelineSlider?.Maximum ?? 0) / 1000.0;
+        bool hasMarkers = _clipIn is not null || _clipOut is not null;
+        if (scope == EnhanceScopeMode.MarkedRange && hasMarkers)
+        {
+            string a = _clipIn is long i ? ClipTime(i) : "start";
+            string b = _clipOut is long o ? ClipTime(o) : "end";
+            var (_, d) = ResolveScopeRange(EnhanceScopeMode.MarkedRange);
+            return $"Marked: {a} → {b} ({Math.Round(d):0}s)";
+        }
+        if (scope == EnhanceScopeMode.WholeVideo)
+        {
+            return totalSec > 0 ? $"Whole video ({ClipTime((long)(totalSec * 1000.0))})" : "Whole video";
+        }
+        return $"Next {_darkIrSeconds}s from current spot";
+    }
+
+    private void SyncEnhanceRangeUi()
+    {
+        bool hasMarkers = _clipIn is not null || _clipOut is not null;
+        if (CutSectionSummaryText is not null)
+        {
+            if (hasMarkers)
+            {
+                string a = _clipIn is long i ? ClipTime(i) : "start";
+                string b = _clipOut is long o ? ClipTime(o) : "end";
+                var (_, d) = ResolveScopeRange(EnhanceScopeMode.MarkedRange);
+                CutSectionSummaryText.Text = $"Marked section: {a} → {b} ({Math.Round(d):0}s)";
+            }
+            else
+            {
+                CutSectionSummaryText.Text = "No markers set — press I (start) and O (end) anytime";
+            }
+        }
+        if (VideoRangeSummaryText is not null) VideoRangeSummaryText.Text = FormatScopeSummary(_videoEnhanceScope);
+        if (AudioRangeSummaryText is not null) AudioRangeSummaryText.Text = FormatScopeSummary(_audioEnhanceScope);
+
+        System.Windows.Media.Brush gold = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58));
+        System.Windows.Media.Brush muted = (System.Windows.Media.Brush)FindResource("MutedTextBrush");
+        if (VideoScope10sBtn is not null) VideoScope10sBtn.Foreground = _videoEnhanceScope == EnhanceScopeMode.Preview10s ? gold : muted;
+        if (VideoScopeMarkedBtn is not null) VideoScopeMarkedBtn.Foreground = _videoEnhanceScope == EnhanceScopeMode.MarkedRange ? gold : muted;
+        if (VideoScopeWholeBtn is not null) VideoScopeWholeBtn.Foreground = _videoEnhanceScope == EnhanceScopeMode.WholeVideo ? gold : muted;
+
+        if (AudioScopeWholeBtn is not null) AudioScopeWholeBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.WholeVideo ? gold : muted;
+        if (AudioScopeMarkedBtn is not null) AudioScopeMarkedBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.MarkedRange ? gold : muted;
+        if (AudioScope10sBtn is not null) AudioScope10sBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.Preview10s ? gold : muted;
+
+        UpdateEnhStackButtonUi();
+    }
+
+    private void VideoScope_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag }) return;
+        if (tag == "marked" && _clipIn is null && _clipOut is null)
+        {
+            ShowToast("Set Start (I) or End (O) markers first to target a section.", null);
+            return;
+        }
+        _videoEnhanceScope = tag switch
+        {
+            "marked" => EnhanceScopeMode.MarkedRange,
+            "whole" => EnhanceScopeMode.WholeVideo,
+            _ => EnhanceScopeMode.Preview10s
+        };
+        SyncEnhanceRangeUi();
+    }
+
+    private void AudioScope_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag }) return;
+        if (tag == "marked" && _clipIn is null && _clipOut is null)
+        {
+            ShowToast("Set Start (I) or End (O) markers first to target a section.", null);
+            return;
+        }
+        _audioEnhanceScope = tag switch
+        {
+            "marked" => EnhanceScopeMode.MarkedRange,
+            "10s" => EnhanceScopeMode.Preview10s,
+            _ => EnhanceScopeMode.WholeVideo
+        };
+        SyncEnhanceRangeUi();
+    }
+
+    private void ClipClearEnhance_Click(object sender, RoutedEventArgs e) => ClipClear();
 
     private void EnhTab_Changed(object sender, RoutedEventArgs e)
     {
@@ -21,7 +152,172 @@ public partial class MainWindow
         EnhFramePanel.Visibility = clip ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private Button[] EnhButtons => [EnhSharperButton, EnhSmootherButton, EnhDenoiseButton, EnhVoicesButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private Button[] EnhButtons => [EnhVoicesButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private System.Windows.Controls.CheckBox[] EnhStackChecks => [EnhDenoiseCheck, EnhDarkIrCheck, EnhSharperCheck, EnhSeedVr2Check, EnhSmootherCheck, EnhCleanAudioCheck];
+    private string? _enhStackResult;
+
+    private void EnhStackCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (sender == EnhSeedVr2Check && EnhSeedVr2Check.IsChecked == true && EnhSharperCheck is not null)
+        {
+            EnhSharperCheck.IsChecked = false;
+        }
+        else if (sender == EnhSharperCheck && EnhSharperCheck.IsChecked == true && EnhSeedVr2Check is not null)
+        {
+            EnhSeedVr2Check.IsChecked = false;
+        }
+        _enhStackResult = null;
+        UpdateEnhStackButtonUi();
+    }
+
+    private void UpdateEnhStackButtonUi()
+    {
+        if (EnhRunStackButton is null || EnhRunStackButtonText is null)
+        {
+            return;
+        }
+        if (_enhCancellation is not null && _enhActiveTool is null)
+        {
+            EnhRunStackButtonText.Text = "Cancel";
+            EnhRunStackButton.IsEnabled = true;
+            return;
+        }
+        if (_enhStackResult is { } ready && File.Exists(ready))
+        {
+            EnhRunStackButtonText.Text = "Watch enhanced copy";
+            EnhRunStackButton.IsEnabled = true;
+            return;
+        }
+        int count = EnhStackChecks.Count(c => c?.IsChecked == true);
+        if (count == 0)
+        {
+            EnhRunStackButtonText.Text = "Pick 1 or more fixes above";
+            EnhRunStackButton.IsEnabled = false;
+            return;
+        }
+        string scopeWord = _videoEnhanceScope switch
+        {
+            EnhanceScopeMode.WholeVideo => "whole video",
+            EnhanceScopeMode.MarkedRange => "marked section",
+            _ => "10s preview"
+        };
+        EnhRunStackButtonText.Text = count == 1
+            ? $"Run 1 fix on {scopeWord}"
+            : $"Run {count} fixes in tandem on {scopeWord}";
+        EnhRunStackButton.IsEnabled = _enhCancellation is null;
+    }
+
+    private async void EnhRunStack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_enhCancellation is not null)
+        {
+            if (_enhActiveTool is null)
+            {
+                _enhCancellation.Cancel();
+            }
+            return;
+        }
+
+        if (_enhStackResult is { } ready && File.Exists(ready))
+        {
+            _enhStackResult = null;
+            UpdateEnhStackButtonUi();
+            await LaunchMediaAsync(ready, null, null);
+            return;
+        }
+
+        List<string> selected = EnhStackChecks
+            .Where(c => c?.IsChecked == true && c.Tag is string)
+            .Select(c => (string)c.Tag)
+            .ToList();
+        if (selected.Count == 0)
+        {
+            UpdateEnhStackButtonUi();
+            return;
+        }
+
+        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
+        {
+            EnhStatus.Text = "Play a video first.";
+            ActionStatusText.Text = "Play a video first.";
+            return;
+        }
+
+        bool useCloud = CloudGpuSettingsStore.Load().Enabled && selected.Any(id => id is "sharper" or "smoother" or "darkir");
+        foreach (string id in selected)
+        {
+            if (id == "darkir")
+            {
+                if (!useCloud && !DarkIrCopyService.FindRuntime().Ready)
+                {
+                    EnhStatus.Text = "The DarkIR model is not on this PC yet.";
+                    return;
+                }
+            }
+            else if (EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == id) is { } t)
+            {
+                bool cloudForTool = useCloud && id is "sharper" or "smoother";
+                if (!cloudForTool && EnhanceCopyService.WhyNot(t) is { } missing)
+                {
+                    EnhStatus.Text = missing;
+                    ActionStatusText.Text = missing;
+                    return;
+                }
+            }
+        }
+
+        (double start, double durationSec) = ResolveScopeRange(_videoEnhanceScope);
+        bool isWholeVideo = _videoEnhanceScope == EnhanceScopeMode.WholeVideo;
+        using CancellationTokenSource cancellation = new();
+        _enhCancellation = cancellation;
+        _enhActiveTool = null;
+        _enhResult = null;
+        _enhStackResult = null;
+        foreach (Button b in EnhButtons) b.IsEnabled = false;
+        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks) cb.IsEnabled = false;
+        EnhRunStackButtonText.Text = "Cancel";
+        EnhRunStackButton.IsEnabled = true;
+        EnhProgress.Visibility = Visibility.Visible;
+        EnhStatus.Text = selected.Count == 1 ? "Starting…" : $"Starting {selected.Count}-tool tandem pipeline…";
+
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                EnhStatus.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
+                ActionStatusText.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
+                return;
+            }
+
+            string result = await EnhanceCopyService.CreatePipelineAsync(
+                selected, media, start, durationSec, isWholeVideo, ffmpeg,
+                message => Dispatcher.BeginInvoke(() => EnhStatus.Text = message),
+                cancellation.Token, useCloudGpu: useCloud);
+            _enhStackResult = result;
+            RememberCopy(result, selected.Count == 1 ? selected[0] : $"{selected.Count}× Tandem AI");
+            EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
+        }
+        catch (OperationCanceledException)
+        {
+            EnhStatus.Text = "Cancelled. Nothing changed.";
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or InvalidDataException or
+            InvalidOperationException or ArgumentException or TimeoutException or
+            System.ComponentModel.Win32Exception)
+        {
+            EnhStatus.Text = $"It could not finish: {exception.Message}";
+        }
+        finally
+        {
+            _enhCancellation = null;
+            EnhProgress.Visibility = Visibility.Collapsed;
+            ResetEnhButtons();
+            foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks) cb.IsEnabled = true;
+            UpdateEnhStackButtonUi();
+        }
+    }
 
     private async void FrameCopyText_Click(object sender, RoutedEventArgs e)
     {
@@ -101,13 +397,22 @@ public partial class MainWindow
         foreach (Button b in EnhButtons)
         {
             EnhanceTool? tool = ToolFor(b);
-            b.Content = tool?.Label ?? string.Empty;
+            b.Content = new TextBlock
+            {
+                Text = tool?.Label ?? string.Empty,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
             b.IsEnabled = tool is not null && EnhanceCopyService.WhyNot(tool) is null;
             if (tool is not null && EnhanceCopyService.WhyNot(tool) is { } why)
             {
                 b.ToolTip = why;
             }
         }
+        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks)
+        {
+            cb.IsEnabled = true;
+        }
+        UpdateEnhStackButtonUi();
     }
 
     private async void Enh_Click(object sender, RoutedEventArgs e)
@@ -144,12 +449,6 @@ public partial class MainWindow
             return;
         }
 
-        if (_picDarkIrCancellation is not null)
-        {
-            EnhStatus.Text = "The low-light copy is still being made. One graphics-card job at a time."; _musicOffAuto = false; ActionStatusText.Text = "The low-light copy is still being made. One graphics-card job at a time.";
-            return;
-        }
-
         bool useCloud = CloudGpuSettingsStore.Load().Enabled && tool.Id is "sharper" or "smoother";
         if (!useCloud && EnhanceCopyService.WhyNot(tool) is { } missing)
         {
@@ -157,14 +456,8 @@ public partial class MainWindow
             return;
         }
 
-        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
-        if (!ffmpeg.Ready)
-        {
-            EnhStatus.Text = "The video tools (ffmpeg) are not set up on this PC yet."; _musicOffAuto = false; ActionStatusText.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
-            return;
-        }
-
-        double start = (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000d;
+        bool isAudioTool = tool.Id is "voices" or "resemble" or "mossformer" or "stems";
+        (double start, double durationSec) = ResolveScopeRange(isAudioTool ? _audioEnhanceScope : _videoEnhanceScope);
         using CancellationTokenSource cancellation = new();
         _enhCancellation = cancellation;
         _enhActiveTool = tool;
@@ -173,20 +466,46 @@ public partial class MainWindow
         {
             b.IsEnabled = b == button;
         }
+        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks)
+        {
+            cb.IsEnabled = false;
+        }
+        if (EnhRunStackButton is not null)
+        {
+            EnhRunStackButton.IsEnabled = false;
+        }
 
         button.Content = "Cancel";
         EnhProgress.Visibility = Visibility.Visible;
+        if (AudioEnhProgress is not null && isAudioTool) AudioEnhProgress.Visibility = Visibility.Visible;
         EnhStatus.Text = "Starting…";
+        if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = "Starting…";
+
+        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+        if (!ffmpeg.Ready)
+        {
+            EnhStatus.Text = "The video tools (ffmpeg) are not set up on this PC yet."; _musicOffAuto = false; ActionStatusText.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
+            _enhCancellation = null; _enhActiveTool = null;
+            EnhProgress.Visibility = Visibility.Collapsed;
+            if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
+            ResetEnhButtons();
+            return;
+        }
         try
         {
             // Run on a worker thread so folder cleanup and process waits never freeze the window.
-            double darkIrSeconds = _darkIrSeconds;
             string result = await Task.Run(() => EnhanceCopyService.CreateAsync(
-                tool, media, start, darkIrSeconds, ffmpeg,
-                text => Dispatcher.BeginInvoke(() => EnhStatus.Text = text), cancellation.Token, useCloudGpu: useCloud));
+                tool, media, start, durationSec, ffmpeg,
+                text => Dispatcher.BeginInvoke(() =>
+                {
+                    EnhStatus.Text = text;
+                    if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = text;
+                }), cancellation.Token, useCloudGpu: useCloud));
             _enhResult = result;
             RememberCopy(result, tool.Label);
-            EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
+            string readyMsg = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
+            EnhStatus.Text = readyMsg;
+            if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = readyMsg;
             _enhCancellation = null;
             ResetEnhButtons();
             if (tool.Id == "stems" && _musicOffAuto)
@@ -205,6 +524,7 @@ public partial class MainWindow
         catch (OperationCanceledException)
         {
             EnhStatus.Text = "Cancelled. Nothing changed.";
+            if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = "Cancelled. Nothing changed.";
             _enhActiveTool = null;
             _enhCancellation = null;
             _musicOffAuto = false;
@@ -216,6 +536,7 @@ public partial class MainWindow
             System.ComponentModel.Win32Exception)
         {
             EnhStatus.Text = $"It could not finish: {exception.Message}";
+            if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = $"It could not finish: {exception.Message}";
             _enhActiveTool = null;
             _enhCancellation = null;
             ResetEnhButtons();
@@ -224,6 +545,7 @@ public partial class MainWindow
         {
             _enhCancellation = null;
             EnhProgress.Visibility = Visibility.Collapsed;
+            if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -241,7 +563,7 @@ public partial class MainWindow
             EnhStatus.Text = "Play a video first.";
             return;
         }
-        if (_enhCancellation is not null || _picDarkIrCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
+        if (_enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
         {
             EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
             return;
@@ -269,7 +591,8 @@ public partial class MainWindow
             return;
         }
 
-        double startSec = (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000d;
+        var (startSec, ppDuration) = ResolveScopeRange(_videoEnhanceScope);
+        ppDuration = Math.Clamp(ppDuration, 1.0, EnhanceCopyService.MaxVideoSeconds);
         string framePath = Path.Combine(Path.GetTempPath(), $"lowbeam_pp_frame_{Guid.NewGuid():N}.png");
         string? maskPath = null;
         try
@@ -334,7 +657,7 @@ public partial class MainWindow
                     "Erase object in video (ProPainter)",
                     media,
                     startSec,
-                    _darkIrSeconds,
+                    ppDuration,
                     outPath,
                     maskPath,
                     ffmpeg,
@@ -365,7 +688,7 @@ public partial class MainWindow
                             "--mask", maskPath,
                             "--output", outPath,
                             "--start", startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
-                            "--duration", _darkIrSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                            "--duration", ppDuration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
                         })
                         {
                             psi.ArgumentList.Add(a);

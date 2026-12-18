@@ -4774,6 +4774,11 @@ public partial class MainWindow : Window
         string? subtitlePath,
         RestoreIntent? restoreIntent)
     {
+        if (!string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ClipClear();
+        }
+
         if (MediaRegistry.IsImage(mediaPath))
         {
             OpenPictureInPicturesMode(mediaPath);
@@ -4863,8 +4868,8 @@ public partial class MainWindow : Window
         }
         double defaultValue = slider == PictureStrengthSlider
             ? 100.0
-            : slider == SoundRestoreMixSlider
-                ? 75.0
+            : slider == SoundRestoreMixSlider || slider == WatchResembleMixSlider
+                ? 45.0
                 : 0.0;
         slider.Value = defaultValue;
         e.Handled = true;

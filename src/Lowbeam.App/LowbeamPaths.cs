@@ -98,6 +98,8 @@ internal static class LowbeamPaths
 
     internal static string LamaInpaintScript => Path.Combine(PythonScriptsDir, "lama_inpaint.py");
 
+    internal static string SeedVr2Script => Path.Combine(PythonScriptsDir, "seedvr2_rescue.py");
+
     internal static string SpandrelUpscaleScript => Path.Combine(PythonScriptsDir, "spandrel_upscale.py");
 
     internal static string FastDvdNetScript => Path.Combine(PythonScriptsDir, "fastdvdnet_denoise.py");

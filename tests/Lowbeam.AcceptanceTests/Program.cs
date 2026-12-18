@@ -304,7 +304,8 @@ internal static class Program
             ("Phase 3 vocal clarity, multi-language ASR, Qwen3-ASR, and Watch Text tab checks pass", Phase3VocalClarityAndSubtitlesChecks),
             ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks),
             ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks),
-            ("Subtitle quiet speech & fast speech pipeline regression checks", SubtitleQuietAndFastSpeechRegressionChecks)
+            ("Subtitle quiet speech & fast speech pipeline regression checks", SubtitleQuietAndFastSpeechRegressionChecks),
+            ("Option B: VideoRepair diagnosis/speed, unified range markers, Audio/Video split, and SeedVR2 3B checks", OptionBVidRepairMarkersAndSeedVr2Checks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3462,11 +3463,11 @@ internal static class Program
             "x:Name=\"PicTint\"",
             "x:Name=\"WatchAutoColorFixBtn\"",
             "x:Name=\"WatchExportColorFixBtn\"",
-            "x:Name=\"EnhDenoiseButton\"",
+            "x:Name=\"EnhDenoiseCheck\"",
             "x:Name=\"WatchRepairVideoButton\"",
             "x:Name=\"PictureTintSlider\"",
             "x:Name=\"PictureAutoColorFixBtn\"",
-            ">Clip (10s)<"
+            ">10s preview<"
         })
         {
             Require(xaml.Contains(name, StringComparison.Ordinal), $"MainWindow.xaml missing {name}");
@@ -3742,6 +3743,116 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
             string err = p.StandardError.ReadToEnd();
             p.WaitForExit(30_000);
             Require(p.ExitCode == 0, $"Python speech prep check failed in {pyExe}: {err}");
+        }
+    }
+
+    private static void OptionBVidRepairMarkersAndSeedVr2Checks()
+    {
+        // 1. VideoRepairService BuildAtempoChain & DiagnoseAsync
+        Require(VideoRepairService.BuildAtempoChain(0.25) == "atempo=0.5,atempo=0.5", "0.25x atempo chain mismatch");
+        Require(VideoRepairService.BuildAtempoChain(0.5) == "atempo=0.5", "0.5x atempo chain mismatch");
+        Require(VideoRepairService.BuildAtempoChain(4.0) == "atempo=2.0,atempo=2.0", "4.0x atempo chain mismatch");
+
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg must be ready for VideoRepairService.DiagnoseAsync");
+        string sample = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        VideoDiagnosis diag = VideoRepairService.DiagnoseAsync(ff.FfmpegPath, sample, CancellationToken.None).GetAwaiter().GetResult();
+        Require(diag.CanOpen && diag.VideoDurationSec > 5.0, $"DiagnoseAsync failed on foundation-8s.mp4: {diag.Summary}");
+
+        // Verify VideoRepairWindow.xaml.cs reads radio buttons on UI thread before Task.Run
+        string repairCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "VideoRepairWindow.xaml.cs"));
+        Require(!repairCs.Contains("fixSpeedAndAudio: ModeRepaceRadio.IsChecked", StringComparison.Ordinal),
+            "VideoRepairWindow.xaml.cs still accesses ModeRepaceRadio inside Task.Run!");
+
+        // 2. Unified ComputeEnhanceRange (Preview10s, Marked 2 markers, Marked 1 marker, WholeVideo)
+        var (s1, d1) = MainWindow.ComputeEnhanceRange(EnhanceScopeMode.Preview10s, null, null, 25.0, 100.0, 10.0);
+        Require(Math.Abs(s1 - 25.0) < 0.01 && Math.Abs(d1 - 10.0) < 0.01, $"Preview10s mismatch: {s1}, {d1}");
+
+        var (s2, d2) = MainWindow.ComputeEnhanceRange(EnhanceScopeMode.MarkedRange, 14_000, 42_000, 5.0, 100.0, 10.0);
+        Require(Math.Abs(s2 - 14.0) < 0.01 && Math.Abs(d2 - 28.0) < 0.01, $"Marked 2-marker mismatch: {s2}, {d2}");
+
+        var (s3, d3) = MainWindow.ComputeEnhanceRange(EnhanceScopeMode.MarkedRange, 30_000, null, 5.0, 100.0, 10.0);
+        Require(Math.Abs(s3 - 30.0) < 0.01 && Math.Abs(d3 - 70.0) < 0.01, $"Marked 1-marker mismatch: {s3}, {d3}");
+
+        var (s4, d4) = MainWindow.ComputeEnhanceRange(EnhanceScopeMode.WholeVideo, 14_000, 42_000, 25.0, 105.8, 10.0);
+        Require(Math.Abs(s4) < 0.01 && Math.Abs(d4 - 105.8) < 0.01, $"WholeVideo mismatch: {s4}, {d4}");
+
+        // 3. SeedVR2 3B & Resemble default mix wiring
+        Require(Math.Abs(EnhanceCopyService.ResembleMix - 0.45) < 0.01, $"Expected ResembleMix default 0.45, got {EnhanceCopyService.ResembleMix}");
+        Require(File.Exists(LowbeamPaths.SeedVr2Script), $"Missing {LowbeamPaths.SeedVr2Script}");
+        EnhanceTool? seedTool = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "seedvr2");
+        Require(seedTool is not null && EnhanceCopyService.WhyNot(seedTool) is null,
+            $"SeedVR2 3B tool not ready: {(seedTool is null ? "missing tool" : EnhanceCopyService.WhyNot(seedTool))}");
+
+        // 4. XAML UI split + Tandem Stack contracts
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string id in new[] { "AudioScopeWholeBtn", "VideoScopeWholeBtn", "EnhSeedVr2Check", "EnhRunStackButton", "CutRtxQuickBtn", "AudioRangeSummaryText", "VideoRangeSummaryText" })
+        {
+            Require(xaml.Contains($"x:Name=\"{id}\"", StringComparison.Ordinal), $"MainWindow.xaml missing {id}");
+        }
+
+        // 5. STA VideoRepairWindow XAML instantiation (proves SoftButton/PrimaryButton resolve with 0 XamlParseException)
+        Exception? staEx = null;
+        Thread sta = new(() =>
+        {
+            try
+            {
+                VideoRepairWindow w = new(null);
+                w.Close();
+            }
+            catch (Exception ex)
+            {
+                staEx = ex;
+            }
+        });
+        sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+        Require(staEx is null, $"VideoRepairWindow XAML failed to load: {staEx}");
+
+        // 6. DarkIR MaxSeconds == 600 + Auto-speed repair (video stretches, audio stays)
+        Require(Math.Abs(DarkIrCopyService.MaxSeconds - 600) < 0.01, $"Expected DarkIrCopyService.MaxSeconds == 600, got {DarkIrCopyService.MaxSeconds}");
+        string autoSpeedTmp = Path.Combine(Path.GetTempPath(), $"lowbeam_autospeed_{Guid.NewGuid():N}.mp4");
+        File.Copy(sample, autoSpeedTmp, overwrite: true);
+        string? autoSpeedOut = null;
+        try
+        {
+            autoSpeedOut = VideoRepairService.RepairTimestampsAndSyncAsync(
+                ff.FfmpegPath, autoSpeedTmp, true, null, CancellationToken.None,
+                speedFactor: 0.5, boostQuietAudio: false, adjustAudioSpeed: false).GetAwaiter().GetResult();
+            VideoDiagnosis autoDiag = VideoRepairService.DiagnoseAsync(ff.FfmpegPath, autoSpeedOut, CancellationToken.None).GetAwaiter().GetResult();
+            Require(autoDiag.VideoDurationSec > 13.0 && autoDiag.AudioDurationSec < 11.0,
+                $"Auto-speed mismatch: video={autoDiag.VideoDurationSec:F2}s, audio={autoDiag.AudioDurationSec:F2}s");
+        }
+        finally
+        {
+            try { if (File.Exists(autoSpeedTmp)) File.Delete(autoSpeedTmp); } catch { }
+            try { if (autoSpeedOut is not null && File.Exists(autoSpeedOut)) File.Delete(autoSpeedOut); } catch { }
+        }
+
+        // 7. Tandem pipeline ordering & mutual exclusion + live 2-tool CreatePipelineAsync
+        List<string> ordered = EnhanceCopyService.OrderPipelineTools(["smoother", "voices", "sharper", "denoise", "darkir"]);
+        Require(string.Join(",", ordered) == "denoise,darkir,sharper,smoother,voices",
+            $"Unexpected pipeline order: {string.Join(",", ordered)}");
+        List<string> dedupUpscalers = EnhanceCopyService.OrderPipelineTools(["sharper", "seedvr2"]);
+        Require(string.Join(",", dedupUpscalers) == "seedvr2",
+            $"Expected SeedVR2 to exclude RealPLKSR: {string.Join(",", dedupUpscalers)}");
+
+        string pipeDir = Path.Combine(Path.GetTempPath(), $"lowbeam_pipe_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(pipeDir);
+        string pipeSrc = Path.Combine(pipeDir, "sample.mp4");
+        File.Copy(sample, pipeSrc, overwrite: true);
+        try
+        {
+            string pipeOut = EnhanceCopyService.CreatePipelineAsync(
+                ["voices", "sharper"], pipeSrc, 0, 2.0, false, ff, _ => { }, CancellationToken.None).GetAwaiter().GetResult();
+            Require(File.Exists(pipeOut) && new FileInfo(pipeOut).Length > 10_000, $"Tandem pipeline output missing or empty: {pipeOut}");
+            string[] filesInDir = Directory.GetFiles(pipeDir);
+            Require(filesInDir.Length == 2, $"Expected only original + 1 tandem copy, found {filesInDir.Length}");
+        }
+        finally
+        {
+            try { if (Directory.Exists(pipeDir)) Directory.Delete(pipeDir, true); } catch { }
         }
     }
 }

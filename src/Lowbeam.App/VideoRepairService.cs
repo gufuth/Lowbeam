@@ -1,7 +1,29 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Lowbeam.App;
+
+internal enum VideoRepairMode
+{
+    QuickLossless,
+    RebuildSyncAndAudio,
+    FixSpeed,
+    UntruncRescue
+}
+
+internal sealed record VideoDiagnosis(
+    bool CanOpen,
+    string Summary,
+    VideoRepairMode RecommendedMode,
+    string RecommendationReason,
+    double VideoDurationSec,
+    double AudioDurationSec,
+    string AudioCodec,
+    double? MeanVolumeDb,
+    double SuggestedSpeedFactor);
 
 /// <summary>Non-destructive repair for corrupted, sped-up, out-of-sync, or truncated videos.</summary>
 internal static class VideoRepairService
@@ -16,12 +38,206 @@ internal static class VideoRepairService
         return candidates.FirstOrDefault(File.Exists);
     }
 
+    internal static string BuildAtempoChain(double speedFactor)
+    {
+        double s = Math.Clamp(speedFactor, 0.25, 4.0);
+        List<string> stages = [];
+        while (s < 0.5)
+        {
+            stages.Add("atempo=0.5");
+            s /= 0.5;
+        }
+        while (s > 2.0)
+        {
+            stages.Add("atempo=2.0");
+            s /= 2.0;
+        }
+        stages.Add($"atempo={s.ToString("0.0###", CultureInfo.InvariantCulture)}");
+        return string.Join(',', stages);
+    }
+
+    internal static async Task<VideoDiagnosis> DiagnoseAsync(string ffmpegPath, string mediaPath, CancellationToken ct)
+    {
+        string ffprobe = Path.Combine(Path.GetDirectoryName(ffmpegPath) ?? string.Empty, "ffprobe.exe");
+        if (!File.Exists(ffprobe)) ffprobe = "ffprobe";
+
+        try
+        {
+            ProcessStartInfo psi = new()
+            {
+                FileName = ffprobe,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            foreach (string a in new[]
+            {
+                "-v", "error", "-show_entries",
+                "format=duration:stream=index,codec_type,codec_name,width,height,r_frame_rate,duration",
+                "-of", "json", mediaPath
+            })
+            {
+                psi.ArgumentList.Add(a);
+            }
+
+            using Process? p = Process.Start(psi);
+            if (p is null)
+            {
+                return new(false, "Could not inspect file.", VideoRepairMode.UntruncRescue,
+                    "File inspector could not start — try Rescue unplayable file if it won't open.", 0, 0, string.Empty, null, 1.0);
+            }
+
+            Task<string> outTask = p.StandardOutput.ReadToEndAsync(ct);
+            _ = p.StandardError.ReadToEndAsync(ct);
+            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            string json = await outTask.ConfigureAwait(false);
+            if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(json))
+            {
+                return new(false, "Unreadable container or missing header.", VideoRepairMode.UntruncRescue,
+                    "Video header is unreadable or cut off — Rescue unplayable file (untrunc) is recommended.", 0, 0, string.Empty, null, 1.0);
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("streams", out JsonElement streams))
+            {
+                return new(false, "No media streams found.", VideoRepairMode.UntruncRescue,
+                    "Video header is unreadable or cut off — Rescue unplayable file (untrunc) is recommended.", 0, 0, string.Empty, null, 1.0);
+            }
+
+            double fmtDur = 0;
+            if (doc.RootElement.TryGetProperty("format", out JsonElement fmt) &&
+                fmt.TryGetProperty("duration", out JsonElement fdEl) &&
+                double.TryParse(fdEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double fd))
+            {
+                fmtDur = fd;
+            }
+
+            string vCodec = string.Empty, aCodec = string.Empty, vFps = string.Empty;
+            int w = 0, h = 0;
+            double vDur = 0, aDur = 0;
+            bool hasVideo = false, hasAudio = false;
+
+            foreach (JsonElement st in streams.EnumerateArray())
+            {
+                string type = st.TryGetProperty("codec_type", out JsonElement ctEl) ? ctEl.GetString() ?? string.Empty : string.Empty;
+                string codec = st.TryGetProperty("codec_name", out JsonElement cnEl) ? cnEl.GetString() ?? string.Empty : string.Empty;
+                double dur = 0;
+                if (st.TryGetProperty("duration", out JsonElement dEl) &&
+                    double.TryParse(dEl.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedDur))
+                {
+                    dur = parsedDur;
+                }
+
+                if (type == "video" && !hasVideo)
+                {
+                    hasVideo = true;
+                    vCodec = codec;
+                    vDur = dur > 0 ? dur : fmtDur;
+                    if (st.TryGetProperty("width", out JsonElement wEl)) wEl.TryGetInt32(out w);
+                    if (st.TryGetProperty("height", out JsonElement hEl)) hEl.TryGetInt32(out h);
+                    if (st.TryGetProperty("r_frame_rate", out JsonElement fEl)) vFps = fEl.GetString() ?? string.Empty;
+                }
+                else if (type == "audio" && !hasAudio)
+                {
+                    hasAudio = true;
+                    aCodec = codec;
+                    aDur = dur > 0 ? dur : fmtDur;
+                }
+            }
+
+            if (!hasVideo)
+            {
+                return new(false, "No readable video stream.", VideoRepairMode.UntruncRescue,
+                    "Video header is unreadable or cut off — Rescue unplayable file (untrunc) is recommended.", 0, aDur, aCodec, null, 1.0);
+            }
+
+            double? meanDb = hasAudio ? await ProbeMeanVolumeDbAsync(ffmpegPath, mediaPath, ct).ConfigureAwait(false) : null;
+            string summary = $"{vCodec.ToUpperInvariant()} {w}×{h}" +
+                (hasAudio ? $" · {aCodec} audio" + (meanDb is double db ? $" ({db:0.0} dB)" : string.Empty) : " · no audio");
+
+            if (vDur > 1.0 && aDur > 1.0)
+            {
+                double ratio = vDur / aDur;
+                if (ratio < 0.85 || ratio > 1.15)
+                {
+                    double factor = Math.Clamp(ratio, 0.25, 4.0);
+                    return new(true, summary, VideoRepairMode.FixSpeed,
+                        $"Video ({vDur:0.0}s) and audio ({aDur:0.0}s) lengths don't match — Fix wrong playback speed ({factor:0.##}×) is recommended.",
+                        vDur, aDur, aCodec, meanDb, factor);
+                }
+            }
+
+            bool weirdAudio = hasAudio && (aCodec is "truehd" or "mlp" or "dts" or "ac3" or "eac3" || aCodec.StartsWith("pcm_", StringComparison.OrdinalIgnoreCase));
+            bool quietAudio = meanDb is double mdb && mdb < -30.0;
+            if (weirdAudio || quietAudio)
+            {
+                string reason = weirdAudio && quietAudio
+                    ? $"Unusual {aCodec} audio in MP4 and very quiet ({meanDb:0.0} dB) — Rebuild sound & sync + Boost volume is recommended."
+                    : weirdAudio
+                        ? $"Unusual {aCodec} audio in MP4 can fail in players — Rebuild sound & sync (clean AAC) is recommended."
+                        : $"Audio is very quiet ({meanDb:0.0} dB) — Rebuild sound & sync + Boost volume is recommended.";
+                return new(true, summary, VideoRepairMode.RebuildSyncAndAudio, reason, vDur, aDur, aCodec, meanDb, 1.0);
+            }
+
+            return new(true, summary, VideoRepairMode.QuickLossless,
+                "File streams look intact — try Quick fix (~2s, zero quality loss) first for freezes or scrubbing glitches.",
+                vDur, aDur, aCodec, meanDb, 1.0);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return new(false, "Could not inspect file.", VideoRepairMode.UntruncRescue,
+                "Video header is unreadable — Rescue unplayable file (untrunc) is recommended.", 0, 0, string.Empty, null, 1.0);
+        }
+    }
+
+    private static async Task<double?> ProbeMeanVolumeDbAsync(string ffmpegPath, string mediaPath, CancellationToken ct)
+    {
+        try
+        {
+            ProcessStartInfo psi = new()
+            {
+                FileName = ffmpegPath,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardError = true
+            };
+            foreach (string a in new[] { "-hide_banner", "-nostats", "-t", "10", "-i", mediaPath, "-vn", "-af", "volumedetect", "-f", "null", "NUL" })
+            {
+                psi.ArgumentList.Add(a);
+            }
+            using Process? p = Process.Start(psi);
+            if (p is null) return null;
+            string err = await p.StandardError.ReadToEndAsync(ct).ConfigureAwait(false);
+            await p.WaitForExitAsync(ct).ConfigureAwait(false);
+            Match m = Regex.Match(err, @"mean_volume:\s*([+-]?\d+(?:\.\d+)?)\s*dB");
+            return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double db)
+                ? db
+                : null;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     internal static async Task<string> RepairTimestampsAndSyncAsync(
         string ffmpegPath,
         string corruptedPath,
         bool fixSpeedAndAudio,
         Action<string>? status,
-        CancellationToken ct)
+        CancellationToken ct,
+        double speedFactor = 1.0,
+        bool boostQuietAudio = false,
+        bool adjustAudioSpeed = true)
     {
         string dir = Path.GetDirectoryName(corruptedPath)!;
         string stem = Path.GetFileNameWithoutExtension(corruptedPath);
@@ -32,11 +248,31 @@ internal static class VideoRepairService
         }
         string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
 
+        bool changeSpeed = Math.Abs(speedFactor - 1.0) > 0.02;
+        bool reencode = fixSpeedAndAudio || changeSpeed || boostQuietAudio;
+
         try
         {
-            status?.Invoke(fixSpeedAndAudio
-                ? "Rebuilding timestamps, frame pacing, and audio sync…"
-                : "Remuxing container and rebuilding timestamps (lossless)…");
+            status?.Invoke(changeSpeed
+                ? $"Re-timing video speed ({speedFactor:0.##}×) and rebuilding sound…"
+                : reencode
+                    ? "Rebuilding timestamps, frame pacing, and clean AAC audio…"
+                    : "Remuxing container and rebuilding timestamps (lossless)…");
+
+            List<string> afParts = ["aresample=async=1:first_pts=0"];
+            if (changeSpeed && adjustAudioSpeed)
+            {
+                afParts.Add(BuildAtempoChain(speedFactor));
+            }
+            if (boostQuietAudio)
+            {
+                afParts.Add("highpass=f=80");
+                afParts.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+            }
+            string afChain = string.Join(',', afParts);
+            string vfChain = changeSpeed
+                ? $"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS"
+                : string.Empty;
 
             ProcessStartInfo psi = new()
             {
@@ -45,31 +281,40 @@ internal static class VideoRepairService
                 CreateNoWindow = true,
                 RedirectStandardError = true
             };
-            psi.ArgumentList.Add("-hide_banner");
-            psi.ArgumentList.Add("-loglevel");
-            psi.ArgumentList.Add("error");
-            psi.ArgumentList.Add("-y");
-            psi.ArgumentList.Add("-fflags");
-            psi.ArgumentList.Add("+genpts+discardcorrupt");
-            psi.ArgumentList.Add("-err_detect");
-            psi.ArgumentList.Add("ignore_err");
-            psi.ArgumentList.Add("-i");
-            psi.ArgumentList.Add(corruptedPath);
-            psi.ArgumentList.Add("-map");
-            psi.ArgumentList.Add("0:v:0?");
-            psi.ArgumentList.Add("-map");
-            psi.ArgumentList.Add("0:a:0?");
-            string[] modeArgs = fixSpeedAndAudio
-                ? [
-                    "-fps_mode", "cfr",
-                    "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
-                    "-af", "aresample=async=1:first_pts=0",
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
-                ]
-                : ["-c", "copy", "-movflags", "+faststart", temp];
-            foreach (string a in modeArgs)
+            foreach (string a in new[]
+            {
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
+                "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?"
+            })
             {
                 psi.ArgumentList.Add(a);
+            }
+
+            if (reencode)
+            {
+                if (!string.IsNullOrEmpty(vfChain))
+                {
+                    psi.ArgumentList.Add("-vf");
+                    psi.ArgumentList.Add(vfChain);
+                }
+                foreach (string a in new[]
+                {
+                    "-fps_mode", "cfr",
+                    "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                    "-af", afChain,
+                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                })
+                {
+                    psi.ArgumentList.Add(a);
+                }
+            }
+            else
+            {
+                foreach (string a in new[] { "-c", "copy", "-movflags", "+faststart", temp })
+                {
+                    psi.ArgumentList.Add(a);
+                }
             }
 
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
@@ -85,7 +330,7 @@ internal static class VideoRepairService
             }
             string err = (await errTask.ConfigureAwait(false)).Trim();
 
-            if ((p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024) && fixSpeedAndAudio)
+            if ((p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024) && reencode)
             {
                 try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
                 ProcessStartInfo fallback = new()
@@ -99,9 +344,20 @@ internal static class VideoRepairService
                 {
                     "-hide_banner", "-loglevel", "error", "-y",
                     "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
-                    "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?",
+                    "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?"
+                })
+                {
+                    fallback.ArgumentList.Add(a);
+                }
+                if (!string.IsNullOrEmpty(vfChain))
+                {
+                    fallback.ArgumentList.Add("-vf");
+                    fallback.ArgumentList.Add(vfChain);
+                }
+                foreach (string a in new[]
+                {
                     "-fps_mode", "cfr", "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
-                    "-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    "-af", afChain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
                 })
                 {
                     fallback.ArgumentList.Add(a);
@@ -125,7 +381,7 @@ internal static class VideoRepairService
             }
             else if (p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
             {
-                throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Container remux failed — try Re-pace / untrunc." : err);
+                throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Container remux failed — try Rebuild sound & sync or Rescue." : err);
             }
 
             File.Move(temp, target, overwrite: false);

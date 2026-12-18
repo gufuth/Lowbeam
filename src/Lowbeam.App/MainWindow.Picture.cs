@@ -35,8 +35,6 @@ public partial class MainWindow
     }
 
     private bool _picLoading;
-    private string? _picDarkIrResult;
-    private CancellationTokenSource? _picDarkIrCancellation;
 
     private Slider[] PictureSliders => [PicShadows, PicBrightness, PicContrast, PicColour, PicTemp, PicTint, PicHue, PicGrain, PicSharp, PicBanding, PicClarity];
 
@@ -69,6 +67,7 @@ public partial class MainWindow
         SetDrawerOpen(true);
         UpdatePictureLabels();
         RefreshRecentCopies();
+        SyncEnhanceRangeUi();
         if (_enhCancellation is null && _enhResult is null)
         {
             ResetEnhButtons();
@@ -163,6 +162,11 @@ public partial class MainWindow
         bool active = _engine.RtxActive;
         PicRtxButton.Content = turnOn ? (active ? "RTX sharper picture: on (not confirmed)" : "RTX sharper picture: waiting") : "RTX sharper picture: off";
         PicRtxButton.Foreground = turnOn && active ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58)) : (System.Windows.Media.Brush)FindResource("TextBrush");
+        if (CutRtxQuickBtn is not null)
+        {
+            CutRtxQuickBtn.Content = turnOn ? "Live AI Upscale (RTX VSR): ON" : "Live AI Upscale (RTX VSR): OFF";
+            CutRtxQuickBtn.Foreground = turnOn && active ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58)) : (System.Windows.Media.Brush)FindResource("TextBrush");
+        }
         PicRtxStatus.Text = note ?? (turnOn
             ? "Asked the graphics card to sharpen. I cannot see it working yet: switch Super Resolution on in the NVIDIA app, then use Hold to see the original."
             : "Needs Super Resolution switched on in the NVIDIA app.");
@@ -172,11 +176,9 @@ public partial class MainWindow
     private bool _rtxOn;
     private int _darkIrSeconds = 10;
 
-    private string DarkIrIdleText => $"Brighten next {_darkIrSeconds} seconds with AI";
-
     private void PicLen_Click(object sender, RoutedEventArgs e)
     {
-        if (_picDarkIrCancellation is not null || sender is not Button { Tag: string tag } || !int.TryParse(tag, out int seconds))
+        if (sender is not Button { Tag: string tag } || !int.TryParse(tag, out int seconds))
         {
             return;
         }
@@ -188,15 +190,7 @@ public partial class MainWindow
                 ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58))
                 : (System.Windows.Media.Brush)FindResource("MutedTextBrush");
         }
-
-        if (_picDarkIrResult is null)
-        {
-            PicDarkIrButton.Content = DarkIrIdleText;
-        }
-        if (EnhTabClip is not null)
-        {
-            EnhTabClip.Content = $"Clip ({_darkIrSeconds}s)";
-        }
+        SyncEnhanceRangeUi();
     }
 
     private async void WatchAutoColorFix_Click(object sender, RoutedEventArgs e)
@@ -335,75 +329,13 @@ public partial class MainWindow
         RefreshBrighterLamp();
     }
 
-    private async void PicDarkIr_Click(object sender, RoutedEventArgs e)
+    private void PicDarkIr_Click(object sender, RoutedEventArgs e)
     {
-        if (_picDarkIrCancellation is not null)
+        SelectWatchInspectorTab(InspectorTabCutAi);
+        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks)
         {
-            _picDarkIrCancellation.Cancel();
-            return;
+            cb.IsChecked = cb == EnhDarkIrCheck;
         }
-
-        if (_picDarkIrResult is { } ready && File.Exists(ready))
-        {
-            string path = ready;
-            _picDarkIrResult = null;
-            PicDarkIrButton.Content = DarkIrIdleText;
-            await LaunchMediaAsync(path, null, null);
-            return;
-        }
-
-        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready)
-        {
-            PicDarkIrStatus.Text = "Play a video first.";
-            return;
-        }
-
-        if (_enhCancellation is not null)
-        {
-            PicDarkIrStatus.Text = "A better copy is still being made. One graphics-card job at a time.";
-            return;
-        }
-
-        bool useCloud = CloudGpuSettingsStore.Load().Enabled;
-        if (!useCloud && !DarkIrCopyService.FindRuntime().Ready)
-        {
-            PicDarkIrStatus.Text = "The DarkIR model is not on this PC yet.";
-            return;
-        }
-
-        long start = _engine?.Read()?.PositionMilliseconds ?? 0;
-        using CancellationTokenSource cancellation = new();
-        _picDarkIrCancellation = cancellation;
-        PicDarkIrButton.Content = "Cancel";
-        PicDarkIrProgress.Visibility = Visibility.Visible;
-        PicDarkIrStatus.Text = useCloud
-            ? "Uploading clip to Colab Cloud GPU (0 MB local VRAM)…"
-            : "Working. This takes a few minutes. Keep watching meanwhile.";
-        try
-        {
-            DarkIrResult result = await new DarkIrCopyService().CreateAsync(
-                media, start / 1000d, _darkIrSeconds, TimeSpan.FromMilliseconds(start).ToString("m\\:ss"), cancellation.Token, useCloudGpu: useCloud);
-            _picDarkIrResult = result.OutputPath;
-            RememberCopy(result.OutputPath, "Brighter (AI)");
-            PicDarkIrStatus.Text = $"Ready: {Path.GetFileName(result.OutputPath)}. Your original is untouched.";
-            PicDarkIrButton.Content = "Watch the brighter copy";
-        }
-        catch (OperationCanceledException)
-        {
-            PicDarkIrStatus.Text = "Cancelled. Nothing changed.";
-            PicDarkIrButton.Content = DarkIrIdleText;
-        }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or InvalidDataException or
-            InvalidOperationException or ArgumentException or TimeoutException)
-        {
-            PicDarkIrStatus.Text = $"It could not finish: {exception.Message}";
-            PicDarkIrButton.Content = DarkIrIdleText;
-        }
-        finally
-        {
-            _picDarkIrCancellation = null;
-            PicDarkIrProgress.Visibility = Visibility.Collapsed;
-        }
+        EnhRunStack_Click(EnhRunStackButton, new RoutedEventArgs());
     }
 }

@@ -48,7 +48,7 @@ public partial class MainWindow
             new("Mode", "Watch Mode", "Video player with Look, Audio & Subs, Cut & AI, Frame", () => SwitchMode(AppMode.Watch)),
             new("Mode", "Pictures Mode", "Universal image viewer, Before/After slider, BiRefNet, LaMa, EXIF strip", () => SwitchMode(AppMode.Pictures)),
             new("Mode", "Sound Mode", "Waveform player, Voices/Music/Singing/Noise separation, AI Summary", () => SoundModeRailButton_Click(SoundModeRailButton, new RoutedEventArgs())),
-            new("Tool", "Brighten Dark Scenes (DarkIR)", "Restore very dark video locally with DarkIR AI", () => PicDarkIr_Click(PicDarkIrButton, new RoutedEventArgs())),
+            new("Tool", "Brighten Dark Scenes (DarkIR)", "Restore very dark video locally with DarkIR AI", () => PicDarkIr_Click(this, new RoutedEventArgs())),
             new("Tool", "Trim Clip", "Open the unified timeline Trim Bar (I / O)", () => ClipButton_Click(ClipButton, new RoutedEventArgs())),
             new("Tool", "Interactive Zoom Box", "Show moveable/resizable square zoom box over video", () => { SelectWatchInspectorTab(InspectorTabFrame); FrameZoomBoxToggle.IsChecked = true; FrameZoomBoxToggle_Click(FrameZoomBoxToggle, new RoutedEventArgs()); }),
             new("Tool", "Toggle Auto Subtitles", "Generate local subtitles automatically", () => AutoSubtitlesButton_Click(AutoSubtitlesButton, new RoutedEventArgs())),

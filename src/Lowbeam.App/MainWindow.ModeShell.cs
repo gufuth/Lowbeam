@@ -838,13 +838,6 @@ public partial class MainWindow
                 SettingsCloudGpuNotebookUrlBox.Text = settings.NotebookUrl;
             }
 
-            if (PicDarkIrStatus is not null && _picDarkIrCancellation is null)
-            {
-                PicDarkIrStatus.Text = settings.Enabled
-                    ? "Cloud GPU (Colab via rclone) · 0 MB local VRAM."
-                    : "Everything stays on this PC.";
-            }
-
             if (EnhStatus is not null && _enhCancellation is null)
             {
                 EnhStatus.Text = settings.Enabled

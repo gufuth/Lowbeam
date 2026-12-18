@@ -15,7 +15,7 @@ internal sealed record DarkIrResult(string OutputPath, double DurationSeconds, s
 /// </summary>
 internal sealed class DarkIrCopyService
 {
-    internal const double MaxSeconds = 60;
+    internal const double MaxSeconds = 600;
     private static readonly TimeSpan SafetyTimeout = TimeSpan.FromMinutes(40);
 
     internal static DarkIrRuntime FindRuntime()

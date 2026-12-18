@@ -50,6 +50,7 @@ public partial class MainWindow
         string b = _clipOut is long o ? ClipTime(o) : "end";
         ActionStatusText.Text = $"Snippet {a} to {b}";
         UpdateClipUi();
+        SyncEnhanceRangeUi();
     }
 
     private void ClipMarkIn()
@@ -58,6 +59,8 @@ public partial class MainWindow
         long now = (long)TimelineSlider.Value;
         _clipIn = now;
         if (_clipOut is long o && o <= now) { _clipOut = null; }
+        _videoEnhanceScope = EnhanceScopeMode.MarkedRange;
+        _audioEnhanceScope = EnhanceScopeMode.MarkedRange;
         ClipStatus();
     }
 
@@ -72,6 +75,8 @@ public partial class MainWindow
         }
 
         _clipOut = now;
+        _videoEnhanceScope = EnhanceScopeMode.MarkedRange;
+        _audioEnhanceScope = EnhanceScopeMode.MarkedRange;
         ClipStatus();
     }
 
@@ -80,8 +85,11 @@ public partial class MainWindow
         _clipIn = null;
         _clipOut = null;
         _clipWatch?.Stop();
+        if (_videoEnhanceScope == EnhanceScopeMode.MarkedRange) _videoEnhanceScope = EnhanceScopeMode.Preview10s;
+        if (_audioEnhanceScope == EnhanceScopeMode.MarkedRange) _audioEnhanceScope = EnhanceScopeMode.WholeVideo;
         ActionStatusText.Text = "Snippet cleared";
         if (ClipPanel.Visibility == Visibility.Visible) { UpdateClipUi(); }
+        SyncEnhanceRangeUi();
     }
 
     private (long Start, long End)? ClipRange()
