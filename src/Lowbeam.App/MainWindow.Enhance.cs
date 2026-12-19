@@ -70,7 +70,11 @@ public partial class MainWindow
         }
         if (scope == EnhanceScopeMode.WholeVideo)
         {
-            return totalSec > 0 ? $"Whole video ({ClipTime((long)(totalSec * 1000.0))})" : "Whole video";
+            return totalSec > 0
+                ? (totalSec > EnhanceCopyService.MaxVideoSeconds
+                    ? $"Whole video ({ClipTime((long)(totalSec * 1000.0))}) — first {EnhanceCopyService.MaxVideoSeconds / 60:0} min only"
+                    : $"Whole video ({ClipTime((long)(totalSec * 1000.0))})")
+                : "Whole video";
         }
         return $"Next {_darkIrSeconds}s from current spot";
     }
@@ -167,6 +171,12 @@ public partial class MainWindow
             EnhSeedVr2Check.IsChecked = false;
         }
         _enhStackResult = null;
+        if (_enhCancellation is null && EnhStatus is not null)
+        {
+            EnhStatus.Text = EnhSeedVr2Check?.IsChecked == true
+                ? "Potato Rescue is very slow (minutes of waiting per second of video) and is limited to 2 minutes. Try a 10s preview first."
+                : "One GPU job at a time.";
+        }
         UpdateEnhStackButtonUi();
     }
 
@@ -226,10 +236,11 @@ public partial class MainWindow
             return;
         }
 
-        List<string> selected = EnhStackChecks
+        List<string> selected = _forcedStackIds ?? EnhStackChecks
             .Where(c => c?.IsChecked == true && c.Tag is string)
             .Select(c => (string)c.Tag)
             .ToList();
+        _forcedStackIds = null;
         if (selected.Count == 0)
         {
             UpdateEnhStackButtonUi();

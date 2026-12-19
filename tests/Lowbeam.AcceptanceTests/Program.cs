@@ -3854,5 +3854,52 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         {
             try { if (Directory.Exists(pipeDir)) Directory.Delete(pipeDir, true); } catch { }
         }
+
+        // 8. Adversarial-review fixes: silent video, odd size, temp-folder prefix, caps, UI contracts
+        string silentDir = Path.Combine(Path.GetTempPath(), $"lowbeam_silent_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(silentDir);
+        try
+        {
+            string silent = Path.Combine(silentDir, "silent.mp4");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-i", sample, "-t", "2", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", silent);
+            Require(File.Exists(silent), "Could not build the silent test clip");
+            string silentOut = EnhanceCopyService.CreatePipelineAsync(
+                ["voices", "sharper"], silent, 0, 2.0, false, ff, _ => { }, CancellationToken.None).GetAwaiter().GetResult();
+            Require(File.Exists(silentOut) && new FileInfo(silentOut).Length > 10_000,
+                "Silent video with voice cleanup should skip the voice step and still finish");
+
+            string odd = Path.Combine(silentDir, "odd.mp4");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=161x120:rate=25:duration=1",
+                "-pix_fmt", "yuv444p", "-c:v", "libx264", odd);
+            Require(File.Exists(odd) && new FileInfo(odd).Length > 1024, "Could not build the odd-size test clip");
+            {
+                string oddOut = VideoRepairService.RepairTimestampsAndSyncAsync(
+                    ff.FfmpegPath, odd, true, null, CancellationToken.None, boostQuietAudio: true).GetAwaiter().GetResult();
+                Require(File.Exists(oddOut) && new FileInfo(oddOut).Length > 1024, "Odd-size video repair failed");
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(silentDir)) Directory.Delete(silentDir, true); } catch { }
+        }
+
+        string enhSrc = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "EnhanceCopyService.cs"));
+        Require(enhSrc.Contains("\"lowbeam_pipe_\"", StringComparison.Ordinal) && !enhSrc.Contains("lowbeam_enh_pipe_", StringComparison.Ordinal),
+            "Tandem work folder must not use the 30-minute swept prefix");
+        Require(Math.Abs(EnhanceCopyService.MaxSeedVr2Seconds - 120) < 0.01, "SeedVR2 must be capped at 2 minutes");
+        string xamlNow = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[] { "GoldCtaButton", "LIVE WHILE PLAYING", "SAVES A NEW COPY" })
+        {
+            Require(xamlNow.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing {needle}");
+        }
+    }
+
+    private static void RunFfmpegForTest(string ffmpegPath, params string[] args)
+    {
+        System.Diagnostics.ProcessStartInfo psi = new() { FileName = ffmpegPath, UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        foreach (string a in args) { psi.ArgumentList.Add(a); }
+        using System.Diagnostics.Process? p = System.Diagnostics.Process.Start(psi);
+        p?.StandardError.ReadToEnd();
+        p?.WaitForExit();
     }
 }

@@ -234,6 +234,14 @@ public partial class MainWindow
                 _orientFlip = false;
                 ApplyOrientation();
                 ClipClear();
+                _enhStackResult = null;
+                _enhResult = null;
+                _propainterResult = null;
+                if (_enhCancellation is null)
+                {
+                    _enhActiveTool = null;
+                    ResetEnhButtons();
+                }
                 if (WatchTextFilterBox is not null)
                 {
                     WatchTextFilterBox.Text = string.Empty;

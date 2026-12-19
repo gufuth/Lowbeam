@@ -99,7 +99,7 @@ public partial class MainWindow
             RailBar.Visibility = Visibility.Visible;
             TitleRow.Height = new GridLength(48);
             RailColumn.Width = new GridLength(72);
-            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
+            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(TransportRowHeight);
             MinWidth = 900;
             MinHeight = 620;
             Left = _restoreBounds.Left;
@@ -172,7 +172,7 @@ public partial class MainWindow
         // Calm Docked Controls: always visible in windowed mode; auto-hide ONLY in Fullscreen (F11) or Focus Mode (Tab).
         if (!_fullscreen && !_focusMode)
         {
-            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
+            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(TransportRowHeight);
             RailColumn.Width = new GridLength(72);
             RailBar.Visibility = Visibility.Visible;
             return;

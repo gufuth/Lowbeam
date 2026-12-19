@@ -17,6 +17,8 @@ internal static class EnhanceCopyService
 {
     internal const double MaxSeconds = 60;
     internal const double MaxVideoSeconds = 600;
+    /// <summary>SeedVR2 3B renders at roughly 0.1 frames a second on a 12 GB card, so it is limited to short sections.</summary>
+    internal const double MaxSeedVr2Seconds = 120;
     internal const double MaxAudioSeconds = 3600;
 
     // Leave half the processor free so the film keeps playing while a copy is made.
@@ -30,7 +32,7 @@ internal static class EnhanceCopyService
         new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
         new("denoise", "Clean grain (FastDVDnet)", "Removes heavy film grain & noise across 5 frames cleanly without ghosting.", "clean grain", "", "", "fastdvdnet_denoise.py"),
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
-        new("voices", "Remove background noise", "Takes hiss, hum, fans and room noise out of the sound so talking is clearer. The picture is kept as it is.", "clean voices", "deepfilter", "deep-filter.exe"),
+        new("voices", "Save noise-free copy", "Takes hiss, hum, fans and room noise out of the sound so talking is clearer. The picture is kept as it is.", "clean voices", "deepfilter", "deep-filter.exe"),
         // Python tools: about 10 to 15 seconds per picture, so they work on the frame you are looking at.
         new("clean", "Clean this frame", "Removes noise and grain from the picture on screen. Saves a PNG.", "clean", "", "", "restormer.py"),
         new("deblur", "Fix motion blur", "Sharpens motion blur in the picture on screen using Restormer. Saves a PNG.", "deblurred", "", "", "restormer.py"),
@@ -367,7 +369,7 @@ internal static class EnhanceCopyService
                     status($"{tool.Label}: working on {frames} pictures. The graphics card is busy; keep watching meanwhile.");
                     string exe = Path.Combine(folder, tool.ExeName);
                     double outFps = fps;
-                    string scale = string.Empty;
+                    string scale = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
                     switch (tool.Id)
                     {
                         case "sharper":
@@ -799,7 +801,11 @@ internal static class EnhanceCopyService
                     target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
                 }
 
-                double clipSec = seconds > 0 ? Math.Clamp(seconds, 1, MaxVideoSeconds) : 0;
+                double clipSec = Math.Clamp(seconds > 0 ? seconds : MaxSeedVr2Seconds, 1, MaxSeedVr2Seconds);
+                if (seconds > MaxSeedVr2Seconds)
+                {
+                    status($"SeedVR2 3B is very slow, so only the first {MaxSeedVr2Seconds / 60:0} minutes are processed.");
+                }
                 List<string> args =
                 [
                     LowbeamPaths.SeedVr2Script,
@@ -1038,6 +1044,27 @@ internal static class EnhanceCopyService
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        SweepLongLived();
+    }
+
+    /// <summary>Tandem and SeedVR2 work folders legitimately run for hours, so only clear them after a full day.</summary>
+    private static void SweepLongLived()
+    {
+        try
+        {
+            foreach (string pattern in new[] { "lowbeam_pipe_*", "lowbeam_seedvr2_*" })
+            {
+                foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), pattern))
+                {
+                    if (DateTime.UtcNow - Directory.GetCreationTimeUtc(folder) > TimeSpan.FromHours(24))
+                    {
+                        RemoveFolder(folder);
+                    }
+                }
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private static void ReportPythonProgress(GpuJobContext ctx, Action<string> status, string label, string line)
@@ -1161,6 +1188,13 @@ internal static class EnhanceCopyService
         return stdout;
     }
 
+    private static async Task<bool> HasAudioStreamAsync(string ffprobe, string media, CancellationToken cancellation)
+    {
+        string text = await RunAsync(ffprobe, folder: null, cancellation, "-v", "error", "-select_streams", "a",
+            "-show_entries", "stream=codec_name", "-of", "csv=p=0", media).ConfigureAwait(false);
+        return !string.IsNullOrWhiteSpace(text);
+    }
+
     internal static readonly string[] CanonicalPipelineOrder =
         ["denoise", "darkir", "sharper", "seedvr2", "smoother", "voices", "mossformer"];
 
@@ -1199,6 +1233,25 @@ internal static class EnhanceCopyService
             throw new ArgumentException("Pick 1 or more fixes first.");
         }
 
+        // Silent videos cannot be voice-cleaned: drop those steps up front instead of failing at the very end.
+        if (ordered.Any(id => id is "voices" or "mossformer") && !await HasAudioStreamAsync(ffmpeg.FfprobePath, media, cancellation).ConfigureAwait(false))
+        {
+            ordered.RemoveAll(id => id is "voices" or "mossformer");
+            status("This video has no sound, so the voice-cleaning step was skipped.");
+            if (ordered.Count == 0)
+            {
+                throw new InvalidDataException("This video has no sound to clean.");
+            }
+        }
+
+        double cap = ordered.Contains("seedvr2") ? MaxSeedVr2Seconds : MaxVideoSeconds;
+        if (durationSeconds > cap)
+        {
+            status($"Long section: processing the first {cap / 60:0.#} minutes (the limit for these tools).");
+            durationSeconds = cap;
+            isWholeVideo = false;
+        }
+
         if (ordered.Count == 1)
         {
             string singleId = ordered[0];
@@ -1207,7 +1260,7 @@ internal static class EnhanceCopyService
                 double darkSec = Math.Clamp(Math.Round(durationSeconds), 1, DarkIrCopyService.MaxSeconds);
                 DarkIrResult dr = await new DarkIrCopyService().CreateAsync(
                     media, startSeconds, darkSec,
-                    TimeSpan.FromSeconds(Math.Max(0, startSeconds)).ToString("m\\:ss", CultureInfo.InvariantCulture),
+                    TimeSpan.FromSeconds(Math.Max(0, startSeconds)).ToString(startSeconds >= 3600 ? "h\\:mm\\:ss" : "m\\:ss", CultureInfo.InvariantCulture),
                     cancellation, useCloudGpu: useCloudGpu).ConfigureAwait(false);
                 return dr.OutputPath;
             }
@@ -1215,7 +1268,7 @@ internal static class EnhanceCopyService
             return await CreateAsync(singleTool, media, startSeconds, durationSeconds, ffmpeg, status, cancellation, useCloudGpu).ConfigureAwait(false);
         }
 
-        string pipeWork = Path.Combine(Path.GetTempPath(), "lowbeam_enh_pipe_" + Guid.NewGuid().ToString("N"));
+        string pipeWork = Path.Combine(Path.GetTempPath(), "lowbeam_pipe_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(pipeWork);
         try
         {
@@ -1227,14 +1280,14 @@ internal static class EnhanceCopyService
                 {
                     await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
                         "-hide_banner", "-loglevel", "error", "-y",
-                        "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                        "-i", media, "-t", durationSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?",
                         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", stage0).ConfigureAwait(false);
                 }
                 catch when (!cancellation.IsCancellationRequested)
                 {
                     await RunAsync(ffmpeg.FfmpegPath, folder: null, cancellation,
                         "-hide_banner", "-loglevel", "error", "-y",
-                        "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                        "-i", media, "-t", durationSeconds.ToString("0.###", CultureInfo.InvariantCulture), "-map", "0:v:0", "-map", "0:a:0?",
                         "-c:v", "libx264", "-crf", "15", "-preset", "veryfast", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", stage0).ConfigureAwait(false);
                 }

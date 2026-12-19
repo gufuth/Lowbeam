@@ -89,6 +89,7 @@ public partial class MainWindow
         if (_audioEnhanceScope == EnhanceScopeMode.MarkedRange) _audioEnhanceScope = EnhanceScopeMode.WholeVideo;
         ActionStatusText.Text = "Snippet cleared";
         if (ClipPanel.Visibility == Visibility.Visible) { UpdateClipUi(); }
+        PositionClipMarks();
         SyncEnhanceRangeUi();
     }
 
@@ -163,10 +164,13 @@ public partial class MainWindow
         string folder = Path.GetDirectoryName(media) ?? string.Empty;
         string stem = Path.GetFileNameWithoutExtension(media);
         string label = $"{ClipTime(range.Start)}-{ClipTime(range.End)}".Replace(':', '.');
-        string output = Path.Combine(folder, $"{stem} trim {label}.mp4");
+        bool audioOnly = MediaRegistry.IsAudio(media);
+        string outExt = audioOnly ? Path.GetExtension(media) : ".mp4";
+        if (string.IsNullOrEmpty(outExt)) { outExt = audioOnly ? ".m4a" : ".mp4"; }
+        string output = Path.Combine(folder, $"{stem} trim {label}{outExt}");
         for (int copy = 2; File.Exists(output); copy++)
         {
-            output = Path.Combine(folder, $"{stem} trim {label} ({copy}).mp4");
+            output = Path.Combine(folder, $"{stem} trim {label} ({copy}){outExt}");
         }
 
         _clipSavingNow = true;
@@ -180,7 +184,16 @@ public partial class MainWindow
                 Path.GetFileName(media),
                 async (ctx, ct) =>
                 {
-                    string[] args = exact
+                    string[] args = audioOnly
+                        ? [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
+                            "-i", media,
+                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
+                            "-vn", "-c:a", "copy",
+                            output
+                        ]
+                        : exact
                         ? [
                             "-hide_banner", "-loglevel", "error", "-stats", "-n",
                             "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
@@ -252,9 +265,22 @@ public partial class MainWindow
 
     private void ClipClose_Click(object sender, RoutedEventArgs e)
     {
-        ClipClear();
+        // Hide the trim strip but keep the I/O markers: the AI tools still use them.
         ClipPanel.Visibility = Visibility.Collapsed;
-        ClipMarks.Visibility = Visibility.Collapsed;
+        ApplyTransportHeight();
+        PositionClipMarks();
+    }
+
+    /// <summary>Bottom bar height: the normal 96 px, plus room for the trim strip when it is open.</summary>
+    internal double TransportRowHeight => 96 + (ClipPanel?.Visibility == Visibility.Visible ? 48 : 0);
+
+    private void ApplyTransportHeight()
+    {
+        if (TransportRow is null || _activeMode == AppMode.Pictures || _fullscreen)
+        {
+            return;
+        }
+        TransportRow.Height = new GridLength(TransportRowHeight);
     }
 
     private void EnsureClipHooks()
@@ -273,6 +299,7 @@ public partial class MainWindow
     {
         EnsureClipHooks();
         ClipPanel.Visibility = Visibility.Visible;
+        ApplyTransportHeight();
         ClipInText.Text = _clipIn is long i ? ClipTime(i) : "not set";
         ClipOutText.Text = _clipOut is long o ? ClipTime(o) : "not set";
         ClipHintText.Text = (_clipIn, _clipOut) switch

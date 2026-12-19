@@ -427,15 +427,22 @@
             <Setter Property="Foreground" Value="#C7C5C1" />
         </Style>
 
+        <Style x:Key="GoldCtaButton" TargetType="Button" BasedOn="{StaticResource SoftButton}">
+            <Setter Property="Background" Value="#E6BC6A" />
+            <Setter Property="BorderBrush" Value="#E6BC6A" />
+            <Setter Property="Foreground" Value="#0F1012" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+
         <Style x:Key="EnhanceToggleCard" TargetType="CheckBox">
             <Setter Property="Foreground" Value="#ECEFF4" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Margin" Value="0,0,0,4" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
-                        <Border x:Name="CardBorder" Background="#14171C" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <Border x:Name="CardBorder" Background="#14171C" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="9,6">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
@@ -2203,14 +2210,14 @@
                                         <TextBlock Text="CLEAN &amp; SAVE VOICE COPY" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
                                         <TextBlock x:Name="AudioRangeSummaryText" Text="Whole video" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
                                         <UniformGrid Rows="1" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" FontSize="11" Click="CutStart_Click" ToolTip="Mark Start (I) at current position">Start (I)</Button>
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" FontSize="11" Click="CutEnd_Click" ToolTip="Mark End (O) at current position">End (O)</Button>
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" FontSize="11" Click="ClipClearEnhance_Click" ToolTip="Clear Start/End markers">Clear</Button>
+                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="CutStart_Click" ToolTip="Mark Start (I) at current position">Start (I)</Button>
+                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="CutEnd_Click" ToolTip="Mark End (O) at current position">End (O)</Button>
+                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="ClipClearEnhance_Click" ToolTip="Clear Start/End markers">Clear</Button>
                                         </UniformGrid>
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <Button x:Name="AudioScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" FontSize="11" Click="AudioScope_Click">Whole video</Button>
-                                            <Button x:Name="AudioScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" FontSize="11" Click="AudioScope_Click">Marked</Button>
-                                            <Button x:Name="AudioScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" FontSize="11" Click="AudioScope_Click">10s test</Button>
+                                            <Button x:Name="AudioScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">Whole video</Button>
+                                            <Button x:Name="AudioScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">Marked</Button>
+                                            <Button x:Name="AudioScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">10s test</Button>
                                         </UniformGrid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Fast DeepFilterNet3 noise cleanup — preserves real speech faithfully without inventing words.">Remove background noise</Button></Grid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="MossFormer2 48 kHz de-reverb &amp; archival speech rescue — faithful cleanup without gibberish."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
@@ -2250,17 +2257,18 @@
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="MARK SECTION &amp; CUT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <TextBlock Text="Mark a section here, then pick ‘Marked’ in the AI cards below to work on just that part." Foreground="{StaticResource DimTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,6" />
                                         <TextBlock x:Name="CutSectionSummaryText" Text="No markers set — press I (start) and O (end) anytime" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap" />
                                         <UniformGrid Rows="1" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Mark Start (I)" Click="CutStart_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Content="Mark End (O)" Click="CutEnd_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Clear" Click="ClipClearEnhance_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Padding="2,0" Content="Mark Start (I)" Click="CutStart_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Padding="2,0" Content="Mark End (O)" Click="CutEnd_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Padding="2,0" Content="Clear" Click="ClipClearEnhance_Click" />
                                         </UniformGrid>
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="4,0,0,0" Content="Save Cut Clip" Click="CutGo_Click" />
                                         </UniformGrid>
-                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (Export Copy)" Click="RemoveDeadAir_Click" ToolTip="Trims long silent pauses (&gt;0.6s) into a new copy without touching the original." />
+                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (whole file, saves a copy)" Click="RemoveDeadAir_Click" ToolTip="Trims long silent pauses (&gt;0.6s) from the WHOLE file into a new copy. It ignores your I/O markers. The original is never touched." />
                                         <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" ToolTip="Re-encodes so the cut starts on the exact frame you marked." />
                                         <StackPanel Visibility="Collapsed">
                                             <Button x:Name="CutStartButton" Click="CutStart_Click" />
@@ -2276,9 +2284,9 @@
                                         <TextBlock Text="AI ENHANCE VIDEO" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
                                         <TextBlock x:Name="VideoRangeSummaryText" Text="Next 10s from current spot" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <Button x:Name="VideoScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="26" Margin="0,0,2,0" FontSize="11" Click="VideoScope_Click">10s preview</Button>
-                                            <Button x:Name="VideoScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="26" Margin="2,0,2,0" FontSize="11" Click="VideoScope_Click">Marked</Button>
-                                            <Button x:Name="VideoScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="26" Margin="2,0,0,0" FontSize="11" Click="VideoScope_Click">Whole video</Button>
+                                            <Button x:Name="VideoScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="26" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="VideoScope_Click">10s preview</Button>
+                                            <Button x:Name="VideoScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="26" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="VideoScope_Click">Marked</Button>
+                                            <Button x:Name="VideoScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="26" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="VideoScope_Click">Whole video</Button>
                                         </UniformGrid>
                                         <UniformGrid Rows="1" Visibility="Collapsed">
                                             <Button x:Name="PicLen10" Tag="10" Click="PicLen_Click">10s</Button>
@@ -2292,48 +2300,55 @@
                                             <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
                                         </UniformGrid>
                                         <StackPanel x:Name="EnhClipPanel">
+                                            <TextBlock Text="LIVE WHILE PLAYING (no new file)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
                                             <Grid Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <Button x:Name="CutRtxQuickBtn" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="PicRtx_Click" ToolTip="Sharpens low-res video LIVE while playing on your RTX 4070 SUPER — 0 seconds wait, whole video.">Live AI Upscale (RTX VSR): OFF</Button>
+                                                <Button x:Name="CutRtxQuickBtn" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="PicRtx_Click" ToolTip="Sharpens low-res video LIVE while playing on your RTX 4070 SUPER — 0 seconds wait, whole video.">Live RTX upscale: off</Button>
                                             </Grid>
-                                            <TextBlock Text="PICK 1 OR MORE FIXES TO RUN IN TANDEM" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                            <Border Height="1" Background="#262B33" Margin="0,0,0,8" />
+                                            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                                <TextBlock Text="SAVES A NEW COPY — PICK 1 OR MORE" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: runs every fix you tick, one after another, and saves ONE new copy next to your original (the original is never touched).&#x0a;Order: grain &#x2192; brighten &#x2192; upscale &#x2192; smooth motion &#x2192; voice cleanup, chosen for you.&#x0a;Scope: uses 10s preview, Marked section, or Whole video from above (max 10 min; Rescue is max 2 min).&#x0a;Tip: try a 10s preview first — the big tools can take a while.">
+                                                    <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Border>
+                                            </StackPanel>
                                             <CheckBox x:Name="EnhDenoiseCheck" Tag="denoise" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Removes heavy film grain cleanly across 5 frames using FastDVDnet without ghosting.">
                                                 <StackPanel>
-                                                    <TextBlock Text="Clean grain (FastDVDnet)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="5-frame denoiser — runs 1st so upscalers stay clean" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Clean up grain &amp; noise" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Removes film grain, runs first (FastDVDnet)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="EnhDarkIrCheck" Tag="darkir" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Brightens dark scenes locally using DarkIR AI.">
                                                 <StackPanel>
-                                                    <TextBlock Text="Brighten dark scenes (DarkIR)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="Recovers shadow detail in dim or night video" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Brighten dark scenes" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Brings out detail in night video (DarkIR)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="EnhSharperCheck" Tag="sharper" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="2x RealPLKSR no-ghost AI upscale on CUDA.">
                                                 <StackPanel>
-                                                    <TextBlock Text="Bigger &amp; sharper 2× (RealPLKSR)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="Fast, crisp upscale with no Topaz ghosting" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Bigger &amp; sharper (2×)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Fast and crisp, no ghosting (RealPLKSR)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="EnhSeedVr2Check" Tag="seedvr2" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="ByteDance SeedVR2 3B diffusion restorer — best for rescuing blurry, tiny, or compressed footage without ghosting (slow — best on 10s preview or marked section).">
                                                 <StackPanel>
-                                                    <TextBlock Text="Potato Video Rescue (SeedVR2 3B)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="Diffusion restorer for blurry or tiny clips (slow)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Rescue blurry, tiny video" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Slow, best quality, max 2 min (SeedVR2 3B)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="EnhSmootherCheck" Tag="smoother" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Doubles frame rate via RIFE v4.26.">
                                                 <StackPanel>
-                                                    <TextBlock Text="Smoother motion 2× FPS (RIFE)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="Doubles frame rate cleanly after upscaling" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Smoother motion" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Doubles the frame rate (RIFE)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
                                             <CheckBox x:Name="EnhCleanAudioCheck" Tag="voices" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Removes background hiss and hum into the same copy via DeepFilterNet3.">
                                                 <StackPanel>
-                                                    <TextBlock Text="Clean voice &amp; noise (DeepFilterNet3)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Text="Removes background hiss into the same copy" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Clean voice (no hiss)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Removes background hiss and hum (DeepFilterNet3)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <Button x:Name="EnhRunStackButton" Style="{StaticResource SoftButton}" Height="38" HorizontalAlignment="Stretch" BorderBrush="#E6BC6A" FontWeight="SemiBold" IsEnabled="False" Click="EnhRunStack_Click" Margin="0,2,0,4">
+                                            <Button x:Name="EnhRunStackButton" Style="{StaticResource GoldCtaButton}" Height="38" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhRunStack_Click" Margin="0,2,0,4">
                                                 <TextBlock x:Name="EnhRunStackButtonText" Text="Pick 1 or more fixes above" TextTrimming="CharacterEllipsis" />
                                             </Button>
                                             <TextBlock Text="Runs automatically in optimal order (Denoise → Brighten → Upscale → Smooth → Audio) into ONE copy." Foreground="{StaticResource DimTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />

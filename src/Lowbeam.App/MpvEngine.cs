@@ -548,14 +548,24 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         ApplyPictureShaders();
+        bool alreadyBigEnough = false;
         if (useRtx)
         {
             double videoHeight = Num("video-params/h") ?? 0;
             double screenHeight = Num("osd-dimensions/h") ?? 0;
-            double scale = videoHeight > 0 && screenHeight > 0
-                ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1.5, 4)
-                : 2;
-            _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format=nv12";
+            if (videoHeight > 0 && screenHeight > 0 && videoHeight >= screenHeight * 0.95)
+            {
+                // The picture is already as big as the screen; upscaling it further only wastes the GPU.
+                alreadyBigEnough = true;
+                _vsrFilter = null;
+            }
+            else
+            {
+                double scale = videoHeight > 0 && screenHeight > 0
+                    ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1.5, 4)
+                    : 2;
+                _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format=nv12";
+            }
         }
         else
         {
@@ -564,8 +574,12 @@ internal sealed class MpvEngine : IPlaybackEngine
 
         Set("vf", BuildVf());
 
-        RtxActive = useRtx && (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
-        if (useRtx && !RtxActive)
+        RtxActive = useRtx && !alreadyBigEnough && (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
+        if (alreadyBigEnough)
+        {
+            note = "This video is already as big as your screen, so RTX upscaling was skipped.";
+        }
+        else if (useRtx && !RtxActive)
         {
             note = "The graphics driver did not accept RTX Super Resolution for this video.";
         }

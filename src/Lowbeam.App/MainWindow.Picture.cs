@@ -160,11 +160,11 @@ public partial class MainWindow
         string? note = _engine.SetRtx(turnOn);
         _rtxOn = turnOn;
         bool active = _engine.RtxActive;
-        PicRtxButton.Content = turnOn ? (active ? "RTX sharper picture: on (not confirmed)" : "RTX sharper picture: waiting") : "RTX sharper picture: off";
+        PicRtxButton.Content = turnOn ? (active ? "Live RTX upscale: on (not confirmed)" : "Live RTX upscale: waiting") : "Live RTX upscale: off";
         PicRtxButton.Foreground = turnOn && active ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58)) : (System.Windows.Media.Brush)FindResource("TextBrush");
         if (CutRtxQuickBtn is not null)
         {
-            CutRtxQuickBtn.Content = turnOn ? "Live AI Upscale (RTX VSR): ON" : "Live AI Upscale (RTX VSR): OFF";
+            CutRtxQuickBtn.Content = turnOn ? "Live RTX upscale: on" : "Live RTX upscale: off";
             CutRtxQuickBtn.Foreground = turnOn && active ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58)) : (System.Windows.Media.Brush)FindResource("TextBrush");
         }
         PicRtxStatus.Text = note ?? (turnOn
@@ -329,13 +329,18 @@ public partial class MainWindow
         RefreshBrighterLamp();
     }
 
+    internal List<string>? _forcedStackIds;
+
+    /// <summary>Quick brighten from the shortcut / command palette: runs DarkIR alone and never touches the checkboxes.</summary>
     private void PicDarkIr_Click(object sender, RoutedEventArgs e)
     {
-        SelectWatchInspectorTab(InspectorTabCutAi);
-        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks)
+        if (_enhCancellation is not null)
         {
-            cb.IsChecked = cb == EnhDarkIrCheck;
+            ShowToast("Another AI job is running. Wait for it or cancel it first.", null);
+            return;
         }
+        _enhStackResult = null;
+        _forcedStackIds = ["darkir"];
         EnhRunStack_Click(EnhRunStackButton, new RoutedEventArgs());
     }
 }

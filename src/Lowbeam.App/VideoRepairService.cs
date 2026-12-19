@@ -270,9 +270,17 @@ internal static class VideoRepairService
                 afParts.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
             }
             string afChain = string.Join(',', afParts);
-            string vfChain = changeSpeed
-                ? $"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS"
-                : string.Empty;
+            List<string> vfParts = [];
+            if (changeSpeed)
+            {
+                vfParts.Add($"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS");
+            }
+            if (reencode)
+            {
+                // yuv420p needs even width and height; odd sizes (e.g. 161x120) otherwise fail.
+                vfParts.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+            }
+            string vfChain = string.Join(',', vfParts);
 
             ProcessStartInfo psi = new()
             {

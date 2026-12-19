@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Repair Corrupted Video"
         Width="560"
-        Height="610"
+        Height="690"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="#0F1012"
@@ -39,6 +39,32 @@
                                 <Setter TargetName="CardBorder" Property="BorderBrush" Value="#E6BC6A" />
                                 <Setter TargetName="OuterRing" Property="Stroke" Value="#E6BC6A" />
                                 <Setter TargetName="InnerDot" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="RepairCheck" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="#ECEFF4" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" Background="Transparent">
+                            <Border x:Name="Box" Width="16" Height="16" CornerRadius="4" Background="#0F1012" BorderBrush="#4B5563" BorderThickness="1.5" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <TextBlock x:Name="Tick" Text="✓" FontSize="11" FontWeight="Bold" Foreground="#0F1012" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </Border>
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#E6BC6A" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#E6BC6A" />
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -125,34 +151,34 @@
             <RadioButton x:Name="ModeRemuxRadio" GroupName="RepairMode" IsChecked="True" Style="{StaticResource RepairOptionCard}" Checked="RepairMode_Changed">
                 <StackPanel>
                     <TextBlock Text="Quick fix — freezes, skipping, or broken seeking" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" />
-                    <TextBlock Text="Takes ~2 seconds with zero quality loss. Leaves video &amp; audio untouched." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                    <TextBlock Text="Takes ~2 seconds with zero quality loss. Leaves video &amp; audio untouched." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </RadioButton>
 
             <RadioButton x:Name="ModeRepaceRadio" GroupName="RepairMode" Style="{StaticResource RepairOptionCard}" Checked="RepairMode_Changed">
                 <StackPanel>
                     <TextBlock Text="Rebuild sound &amp; sync — broken/missing audio or out-of-sync" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" />
-                    <TextBlock Text="Converts unusual audio (like TrueHD/AC3) to clean AAC and re-syncs frames." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                    <TextBlock Text="Swaps odd sound formats for a standard one that plays everywhere, and lines picture and sound back up." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </RadioButton>
 
             <RadioButton x:Name="ModeSpeedRadio" GroupName="RepairMode" Style="{StaticResource RepairOptionCard}" Checked="RepairMode_Changed">
                 <StackPanel>
                     <TextBlock Text="Fix wrong playback speed — plays super fast-forward or slow-mo" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" />
-                    <TextBlock Text="Re-times the video &amp; audio speed back to normal." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                    <TextBlock Text="Re-times the video &amp; audio speed back to normal." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </RadioButton>
 
             <RadioButton x:Name="ModeUntruncRadio" GroupName="RepairMode" Style="{StaticResource RepairOptionCard}" Margin="0" Checked="RepairMode_Changed">
                 <StackPanel>
                     <TextBlock Text="Rescue unplayable file — won't open or cut off mid-recording" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" />
-                    <TextBlock Text="Rebuilds a missing MP4/MOV header using one healthy clip from the same camera." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                    <TextBlock Text="Rebuilds the file's missing “table of contents” using one healthy clip from the same camera." FontSize="10.5" Foreground="#9CA3AF" Margin="0,2,0,0" TextWrapping="Wrap" />
                 </StackPanel>
             </RadioButton>
         </StackPanel>
 
         <StackPanel Grid.Row="4" Margin="0,2,0,8">
-            <CheckBox x:Name="BoostQuietAudioCheck" Content="Boost very quiet audio (loudness normalize)" Foreground="#ECEFF4" FontSize="11.5" Margin="0,0,0,6" Visibility="Collapsed" />
+            <CheckBox x:Name="BoostQuietAudioCheck" Style="{StaticResource RepairCheck}" Content="Make very quiet sound louder" Foreground="#ECEFF4" FontSize="11.5" Margin="0,0,0,6" Visibility="Collapsed" />
 
             <Grid x:Name="SpeedPanel" Visibility="Collapsed" Margin="0,0,0,6">
                 <Grid.ColumnDefinitions>
@@ -161,11 +187,11 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="Playback speed fix:" Foreground="#9CA3AF" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <ComboBox x:Name="SpeedFactorCombo" Grid.Column="1" SelectedIndex="1">
-                    <ComboBoxItem Content="Slow down 4× (0.25× speed)" Tag="0.25" />
-                    <ComboBoxItem Content="Slow down 2× (0.5× speed)" Tag="0.5" />
-                    <ComboBoxItem Content="Slow down 1.5× (0.67× speed)" Tag="0.67" />
+                    <ComboBoxItem Content="Slow down a lot (4× slower)" Tag="0.25" />
+                    <ComboBoxItem Content="Slow down (2× slower)" Tag="0.5" />
+                    <ComboBoxItem Content="Slow down a little (1.5× slower)" Tag="0.67" />
                     <ComboBoxItem Content="Match video to audio length (Auto)" Tag="auto" />
-                    <ComboBoxItem Content="Speed up 2× (2.0× speed)" Tag="2.0" />
+                    <ComboBoxItem Content="Speed up (2× faster)" Tag="2.0" />
                 </ComboBox>
             </Grid>
 

@@ -134,7 +134,7 @@ public partial class MainWindow
 
         if (!_fullscreen && !_focusMode)
         {
-            TransportRow.Height = mode == AppMode.Pictures ? new GridLength(0) : new GridLength(96);
+            TransportRow.Height = mode == AppMode.Pictures ? new GridLength(0) : new GridLength(TransportRowHeight);
         }
 
         UpdateVideoStageVisibility();

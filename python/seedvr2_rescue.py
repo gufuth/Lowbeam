@@ -38,6 +38,32 @@ def _probe_short_side(input_path: str) -> int:
     return 480
 
 
+def _run_with_progress(cmd, cwd, env):
+    """Run SeedVR2 and turn its 'Encoding/Upscaling/Decoding batch n/m' lines into PROGRESS 15..88."""
+    import re
+    pat = re.compile(r"(Encoding|Upscaling|Decoding) batch (\d+)/(\d+)")
+    bands = {"Encoding": (15, 35), "Upscaling": (35, 70), "Decoding": (70, 88)}
+    env = dict(env)
+    env["PYTHONIOENCODING"] = "utf-8"
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=None,
+                            text=True, encoding="utf-8", errors="replace")
+    last = -1
+    try:
+        for line in proc.stdout:
+            m = pat.search(line)
+            if m:
+                lo, hi = bands[m.group(1)]
+                total = max(1, int(m.group(3)))
+                pct = int(lo + (hi - lo) * min(1.0, int(m.group(2)) / total))
+                if pct != last:
+                    last = pct
+                    print(f"PROGRESS {pct}", flush=True)
+        return proc.wait()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -66,7 +92,7 @@ def main() -> int:
         env["PATH"] = ffmpeg_dir + os.pathsep + env.get("PATH", "")
 
     print("PROGRESS 5", flush=True)
-    with tempfile.TemporaryDirectory(prefix="lowbeam_enh_seedvr2_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="lowbeam_seedvr2_") as tmp:
         clip_in = os.path.join(tmp, "clip_in.mp4")
         raw_out = os.path.join(tmp, "seedvr2_out.mp4")
 
@@ -77,7 +103,7 @@ def main() -> int:
         if args.seconds > 0:
             cut_cmd += ["-t", f"{args.seconds:.3f}"]
         cut_cmd += [
-            "-map", "0:v:0", "-map", "0:a:0?",
+            "-map", "0:v:0", "-map", "0:a:0?", "-fps_mode", "cfr",
             "-c:v", "libx264", "-crf", "16", "-preset", "fast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip_in,
         ]
@@ -104,9 +130,9 @@ def main() -> int:
             "--vae_encode_tiled",
             "--vae_decode_tiled",
         ]
-        res = subprocess.run(cmd, cwd=repo_dir, env=env)
-        if res.returncode != 0 or not os.path.isfile(raw_out):
-            return res.returncode or 1
+        res = _run_with_progress(cmd, repo_dir, env)
+        if res != 0 or not os.path.isfile(raw_out):
+            return res or 1
 
         print("PROGRESS 90", flush=True)
         os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)

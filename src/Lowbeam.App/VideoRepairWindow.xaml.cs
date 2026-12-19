@@ -17,6 +17,7 @@ public partial class VideoRepairWindow : Window
     public VideoRepairWindow(string? initialMediaPath = null)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => UseDarkTitleBar();
         if (!string.IsNullOrWhiteSpace(initialMediaPath) && File.Exists(initialMediaPath))
         {
             CorruptPathBox.Text = initialMediaPath;
@@ -26,6 +27,23 @@ public partial class VideoRepairWindow : Window
     }
 
     private void RepairMode_Changed(object sender, RoutedEventArgs e) => UpdateOptionPanels();
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Matches the title bar to the dark app (Windows 10 20H1+ / Windows 11); harmless elsewhere.</summary>
+    private void UseDarkTitleBar()
+    {
+        try
+        {
+            IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+            int on = 1;
+            _ = DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int));
+        }
+        catch
+        {
+        }
+    }
 
     private void UpdateOptionPanels()
     {
@@ -73,6 +91,10 @@ public partial class VideoRepairWindow : Window
             _lastDiagnosisPath = path;
             DiagnosisTitleText.Text = $"Quick check: {diag.Summary}";
             DiagnosisDetailText.Text = diag.RecommendationReason;
+            if (_cts is not null)
+            {
+                return; // a repair is already running; never flip the chosen mode underneath it
+            }
 
             switch (diag.RecommendedMode)
             {
@@ -193,6 +215,7 @@ public partial class VideoRepairWindow : Window
             return;
         }
 
+        _diagCts?.Cancel();
         _cts = new CancellationTokenSource();
         RunRepairBtn.Content = "Cancel";
         RepairProgress.Visibility = Visibility.Visible;
@@ -212,6 +235,12 @@ public partial class VideoRepairWindow : Window
                 _lastDiagnosis = freshDiag;
                 _lastDiagnosisPath = corruptPath;
                 speedFactor = freshDiag.SuggestedSpeedFactor;
+            }
+
+            if (isAutoSpeed && Math.Abs(speedFactor - 1.0) <= 0.02)
+            {
+                RepairStatusText.Text = "Video and audio are already the same length, so there is no speed problem to fix.";
+                return;
             }
 
             string outPath = useUntrunc
