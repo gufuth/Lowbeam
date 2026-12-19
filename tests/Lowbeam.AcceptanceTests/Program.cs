@@ -3892,6 +3892,17 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         {
             Require(xamlNow.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing {needle}");
         }
+
+        // Run.Text bindings are TwoWay by default and crash on read-only properties (the transcript crash).
+        foreach (string xamlFile in Directory.GetFiles(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App"), "*.xaml"))
+        {
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
+                File.ReadAllText(xamlFile), "<Run\\s+Text=\"\\{Binding[^}]*\\}\""))
+            {
+                Require(m.Value.Contains("Mode=OneWay", StringComparison.Ordinal),
+                    $"{Path.GetFileName(xamlFile)}: Run Text binding must be OneWay: {m.Value}");
+            }
+        }
     }
 
     private static void RunFfmpegForTest(string ffmpegPath, params string[] args)

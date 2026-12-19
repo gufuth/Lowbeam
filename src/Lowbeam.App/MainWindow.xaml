@@ -1550,8 +1550,8 @@
                                                         <TextBlock Text="{Binding TimeText}" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" VerticalAlignment="Top" />
                                                         <StackPanel Grid.Column="1">
                                                             <TextBlock Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap">
-                                                                <Run Text="{Binding SpeakerBadge}" Foreground="#5EA8DC" FontWeight="SemiBold" />
-                                                                <Run Text="{Binding Text}" />
+                                                                <Run Text="{Binding SpeakerBadge, Mode=OneWay}" Foreground="#5EA8DC" FontWeight="SemiBold" />
+                                                                <Run Text="{Binding Text, Mode=OneWay}" />
                                                             </TextBlock>
                                                             <TextBlock Text="{Binding SecondaryText}" Foreground="#B8A89A" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0">
                                                                 <TextBlock.Style>
