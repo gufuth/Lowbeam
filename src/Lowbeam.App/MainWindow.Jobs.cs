@@ -98,12 +98,55 @@ public partial class MainWindow
                     row.State = item.State;
                     row.Status = item.Status;
                     row.ResultPath = item.ResultPath;
+                    SyncActiveInlineProgress(item);
                     RefreshJobsTray();
                 }
             });
 
         GpuJobCoordinator.Shared.BusyChanged += busy =>
             Dispatcher.BeginInvoke(() => HeavyJob(busy));
+    }
+
+    private void SyncActiveInlineProgress(GpuJobItem item)
+    {
+        if (item.State is not ("working" or "queued"))
+        {
+            return;
+        }
+        bool hasPct = item.ProgressPercent is >= 1 and <= 100;
+        double pct = item.ProgressPercent ?? 0;
+        string line = item.Status;
+
+        if (EnhProgress is not null && EnhProgress.Visibility == Visibility.Visible)
+        {
+            EnhProgress.IsIndeterminate = !hasPct;
+            if (hasPct) EnhProgress.Value = pct;
+            if (EnhStatus is not null && !string.IsNullOrWhiteSpace(line)) EnhStatus.Text = line;
+        }
+        if (AudioEnhProgress is not null && AudioEnhProgress.Visibility == Visibility.Visible)
+        {
+            AudioEnhProgress.IsIndeterminate = !hasPct;
+            if (hasPct) AudioEnhProgress.Value = pct;
+            if (AudioEnhStatus is not null && !string.IsNullOrWhiteSpace(line)) AudioEnhStatus.Text = line;
+        }
+        if (PictureAiProgressPanel is not null && PictureAiProgressPanel.Visibility == Visibility.Visible)
+        {
+            if (PictureAiProgressBar is not null)
+            {
+                PictureAiProgressBar.IsIndeterminate = !hasPct;
+                if (hasPct) PictureAiProgressBar.Value = pct;
+            }
+            if (PictureAiProgressText is not null && !string.IsNullOrWhiteSpace(line)) PictureAiProgressText.Text = line;
+        }
+        if (SoundEnhanceProgressPanel is not null && SoundEnhanceProgressPanel.Visibility == Visibility.Visible)
+        {
+            if (SoundEnhanceProgressBar is not null)
+            {
+                SoundEnhanceProgressBar.IsIndeterminate = !hasPct;
+                if (hasPct) SoundEnhanceProgressBar.Value = pct;
+            }
+            if (SoundEnhanceProgressText is not null && !string.IsNullOrWhiteSpace(line)) SoundEnhanceProgressText.Text = line;
+        }
     }
 
     private void RefreshJobsTray()

@@ -142,20 +142,21 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("sub-font-size", "42"), ("sub-color", "#F4E9D8"), ("sub-border-size", "2"),
             ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
             ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no"),
-            ("hr-seek", "yes"), ("hr-seek-framedrop", "yes"),
+            ("hr-seek", "yes"), ("hr-seek-framedrop", "yes"), ("hr-seek-demuxer-offset", "1.5"),
             ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "75MiB"),
             ("tone-mapping", "st2094-10"), ("hdr-compute-peak", "yes"),
-            ("allow-delayed-peak-detect", "no"), ("hdr-peak-decay-rate", "200")
+            ("allow-delayed-peak-detect", "no"), ("hdr-peak-decay-rate", "200"),
+            ("sub-hdr-peak", "200"), ("image-subs-hdr-peak", "200"),
+            ("interpolation", "no")
         ];
         List<string> problems = [];
-        if (GpuPicker.IsRemoteSession)
+        mpv_set_option_string(_h, "video-sync", "audio");
+        if (!GpuPicker.IsRemoteSession)
         {
-            mpv_set_option_string(_h, "video-sync", "audio");
-        }
-        else
-        {
-            mpv_set_option_string(_h, "video-sync", "display-resample");
             mpv_set_option_string(_h, "d3d11-sync-interval", "1");
+            mpv_set_option_string(_h, "d3d11-output-format", "rgb10_a2");
+            mpv_set_option_string(_h, "d3d11-flip", "yes");
+            mpv_set_option_string(_h, "swapchain-depth", "1");
         }
 
         string? gpuName = GpuPicker.PickName();
@@ -282,6 +283,10 @@ internal sealed class MpvEngine : IPlaybackEngine
                     }
 
                     break;
+                case 21: // PLAYBACK_RESTART
+                    Interlocked.Increment(ref _playbackRestartGen);
+                    PlaybackRestarted?.Invoke();
+                    break;
                 case 7: // END_FILE: data -> { int reason; int error }
                     nint data = Marshal.ReadIntPtr(ev, 16);
                     if (_started && MatchesExpectedPath())
@@ -363,15 +368,27 @@ internal sealed class MpvEngine : IPlaybackEngine
             _voiceChannelDelayUntilMs = 0;
             _artPath = null;
             _lastManagedSubtitlePath = null;
-            // Clear any previous file's stem filter graph, track overrides, and external files before loading the next file.
+            // Clear any previous file's stem filter graph, compare overlay, track overrides, and external files before loading the next file.
+            _compareRestoredPath = null;
+            _compareTrackId = 0;
+            _compareHoldingOriginal = false;
+            _compareSplitActive = false;
+            _compareSplitShaderPath = null;
             Set("lavfi-complex", string.Empty);
+            Set("vid", "auto");
             Set("aid", "auto");
             Set("sid", "auto");
             Set("audio-files", string.Empty);
             Set("sub-files", string.Empty);
             Set("sub-visibility", "yes");
             Set("pause", "no");
-            ApplyVoiceBoost();
+            if (_hwNow != DefaultHwdec)
+            {
+                Set("hwdec", DefaultHwdec);
+                _hwNow = DefaultHwdec;
+            }
+            ApplyPictureShaders();
+            ApplyAudioFilters();
             int rc = perFile.Count > 0
                 ? Command("loadfile", mediaPath, "replace", "-1", string.Join(',', perFile))
                 : Command("loadfile", mediaPath, "replace");
@@ -518,6 +535,10 @@ internal sealed class MpvEngine : IPlaybackEngine
                 paths.Add(upShader.Replace('\\', '/'));
             }
         }
+        if (_compareSplitActive && !string.IsNullOrEmpty(_compareSplitShaderPath) && System.IO.File.Exists(_compareSplitShaderPath))
+        {
+            paths.Add(_compareSplitShaderPath.Replace('\\', '/'));
+        }
         if (paths.Count == 0)
         {
             Set("glsl-shaders", string.Empty);
@@ -587,43 +608,253 @@ internal sealed class MpvEngine : IPlaybackEngine
         return note;
     }
 
-    private void ApplyVoiceBoost()
+    private long _playbackRestartGen;
+    private bool _nightMode;
+    private double _playbackRate = 1.0;
+    private bool _rubberbandProbed;
+    private bool _rubberbandSupported;
+    private string? _compareRestoredPath;
+    private bool _compareHoldingOriginal;
+    private bool _compareSplitActive;
+    private double _compareSplitX = 0.5;
+    private string? _compareSplitShaderPath;
+
+    internal long PlaybackRestartGeneration => Volatile.Read(ref _playbackRestartGen);
+    internal event Action? PlaybackRestarted;
+    public bool HasCompareTrack => _compareRestoredPath is not null;
+    public bool CompareSplitActive => _compareSplitActive;
+
+    public bool NightMode
+    {
+        get => _nightMode;
+        set
+        {
+            if (_nightMode == value) return;
+            _nightMode = value;
+            ApplyAudioFilters();
+        }
+    }
+
+    internal static string BuildAfString(
+        double playbackRate,
+        bool rubberbandSupported,
+        bool voiceBoost,
+        double voiceAmount,
+        bool voiceSurround,
+        bool nightMode,
+        bool noiseReduction,
+        bool autoLevelVolume)
+    {
+        List<string> chain = [];
+        if (Math.Abs(playbackRate - 1.0) > 0.01)
+        {
+            string pitch = playbackRate is >= 0.85 and <= 1.2
+                ? "@pitch:scaletempo"
+                : playbackRate > 2.2 && rubberbandSupported
+                    ? "@pitch:rubberband"
+                    : "@pitch:scaletempo2";
+            chain.Add(pitch);
+        }
+
+        double k = voiceAmount / 100.0;
+        double nr = Math.Clamp(5 + 8 * k, 5, 13);
+        string centre = voiceSurround
+            ? "pan=stereo|FL=1.0*c2+0.22*c0+0.1*c4|FR=1.0*c2+0.22*c1+0.1*c5,"
+            : string.Empty;
+
+        string? lavfi = null;
+        if (voiceBoost)
+        {
+            double effectiveNr = noiseReduction ? Math.Max(nr, 12) : nr;
+            string nf = noiseReduction ? "-35" : "-40";
+            string leveler = nightMode
+                ? "speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1"
+                : "dynaudnorm=f=250:g=21:p=0.9:m=25:s=8";
+            lavfi = $"{centre}highpass=f=90,{leveler},afftdn=nr={F(effectiveNr)}:nf={nf}:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95";
+        }
+        else if (nightMode)
+        {
+            string nrPart = noiseReduction ? "afftdn=nr=12:nf=-35:tn=1," : string.Empty;
+            lavfi = $"highpass=f=85,{nrPart}acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=1:link=maximum,speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1";
+        }
+        else if (autoLevelVolume && noiseReduction)
+        {
+            lavfi = "highpass=f=85,afftdn=nr=12:nf=-35:tn=1,dynaudnorm=f=150:g=15:p=0.9:m=4:r=0.45:n=1,alimiter=limit=0.95";
+        }
+        else if (noiseReduction)
+        {
+            lavfi = "highpass=f=85,afftdn=nr=12:nf=-35:tn=1";
+        }
+        else if (autoLevelVolume)
+        {
+            lavfi = "highpass=f=85,dynaudnorm=f=150:g=15:p=0.9:m=4:r=0.45:n=1,alimiter=limit=0.95";
+        }
+
+        if (!string.IsNullOrEmpty(lavfi))
+        {
+            chain.Add($"lavfi=[{lavfi}]");
+        }
+        return string.Join(',', chain);
+    }
+
+    private void ApplyVoiceBoost() => ApplyAudioFilters();
+
+    private void ApplyAudioFilters()
     {
         if (_h == nint.Zero)
         {
             return;
         }
 
-        // Dialogue first: in a film the talking sits in the centre speaker, so on 5.1 the centre is
-        // lifted over the music and effects speakers. Then cut rumble, take out only a little steady hiss
-        // (heavy hiss removal made voices watery), lift the speech range, and level loud and quiet
-        // speech with a gentle compressor. No gate: gates chop the soft ends of words.
-        double k = _voiceAmount / 100.0;
-        double nr = Math.Clamp(5 + 8 * k, 5, 13);
-        string centre = _voiceSurround
-            ? "pan=stereo|FL=1.0*c2+0.22*c0+0.1*c4|FR=1.0*c2+0.22*c1+0.1*c5,"
-            : string.Empty;
-        if (_voiceBoost)
+        if (_playbackRate > 2.2 && !_rubberbandProbed)
         {
-            double effectiveNr = _noiseReduction ? Math.Max(nr, 12) : nr;
-            string nf = _noiseReduction ? "-35" : "-40";
-            Set("af", $"lavfi=[{centre}highpass=f=90,dynaudnorm=f=250:g=21:p=0.9:m=25:s=8,afftdn=nr={F(effectiveNr)}:nf={nf}:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95]");
+            _rubberbandProbed = true;
+            int rc;
+            lock (_gate)
+            {
+                rc = _h != nint.Zero ? mpv_set_property_string(_h, "af", "@pitch:rubberband") : -1;
+            }
+            _rubberbandSupported = rc >= 0;
         }
-        else if (_autoLevelVolume && _noiseReduction)
+
+        string af = BuildAfString(
+            _playbackRate, _rubberbandSupported,
+            _voiceBoost, _voiceAmount, _voiceSurround,
+            _nightMode, _noiseReduction, _autoLevelVolume);
+        Set("af", af);
+    }
+
+    internal static string BuildSplitWipeGlsl(double splitX)
+    {
+        string sx = Math.Clamp(splitX, 0.02, 0.98).ToString("0.####", Inv);
+        return
+            "//!HOOK MAIN\n" +
+            "//!DESC Lowbeam 60fps Before/After Split Wipe\n" +
+            "//!BIND HOOKED\n" +
+            "//!WIDTH HOOKED.w 2 /\n" +
+            "//!HEIGHT HOOKED.h\n" +
+            "vec4 hook() {\n" +
+            "    float x = HOOKED_pos.x;\n" +
+            $"    float sx = {sx};\n" +
+            "    if (abs(x - sx) < 0.002) {\n" +
+            "        return vec4(0.902, 0.737, 0.416, 1.0);\n" +
+            "    }\n" +
+            "    vec2 uv = x < sx ? vec2(x * 0.5, HOOKED_pos.y) : vec2(0.5 + x * 0.5, HOOKED_pos.y);\n" +
+            "    return HOOKED_tex(uv);\n" +
+            "}\n";
+    }
+
+    private int _compareTrackId;
+
+    private int FindLatestVideoTrackId()
+    {
+        int count = (int)Math.Max(0, Num("track-list/count") ?? 0);
+        int maxId = 0;
+        for (int i = 0; i < count; i++)
         {
-            Set("af", "lavfi=[highpass=f=85,afftdn=nr=12:nf=-35:tn=1,dynaudnorm=f=150:g=15:p=0.9:m=20:s=6,alimiter=limit=0.95]");
+            if (Str($"track-list/{i}/type") == "video")
+            {
+                int id = (int)(Num($"track-list/{i}/id") ?? 0);
+                if (id > maxId) maxId = id;
+            }
         }
-        else if (_noiseReduction)
+        return maxId > 1 ? maxId : 2;
+    }
+
+    public bool AttachCompareVideo(string restoredPath)
+    {
+        if (!HasMedia || string.IsNullOrWhiteSpace(restoredPath) || !System.IO.File.Exists(restoredPath))
         {
-            Set("af", "lavfi=[highpass=f=85,afftdn=nr=12:nf=-35:tn=1]");
+            return false;
         }
-        else if (_autoLevelVolume)
+        ClearCompareVideo();
+        int rc = Command("video-add", restoredPath, "auto");
+        if (rc < 0)
         {
-            Set("af", "lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=20:s=6,alimiter=limit=0.95]");
+            return false;
         }
-        else
+        _compareTrackId = FindLatestVideoTrackId();
+        _compareRestoredPath = restoredPath;
+        _compareHoldingOriginal = false;
+        Set("vid", _compareTrackId.ToString(Inv));
+        return true;
+    }
+
+    public void SetCompareHoldOriginal(bool showOriginal)
+    {
+        if (_compareRestoredPath is null || _compareSplitActive || _compareHoldingOriginal == showOriginal)
         {
-            Set("af", string.Empty);
+            return;
+        }
+        _compareHoldingOriginal = showOriginal;
+        Set("vid", showOriginal ? "1" : (_compareTrackId > 1 ? _compareTrackId : 2).ToString(Inv));
+    }
+
+    public bool SetCompareSplitWipe(bool enable, double splitX = 0.5)
+    {
+        if (!HasMedia || _compareRestoredPath is null)
+        {
+            return false;
+        }
+        int cmpId = _compareTrackId > 1 ? _compareTrackId : 2;
+        if (!enable)
+        {
+            if (!_compareSplitActive) return true;
+            _compareSplitActive = false;
+            Set("lavfi-complex", string.Empty);
+            Set("vid", _compareHoldingOriginal ? "1" : cmpId.ToString(Inv));
+            if (_hwNow != DefaultHwdec)
+            {
+                Set("hwdec", DefaultHwdec);
+                _hwNow = DefaultHwdec;
+            }
+            ApplyPictureShaders();
+            return true;
+        }
+
+        _compareSplitX = Math.Clamp(splitX, 0.02, 0.98);
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lowbeam_shaders");
+        System.IO.Directory.CreateDirectory(dir);
+        _compareSplitShaderPath = System.IO.Path.Combine(dir, "lb_split_wipe.glsl");
+        System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
+
+        if (_hwNow != "d3d11va-copy")
+        {
+            Set("hwdec", "d3d11va-copy");
+            _hwNow = "d3d11va-copy";
+        }
+        _compareSplitActive = true;
+        Set("vid", "no");
+        Set("lavfi-complex", $"[vid1]setsar=1,format=yuv420p[a];[vid{cmpId}]setsar=1,format=yuv420p[b];[a][b]scale2ref[v1][v2];[v1][v2]hstack=inputs=2[vo]");
+        ApplyPictureShaders();
+        return true;
+    }
+
+    public void UpdateCompareSplitPosition(double splitX)
+    {
+        if (!_compareSplitActive || string.IsNullOrEmpty(_compareSplitShaderPath)) return;
+        _compareSplitX = Math.Clamp(splitX, 0.02, 0.98);
+        System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
+        ApplyPictureShaders();
+    }
+
+    public void ClearCompareVideo()
+    {
+        if (_compareSplitActive)
+        {
+            SetCompareSplitWipe(false);
+        }
+        if (_compareRestoredPath is not null)
+        {
+            int oldId = _compareTrackId;
+            _compareRestoredPath = null;
+            _compareTrackId = 0;
+            _compareHoldingOriginal = false;
+            Set("vid", "1");
+            if (oldId > 1)
+            {
+                Command("video-remove", oldId.ToString(Inv));
+            }
         }
     }
 
@@ -787,7 +1018,9 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         if (_h != nint.Zero)
         {
-            Set("speed", rate.ToString("0.###", Inv));
+            _playbackRate = Math.Clamp(rate, 0.25, 4.0);
+            Set("speed", _playbackRate.ToString("0.###", Inv));
+            ApplyAudioFilters();
         }
     }
 
@@ -1048,6 +1281,10 @@ internal sealed class MpvEngine : IPlaybackEngine
             return;
         }
 
+        if (_compareSplitActive)
+        {
+            SetCompareSplitWipe(false);
+        }
         Set("lavfi-complex", string.Empty);
         if (voiceOn && musicOn)
         {

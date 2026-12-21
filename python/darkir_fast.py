@@ -16,8 +16,9 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
 TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
-DARKIR_DIR = os.path.join(TOOLS_ROOT, "DarkIR")
+DARKIR_DIR = os.path.join(LOCAL_COMP, "DarkIR") if os.path.isfile(os.path.join(LOCAL_COMP, "DarkIR", "models", "DarkIR_384.pt")) else os.path.join(TOOLS_ROOT, "DarkIR")
 WEIGHT = os.path.join(DARKIR_DIR, "models", "DarkIR_384.pt")
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
@@ -138,6 +139,15 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
         model = load_model(pg_dir)
         torch.backends.cudnn.benchmark = True
 
+        import shutil
+        from _video_pipe import read_exact
+
+        part_out = out + ".part.mp4"
+        if os.path.exists(part_out):
+            try:
+                os.remove(part_out)
+            except OSError:
+                pass
         dec_cmd = [
             FFMPEG, "-hide_banner", "-loglevel", "error",
             "-i", inp, "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
@@ -147,7 +157,8 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
             FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", fps, "-i", "pipe:0",
             "-i", inp, "-map", "0:v:0", "-map", "1:a?",
-            *vcodec, "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out,
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            *vcodec, "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", part_out,
         ]
 
         dec = subprocess.Popen(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -176,10 +187,12 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
         count = 0
         t0 = time.perf_counter()
 
+        retry_cpu = False
+        pipe_exc: BaseException | None = None
         try:
             with torch.inference_mode():
                 while True:
-                    raw = dec.stdout.read(frame_bytes)
+                    raw = read_exact(dec.stdout, frame_bytes)
                     if not raw or len(raw) < frame_bytes:
                         break
                     arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
@@ -204,24 +217,70 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
                     if count % 15 == 0 or count == total_frames:
                         pct = min(98, int(count / max(1, total_frames) * 95) + 2)
                         print(f"PROGRESS {pct}", flush=True)
+        except BaseException as exc:
+            pipe_exc = exc
         finally:
             if dec.stdout:
-                dec.stdout.close()
+                try:
+                    dec.stdout.close()
+                except Exception:
+                    pass
             if enc.stdin:
-                enc.stdin.close()
+                try:
+                    enc.stdin.close()
+                except Exception:
+                    pass
+            if pipe_exc is not None:
+                for p in (dec, enc):
+                    if p.poll() is None:
+                        try:
+                            p.kill()
+                        except Exception:
+                            pass
             dec_rc = dec.wait()
             enc_rc = enc.wait()
             dec_err_thread.join(timeout=5)
             enc_err_thread.join(timeout=5)
+            del model
+            torch.cuda.empty_cache()
+
+        if use_nvenc and enc_rc != 0 and (pipe_exc is None or isinstance(pipe_exc, (BrokenPipeError, OSError))):
+            if os.path.exists(part_out):
+                try:
+                    os.remove(part_out)
+                except OSError:
+                    pass
+            retry_cpu = True
+        else:
+            if pipe_exc is not None:
+                if os.path.exists(part_out):
+                    try:
+                        os.remove(part_out)
+                    except OSError:
+                        pass
+                raise pipe_exc
             if dec_rc != 0:
+                if os.path.exists(part_out):
+                    try:
+                        os.remove(part_out)
+                    except OSError:
+                        pass
                 raise RuntimeError(f"ffmpeg decode rc={dec_rc}: {b''.join(dec_err_chunks).decode(errors='replace')}")
             if enc_rc != 0:
+                if os.path.exists(part_out):
+                    try:
+                        os.remove(part_out)
+                    except OSError:
+                        pass
                 err_msg = b"".join(enc_err_chunks).decode(errors="replace")
-                if use_nvenc:
-                    print("NVENC_FALLBACK=libx264", flush=True)
-                    run_pipe(inp, out, use_nvenc=False)
-                    return
                 raise RuntimeError(f"ffmpeg encode rc={enc_rc}: {err_msg}")
+
+        if retry_cpu:
+            print("NVENC_FALLBACK=libx264", flush=True)
+            run_pipe(inp, out, use_nvenc=False)
+            return
+
+        shutil.move(part_out, out)
 
         elapsed = max(0.001, time.perf_counter() - t0)
         peak_mb = torch.cuda.max_memory_allocated() / (1024 * 1024)
@@ -231,9 +290,46 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
         torch.cuda.empty_cache()
 
 
+def run_image(inp: str, out: str) -> None:
+    import cv2
+    device = torch.device("cuda")
+    model = None
+    with tempfile.TemporaryDirectory(prefix="lowbeam_darkir_img_") as pg_dir:
+        try:
+            model = load_model(pg_dir)
+            bgr = cv2.imread(inp, cv2.IMREAD_COLOR)
+            if bgr is None:
+                raise RuntimeError(f"Could not read image: {inp}")
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            t = torch.from_numpy(rgb).to(device).permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
+            with torch.inference_mode():
+                out_t = infer_frame(model, t, use_bf16=True)
+                mean_val = float(out_t.mean().item())
+                if not np.isfinite(mean_val) or mean_val < 0.01:
+                    out_t = infer_frame(model, t, use_bf16=False)
+                bp_lo = compute_gpu_black_point(out_t)
+                if bp_lo and bp_lo > 0.0:
+                    out_t = (out_t - bp_lo) / (1.0 - bp_lo)
+                out_u8 = (torch.clamp(out_t, 0.0, 1.0)[0].permute(1, 2, 0) * 255.0).round().to(torch.uint8).cpu().numpy()
+            os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+            cv2.imwrite(out, cv2.cvtColor(out_u8, cv2.COLOR_RGB2BGR))
+        finally:
+            if model is not None:
+                del model
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+    print("PROGRESS 100", flush=True)
+
+
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--image":
+        inp, out = os.path.abspath(sys.argv[2]), os.path.abspath(sys.argv[3])
+        if not os.path.isfile(inp) or not os.path.isfile(WEIGHT) or not torch.cuda.is_available():
+            return 2
+        run_image(inp, out)
+        return 0
     if len(sys.argv) != 3:
-        print("Usage: darkir_fast.py <in_video> <out_video>")
+        print("Usage: darkir_fast.py [--image] <in> <out>")
         return 1
     inp, out = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
     if not os.path.isfile(inp):
@@ -245,7 +341,8 @@ def main() -> int:
     if not torch.cuda.is_available():
         print("CUDA unavailable", file=sys.stderr)
         return 2
-    run_pipe(inp, out, use_nvenc=True)
+    w, h, _, _ = probe_video(inp)
+    run_pipe(inp, out, use_nvenc=(w >= 160 and h >= 144))
     return 0
 
 

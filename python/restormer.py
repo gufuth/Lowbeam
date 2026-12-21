@@ -11,8 +11,10 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-RESTORMER_REPO = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "Restormer")
-WEIGHTS_DIR = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "enhance_weights")
+LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
+LEGACY_TOOLS = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
+RESTORMER_REPO = os.path.join(LOCAL_COMP, "Restormer") if os.path.isfile(os.path.join(LOCAL_COMP, "Restormer", "basicsr", "models", "archs", "restormer_arch.py")) else os.path.join(LEGACY_TOOLS, "Restormer")
+WEIGHTS_DIR = os.path.join(LOCAL_COMP, "Models", "EnhanceWeights") if os.path.isdir(os.path.join(LOCAL_COMP, "Models", "EnhanceWeights")) else os.path.join(LEGACY_TOOLS, "enhance_weights")
 TASKS = {
     "Real_Denoising": ("real_denoising.pth", "BiasFree"),
     "Motion_Deblurring": ("motion_deblurring.pth", "WithBias"),

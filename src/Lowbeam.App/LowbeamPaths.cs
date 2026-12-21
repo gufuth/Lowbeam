@@ -136,6 +136,8 @@ internal static class LowbeamPaths
 
     internal static string MossFormerScript => Path.Combine(PythonScriptsDir, "mossformer_rescue.py");
 
+    internal static string LavaSrScript => Path.Combine(PythonScriptsDir, "lavasr_rescue.py");
+
     internal static string PmrfFacesScript => Path.Combine(PythonScriptsDir, "pmrf_faces.py");
 
     internal static string OcrFrameScript => Path.Combine(PythonScriptsDir, "ocr_frame.py");

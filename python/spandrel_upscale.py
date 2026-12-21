@@ -1,31 +1,43 @@
-"""Offline live-action upscaling via Spandrel (RealPLKSR / SPAN / ESRGAN / SwinIR) with tiled CUDA BF16/FP16.
-Supports single-image (--input/--output) or batch directory (--input-dir/--output-dir) for video frames.
+"""Offline live-action upscaling via Spandrel (RealPLKSR / SPAN-ldl / ESRGAN / SwinIR) with tiled CUDA BF16.
+Supports:
+- Single image: --input <img_in> --output <img_out>
+- Direct FFmpeg raw-RGB24 piped video (0 temp PNGs, dynamic batching): --video-in <mp4> --video-out <mp4> [--start S] [--seconds D] [--prepass none|atadenoise|hqdn3d]
+- Legacy frame dir: --input-dir <dir> --output-dir <dir>
 """
+from __future__ import annotations
+
 import argparse
 import glob
 import os
+import time
+
 import cv2
+import numpy as np
 import torch
 from spandrel import ModelLoader
 
+from _video_pipe import choose_batch_size, read_exact, run_piped_video
+
 
 def upscale_tile(model, x: torch.Tensor, tile: int = 512, overlap: int = 32) -> torch.Tensor:
-    _, _, h, w = x.shape
+    b, _, h, w = x.shape
     scale = getattr(model, "scale", 2)
+    use_cuda = x.device.type == "cuda"
+    amp_dtype = torch.bfloat16 if use_cuda else torch.float32
     if h <= tile and w <= tile:
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-            return model(x).float()
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+            return model(x).to(amp_dtype)
 
     stride = tile - overlap
-    out = torch.zeros((1, 3, h * scale, w * scale), device=x.device, dtype=torch.float32)
-    wt = torch.zeros_like(out)
+    out = torch.zeros((b, 3, h * scale, w * scale), device=x.device, dtype=amp_dtype)
+    wt = torch.zeros((1, 1, h * scale, w * scale), device=x.device, dtype=amp_dtype)
     hs = list(range(0, max(1, h - tile), stride)) + [max(0, h - tile)]
     ws = list(range(0, max(1, w - tile), stride)) + [max(0, w - tile)]
     for y in sorted(set(hs)):
         for x0 in sorted(set(ws)):
             ye, xe = min(h, y + tile), min(w, x0 + tile)
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
-                p = model(x[:, :, y:ye, x0:xe]).float()
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+                p = model(x[:, :, y:ye, x0:xe]).to(amp_dtype)
             out[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += p
             wt[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += 1.0
     return out / wt.clamp_min(1.0)
@@ -38,10 +50,56 @@ def process_one(loaded, device: torch.device, in_path: str, out_path: str, tile:
     img = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     t = torch.from_numpy(img).permute(2, 0, 1).unsqueeze(0).to(device).float().div_(255.0)
     with torch.inference_mode():
-        out = upscale_tile(loaded, t, tile=tile)
+        out = upscale_tile(loaded, t, tile=tile).float()
     out_np = (torch.clamp(out, 0, 1)[0].permute(1, 2, 0) * 255.0).round().to(torch.uint8).cpu().numpy()
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     cv2.imwrite(out_path, cv2.cvtColor(out_np, cv2.COLOR_RGB2BGR))
+
+
+def process_video_pipe(loaded, device: torch.device, args: argparse.Namespace) -> None:
+    scale = int(getattr(loaded, "scale", 2))
+
+    def _run(dec, enc, w: int, h: int, total_frames: int, t0: float) -> int:
+        frame_bytes = w * h * 3
+        batch_size = choose_batch_size(w, h)
+        count = 0
+        buf: list[np.ndarray] = []
+
+        def flush_batch() -> None:
+            nonlocal count
+            if not buf:
+                return
+            arr = np.stack(buf, axis=0)
+            t = torch.from_numpy(arr).to(device, non_blocking=True).permute(0, 3, 1, 2).float().div_(255.0)
+            with torch.inference_mode():
+                out = upscale_tile(loaded, t, tile=args.tile).float()
+            out_u8 = (torch.clamp(out, 0.0, 1.0).permute(0, 2, 3, 1) * 255.0).round().to(torch.uint8).cpu().numpy()
+            for i in range(out_u8.shape[0]):
+                enc.stdin.write(out_u8[i].tobytes())
+            count += len(buf)
+            buf.clear()
+            if count % max(4, batch_size * 2) == 0 or count >= total_frames:
+                pct = min(98, max(2, int((count / max(1, total_frames)) * 96) + 2))
+                fps_now = count / max(0.001, time.perf_counter() - t0)
+                print(f"PROGRESS={pct}|{fps_now:.1f} fps ({count}/{total_frames})", flush=True)
+
+        while True:
+            raw = read_exact(dec.stdout, frame_bytes)
+            if not raw or len(raw) < frame_bytes:
+                break
+            buf.append(np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3).copy())
+            if len(buf) >= batch_size:
+                flush_batch()
+        flush_batch()
+        return count
+
+    frames, elapsed = run_piped_video(
+        args.video_in, args.video_out, args.start, args.seconds,
+        scale_factor=scale, fps_multiplier=1, prepass=args.prepass,
+        process_fn=_run, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe,
+    )
+    print(f"PIPE_FPS={frames / elapsed:.2f}", flush=True)
+    print("PROGRESS=100|Done", flush=True)
 
 
 def main() -> int:
@@ -50,6 +108,13 @@ def main() -> int:
     ap.add_argument("--output")
     ap.add_argument("--input-dir")
     ap.add_argument("--output-dir")
+    ap.add_argument("--video-in")
+    ap.add_argument("--video-out")
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--seconds", type=float, default=0.0)
+    ap.add_argument("--prepass", choices=["none", "atadenoise", "hqdn3d"], default="none")
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     ap.add_argument("--model", required=True)
     ap.add_argument("--tile", type=int, default=512)
     args = ap.parse_args()
@@ -59,23 +124,28 @@ def main() -> int:
     loaded.eval()
     print(f"ENGINE=spandrel_{device.type} ({os.path.basename(args.model)})", flush=True)
 
-    if args.input_dir and args.output_dir:
-        os.makedirs(args.output_dir, exist_ok=True)
-        files = sorted(glob.glob(os.path.join(args.input_dir, "*.png")))
-        for idx, f in enumerate(files):
-            out_f = os.path.join(args.output_dir, os.path.basename(f))
-            process_one(loaded, device, f, out_f, args.tile)
-            if (idx + 1) % 5 == 0 or idx + 1 == len(files):
-                pct = min(80, 35 + int(((idx + 1) / max(1, len(files))) * 45))
-                print(f"PROGRESS {pct}", flush=True)
-    elif args.input and args.output:
-        process_one(loaded, device, args.input, args.output, args.tile)
-    else:
-        raise ValueError("Provide either --input/--output or --input-dir/--output-dir")
-
-    if torch.cuda.is_available():
-        print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
-        torch.cuda.empty_cache()
+    try:
+        if args.video_in and args.video_out:
+            process_video_pipe(loaded, device, args)
+        elif args.input_dir and args.output_dir:
+            os.makedirs(args.output_dir, exist_ok=True)
+            files = sorted(glob.glob(os.path.join(args.input_dir, "*.png")))
+            for idx, f in enumerate(files):
+                out_f = os.path.join(args.output_dir, os.path.basename(f))
+                process_one(loaded, device, f, out_f, args.tile)
+                if (idx + 1) % 5 == 0 or idx + 1 == len(files):
+                    pct = min(80, 35 + int(((idx + 1) / max(1, len(files))) * 45))
+                    print(f"PROGRESS {pct}", flush=True)
+        elif args.input and args.output:
+            process_one(loaded, device, args.input, args.output, args.tile)
+            print("PROGRESS=100|Done", flush=True)
+        else:
+            raise ValueError("Provide --video-in/--video-out, --input/--output, or --input-dir/--output-dir")
+    finally:
+        del loaded
+        if torch.cuda.is_available():
+            print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
+            torch.cuda.empty_cache()
     return 0
 
 

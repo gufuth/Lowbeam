@@ -1194,9 +1194,9 @@ public partial class MainWindow
             "kandinsky" => ($"Kandinsky {kandinskyScale}× Rescue (C{kandinskyCreativity})", $"kandinsky {kandinskyScale}x", LowbeamPaths.KandinskySrScript, ["--scale", kandinskyScale.ToString(System.Globalization.CultureInfo.InvariantCulture), "--creativity", kandinskyCreativity.ToString(System.Globalization.CultureInfo.InvariantCulture), "--model-dir", kandinskyModelDir]),
             "erase" => ("Erase Object (LaMa)", "erased", LowbeamPaths.LamaInpaintScript, ["--mask", maskPath ?? ""]),
             "faces" => ("Fix Blurry Faces", "faces", LowbeamPaths.PmrfFacesScript, Array.Empty<string>()),
-            "clean" => ("Clean Grain & Blur (Restormer)", "clean", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "restormer.py"), ["--task", "Real_Denoising"]),
-            "deblur" => ("Fix Motion Blur (Restormer)", "deblurred", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "restormer.py"), ["--task", "Motion_Deblurring"]),
-            "colour" => ("Colorize Photo (DDColor)", "coloured", Path.Combine(LowbeamPaths.ToolsRoot, "enhance_wrappers", "ddcolor.py"), Array.Empty<string>()),
+            "clean" => ("Clean Grain & Blur (Restormer)", "clean", LowbeamPaths.RestormerScript, ["--task", "Real_Denoising"]),
+            "deblur" => ("Fix Motion Blur (Restormer)", "deblurred", LowbeamPaths.RestormerScript, ["--task", "Motion_Deblurring"]),
+            "colour" => ("Colorize Photo (DDColor)", "coloured", LowbeamPaths.DdColorScript, Array.Empty<string>()),
             _ => throw new ArgumentException($"Unknown tool: {tag}")
         };
 
@@ -1225,6 +1225,21 @@ public partial class MainWindow
         }
 
         string tempIn = Path.Combine(Path.GetTempPath(), $"lowbeam_pic_in_{Guid.NewGuid():N}.png");
+        if (_pictureAiCts is not null || GpuJobCoordinator.Shared.IsBusy)
+        {
+            ShowToast("Another GPU job is already running. One graphics-card job at a time.", null);
+            return;
+        }
+        using CancellationTokenSource picCts = new();
+        _pictureAiCts = picCts;
+        SetPictureAiButtonsEnabled(false);
+        if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Visible;
+        if (PictureAiProgressBar is not null)
+        {
+            PictureAiProgressBar.IsIndeterminate = true;
+            PictureAiProgressBar.Value = 0;
+        }
+        if (PictureAiProgressText is not null) PictureAiProgressText.Text = $"{label}…";
         try
         {
             using (FileStream fs = File.Create(tempIn))
@@ -1301,7 +1316,9 @@ public partial class MainWindow
                     }
                     ctx.ReportProgress(100, "Done");
                     return outPath;
-                });
+                },
+                picCts.Token,
+                p => p);
 
             _currentEnhancedPicturePath = outPath;
             _enhancedPictureBitmap = LoadBitmapWithFfmpegFallback(outPath, maxWidth: 0);
@@ -1359,8 +1376,42 @@ public partial class MainWindow
         }
         finally
         {
+            _pictureAiCts = null;
+            SetPictureAiButtonsEnabled(true);
+            if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Collapsed;
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
         }
+    }
+
+    private CancellationTokenSource? _pictureAiCts;
+
+    private void PictureAiCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _pictureAiCts?.Cancel();
+        if (PictureAiProgressText is not null) PictureAiProgressText.Text = "Cancelling…";
+    }
+
+    private void SetPictureAiButtonsEnabled(bool enabled)
+    {
+        void ToggleTree(DependencyObject? root)
+        {
+            if (root is null) return;
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is Button btn && btn != PictureAiCancelBtn && (btn.Tag is string || btn == PictureCopyTextBtn))
+                {
+                    btn.IsEnabled = enabled;
+                }
+                else
+                {
+                    ToggleTree(child);
+                }
+            }
+        }
+        ToggleTree(PictureRestoreTabContent);
+        ToggleTree(PictureEditTabContent);
     }
 
     private void RefreshPictureFilmstripAfterOutput(string currentPath, string createdPath)

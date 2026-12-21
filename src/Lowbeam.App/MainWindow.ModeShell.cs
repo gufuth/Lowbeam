@@ -871,6 +871,21 @@ public partial class MainWindow
     private void ApplyCloudGpuEnabled(bool enabled)
     {
         CloudGpuSettings current = CloudGpuSettingsStore.Load();
+        if (enabled)
+        {
+            string? rclone = CloudGpuService.FindRcloneExe();
+            if (rclone is null || string.IsNullOrWhiteSpace(current.NotebookUrl))
+            {
+                string why = rclone is null
+                    ? "Cloud GPU needs rclone.exe installed first — staying in fast local GPU mode."
+                    : "Paste your Colab notebook URL first — staying in fast local GPU mode.";
+                CloudGpuSettingsStore.Save(current with { Enabled = false });
+                SyncCloudGpuUi();
+                if (SettingsStatusText is not null) SettingsStatusText.Text = why;
+                if (ActionStatusText is not null) ActionStatusText.Text = why;
+                return;
+            }
+        }
         CloudGpuSettingsStore.Save(current with { Enabled = enabled });
         SyncCloudGpuUi();
         if (SettingsStatusText is not null)

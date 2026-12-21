@@ -76,19 +76,26 @@ internal static class ToolHealthService
                 ? $"faster-whisper large-v3={hasFasterWhisper} · {(whisperModel is not null ? Path.GetFileName(whisperModel) : "ggml-missing")} · Parakeet v3={hasParakeet}"
                 : "whisper-cli.exe / ggml-*.bin and whisper_bilingual.py missing");
 
-        string dfExe = Path.Combine(LowbeamPaths.ToolsRoot, "deepfilter", "deep-filter.exe");
+        string componentsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components");
+        string dfExe = new[]
+        {
+            Path.Combine(componentsDir, "DeepFilter", "deep-filter.exe"),
+            Path.Combine(LowbeamPaths.ToolsRoot, "deepfilter", "deep-filter.exe")
+        }.FirstOrDefault(File.Exists) ?? Path.Combine(componentsDir, "DeepFilter", "deep-filter.exe");
         ToolHealthEntry deepFilter = new(
             "DeepFilterNet3",
             File.Exists(dfExe),
             File.Exists(dfExe) ? dfExe : "deep-filter.exe missing");
 
-        string modelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models");
-        string audioModelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "AudioModels");
-        bool hasDarkIr = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "DarkIR", "models", "DarkIR_384.pt"));
-        bool hasProPainter = File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "weights", "ProPainter.pth"));
+        string modelsDir = Path.Combine(componentsDir, "Models");
+        string audioModelsDir = Path.Combine(componentsDir, "AudioModels");
+        bool hasDarkIr = File.Exists(Path.Combine(componentsDir, "DarkIR", "models", "DarkIR_384.pt"))
+            || File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "DarkIR", "models", "DarkIR_384.pt"));
+        bool hasProPainter = File.Exists(Path.Combine(componentsDir, "ProPainter", "weights", "ProPainter.pth"))
+            || File.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "weights", "ProPainter.pth"));
         bool hasResemble = File.Exists(LowbeamPaths.ResembleScript) &&
-            (Directory.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "resemble", "venv", "Lib", "site-packages", "resemble_enhance", "model_repo", "enhancer_stage2")) ||
-             Directory.Exists(Path.Combine(audioModelsDir, "resemble_enhancer_stage2")));
+            (Directory.Exists(Path.Combine(audioModelsDir, "resemble_enhancer_stage2")) ||
+             Directory.Exists(Path.Combine(LowbeamPaths.ToolsRoot, "resemble", "venv", "Lib", "site-packages", "resemble_enhance", "model_repo", "enhancer_stage2")));
         bool hasBiRefNet = File.Exists(Path.Combine(modelsDir, "BiRefNet", "birefnet.onnx"));
         bool hasLaMa = File.Exists(Path.Combine(modelsDir, "LaMa", "lama.onnx"));
         bool hasUpscale = EnhanceCopyService.FindUpscaleModel() is not null;

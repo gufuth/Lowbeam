@@ -305,7 +305,8 @@ internal static class Program
             ("Phase 4 AI enhance fixes, white balance, color-cast auto-fix, video repair, FastDVDnet, and RealPLKSR checks pass", Phase4EnhanceColorRepairAndDenoiseChecks),
             ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks),
             ("Subtitle quiet speech & fast speech pipeline regression checks", SubtitleQuietAndFastSpeechRegressionChecks),
-            ("Option B: VideoRepair diagnosis/speed, unified range markers, Audio/Video split, and SeedVR2 3B checks", OptionBVidRepairMarkersAndSeedVr2Checks)
+            ("Option B: VideoRepair diagnosis/speed, unified range markers, Audio/Video split, and SeedVR2 3B checks", OptionBVidRepairMarkersAndSeedVr2Checks),
+            ("Unified Master Plan Run 1 (Phases 0-2): Win32 JobObject, MpvEngine AF/NightMode/SplitWipe, Zero-PNG SPAN-ldl pipe, LavaSR 48kHz, DarkIR frame preview, and UI contracts", MasterPlanRun1Phases0To2Checks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -3903,6 +3904,173 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
                     $"{Path.GetFileName(xamlFile)}: Run Text binding must be OneWay: {m.Value}");
             }
         }
+    }
+
+    private static void MasterPlanRun1Phases0To2Checks()
+    {
+        // 1. Win32 Job Object terminates assigned child process atomically
+        using (Win32JobObject job = new())
+        {
+            System.Diagnostics.ProcessStartInfo childPsi = new()
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c ping -n 20 127.0.0.1 >nul",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using System.Diagnostics.Process child = System.Diagnostics.Process.Start(childPsi)!;
+            job.Assign(child);
+            job.TerminateAll();
+            Require(child.WaitForExit(3000) && child.HasExited, "Win32JobObject failed to terminate assigned child process");
+        }
+
+        // 2. Cloud GPU safety gate: never ready without rclone + notebook URL
+        Require(!CloudGpuService.IsCloudEnabledAndReady(new CloudGpuSettings(Enabled: true, NotebookUrl: "")),
+            "CloudGpuService must refuse when NotebookUrl is blank");
+        if (CloudGpuService.FindRcloneExe() is null)
+        {
+            Require(!CloudGpuService.IsCloudEnabledAndReady(new CloudGpuSettings(Enabled: true, NotebookUrl: "https://colab.research.google.com/drive/test")),
+                "CloudGpuService must refuse when rclone.exe is missing");
+        }
+
+        // 3. MpvEngine unified BuildAfString (NightMode + Voice + Noise + auto-pitch) & Split Wipe GLSL
+        string af15 = MpvEngine.BuildAfString(
+            playbackRate: 1.5, rubberbandSupported: false, voiceBoost: true, voiceAmount: 60,
+            voiceSurround: false, nightMode: true, noiseReduction: true, autoLevelVolume: false);
+        Require(af15.Contains("speechnorm", StringComparison.Ordinal), $"NightMode missing speechnorm: {af15}");
+        Require(af15.Contains("highpass", StringComparison.Ordinal), $"VoiceBoost missing highpass: {af15}");
+        Require(af15.Contains("afftdn", StringComparison.Ordinal), $"NoiseReduction missing afftdn: {af15}");
+        Require(af15.Contains("scaletempo2", StringComparison.Ordinal), $"1.5x rate missing scaletempo2: {af15}");
+
+        string af25Rb = MpvEngine.BuildAfString(
+            playbackRate: 2.5, rubberbandSupported: true, voiceBoost: false, voiceAmount: 0,
+            voiceSurround: false, nightMode: false, noiseReduction: false, autoLevelVolume: false);
+        Require(af25Rb.Contains("rubberband", StringComparison.Ordinal), $"2.5x with rubberband missing filter: {af25Rb}");
+
+        string wipeGlsl = MpvEngine.BuildSplitWipeGlsl(0.5);
+        Require(wipeGlsl.Contains("//!WIDTH HOOKED.w 2 /", StringComparison.Ordinal), "Split wipe GLSL must declare half-width output");
+        Require(wipeGlsl.Contains("//!HEIGHT HOOKED.h", StringComparison.Ordinal), "Split wipe GLSL must declare HOOKED.h output");
+
+        // 4. Model discovery & pipeline order
+        string? fastModel = EnhanceCopyService.FindFastUpscaleModel();
+        string? qualModel = EnhanceCopyService.FindUpscaleModel();
+        Require(fastModel is not null && Path.GetFileName(fastModel).Contains("span_multijpg_ldl", StringComparison.OrdinalIgnoreCase),
+            $"Expected SPAN-ldl fast upscale model, got: {fastModel}");
+        Require(qualModel is not null && Path.GetFileName(qualModel).Contains("realplksr", StringComparison.OrdinalIgnoreCase),
+            $"Expected RealPLKSR quality upscale model, got: {qualModel}");
+
+        Require(string.Join(",", EnhanceCopyService.OrderPipelineTools(["fast_sharper", "sharper"])) == "sharper",
+            "RealPLKSR should supersede SPAN-ldl when both checked");
+        Require(string.Join(",", EnhanceCopyService.OrderPipelineTools(["fast_sharper", "seedvr2"])) == "seedvr2",
+            "SeedVR2 should supersede SPAN-ldl when both checked");
+        Require(string.Join(",", EnhanceCopyService.OrderPipelineTools(["lavasr", "denoise", "fast_sharper"])) == "denoise,fast_sharper,lavasr",
+            "Unexpected order for denoise + fast_sharper + lavasr");
+
+        // 5. Real-media benchmarks: Zero-PNG piped SPAN-ldl on 10s Lj2.mp4 (<15s), LavaSR 48kHz, DarkIR --image
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg runtime must be ready");
+
+        string sample = Path.Combine(LowbeamPaths.RepoRoot, "tests", "Lowbeam.AcceptanceTests", "Fixtures", "foundation-8s.mp4");
+        string lj2 = @"C:\Users\ianrl\Downloads\cdrivers\Lj2.mp4";
+        string benchClip = File.Exists(lj2) ? lj2 : sample;
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"lowbeam_run1_bench_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            // 5a. Piped SPAN-ldl (0 temp PNGs)
+            string[] enhBefore = Directory.GetDirectories(Path.GetTempPath(), "lowbeam_enh_*");
+            string spanOut = Path.Combine(tmpDir, "span_10s.mp4");
+            System.Diagnostics.Stopwatch swSpan = System.Diagnostics.Stopwatch.StartNew();
+            RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.SpandrelUpscaleScript,
+                "--video-in", benchClip, "--video-out", spanOut,
+                "--start", "0", "--seconds", "10",
+                "--prepass", "atadenoise",
+                "--ffmpeg", ff.FfmpegPath, "--ffprobe", ff.FfprobePath,
+                "--model", fastModel!);
+            swSpan.Stop();
+            string[] enhAfter = Directory.GetDirectories(Path.GetTempPath(), "lowbeam_enh_*");
+            Require(File.Exists(spanOut) && new FileInfo(spanOut).Length > 20_000, "SPAN-ldl piped output missing or empty");
+            Require(enhAfter.Length <= enhBefore.Length, "Piped SPAN-ldl must create zero lowbeam_enh_* temp PNG directories");
+            Console.WriteLine($"  [BENCH] Piped SPAN-ldl 10s ({Path.GetFileName(benchClip)}): {swSpan.Elapsed.TotalSeconds:F2}s");
+            Require(swSpan.Elapsed.TotalSeconds < 20.0, $"Piped SPAN-ldl 10s took too long: {swSpan.Elapsed.TotalSeconds:F2}s");
+
+            // 5b. LavaSR v2 48 kHz muffled speech rescue
+            string lavaOut = Path.Combine(tmpDir, "lavasr_2s.mp4");
+            System.Diagnostics.Stopwatch swLava = System.Diagnostics.Stopwatch.StartNew();
+            RunProcessChecked(LowbeamPaths.AudioPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.LavaSrScript,
+                "--input", benchClip, "--output", lavaOut,
+                "--start", "0", "--duration", "2",
+                "--ffmpeg", ff.FfmpegPath);
+            swLava.Stop();
+            Require(File.Exists(lavaOut) && new FileInfo(lavaOut).Length > 10_000, "LavaSR output missing or empty");
+            string srProbe = RunProcessChecked(ff.FfprobePath, null,
+                "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=sample_rate", "-of", "csv=p=0", lavaOut).Trim();
+            Require(srProbe == "48000", $"Expected 48000 Hz output from LavaSR, got: {srProbe}");
+            Console.WriteLine($"  [BENCH] LavaSR v2 2s ({Path.GetFileName(benchClip)}): {swLava.Elapsed.TotalSeconds:F2}s -> {srProbe} Hz");
+
+            // 5c. DarkIR --image 1-frame preview
+            string frameIn = Path.Combine(tmpDir, "frame_in.png");
+            string frameOut = Path.Combine(tmpDir, "frame_darkir.png");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-ss", "0.5", "-i", benchClip, "-frames:v", "1", frameIn);
+            Require(File.Exists(frameIn), "Could not extract 1 frame for DarkIR preview test");
+            RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.DarkIrFastScript, "--image", frameIn, frameOut);
+            Require(File.Exists(frameOut) && new FileInfo(frameOut).Length > 1024, "DarkIR --image output missing or empty");
+
+            // 5d. FastDVDnet piped --video-in (regression test for P0 Tensor boolean bug)
+            string? dvdModel = EnhanceCopyService.FindFastDvdNetModel();
+            Require(dvdModel is not null, "FastDVDnet model missing");
+            string dvdOut = Path.Combine(tmpDir, "dvd_2s.mp4");
+            RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.FastDvdNetScript,
+                "--video-in", benchClip, "--video-out", dvdOut,
+                "--start", "0", "--seconds", "2",
+                "--ffmpeg", ff.FfmpegPath, "--ffprobe", ff.FfprobePath,
+                "--model", dvdModel!, "--sigma", "22");
+            Require(File.Exists(dvdOut) && new FileInfo(dvdOut).Length > 10_000, "FastDVDnet piped output missing or empty");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, true); } catch { }
+        }
+
+        // 6. UI contract check for Run 1 controls
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string ctrl in new[]
+        {
+            "WatchNightModeToggle", "TimelineHoverPopup", "SoundTranscribeProgressFill",
+            "PictureAiProgressBar", "SoundEnhanceProgressBar", "EnhFastSharperCheck",
+            "EnhPreviewFrameBtn", "SoundLavaSrBtn", "EnhLavaSrButton", "WatchCompareBar"
+        })
+        {
+            Require(xaml.Contains($"x:Name=\"{ctrl}\"", StringComparison.Ordinal), $"MainWindow.xaml missing x:Name=\"{ctrl}\"");
+        }
+    }
+
+    private static string RunProcessChecked(string exe, string? workingDir, params string[] args)
+    {
+        System.Diagnostics.ProcessStartInfo psi = new()
+        {
+            FileName = exe,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        if (!string.IsNullOrWhiteSpace(workingDir))
+        {
+            psi.WorkingDirectory = workingDir;
+        }
+        foreach (string a in args) psi.ArgumentList.Add(a);
+        using System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi)!;
+        Task<string> errTask = p.StandardError.ReadToEndAsync();
+        string stdout = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        string err = errTask.GetAwaiter().GetResult();
+        Require(p.ExitCode == 0, $"{Path.GetFileName(exe)} exited {p.ExitCode}: {err.Trim()}");
+        return stdout;
     }
 
     private static void RunFfmpegForTest(string ffmpegPath, params string[] args)

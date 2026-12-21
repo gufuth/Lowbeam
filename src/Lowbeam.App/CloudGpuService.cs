@@ -117,6 +117,12 @@ internal static partial class CloudGpuService
     [GeneratedRegex(@"\b(\d{1,3})%", RegexOptions.Compiled)]
     private static partial Regex PercentRegex();
 
+    /// <summary>True only when the user opted into Cloud GPU AND rclone + a Colab notebook URL are actually present.</summary>
+    internal static bool IsCloudEnabledAndReady() => IsCloudEnabledAndReady(CloudGpuSettingsStore.Load());
+
+    internal static bool IsCloudEnabledAndReady(CloudGpuSettings s) =>
+        s.Enabled && FindRcloneExe() is not null && !string.IsNullOrWhiteSpace(s.NotebookUrl);
+
     internal static string? FindRcloneExe()
     {
         string? envOverride = Environment.GetEnvironmentVariable("LOWBEAM_RCLONE_EXE");

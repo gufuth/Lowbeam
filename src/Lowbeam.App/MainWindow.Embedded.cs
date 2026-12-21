@@ -237,6 +237,9 @@ public partial class MainWindow
                 _enhStackResult = null;
                 _enhResult = null;
                 _propainterResult = null;
+                _watchCompareWipeOn = false;
+                if (WatchCompareBar is not null) WatchCompareBar.Visibility = Visibility.Collapsed;
+                if (WatchCompareWipeBtn is not null) WatchCompareWipeBtn.Content = "Split Wipe: OFF";
                 if (_enhCancellation is null)
                 {
                     _enhActiveTool = null;
@@ -436,7 +439,8 @@ public partial class MainWindow
 
                 break;
             case ControlKind.Seek:
-                _seekGraceUntilMs = Environment.TickCount64 + 350;
+                _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
+                _seekGraceUntilMs = Environment.TickCount64 + 1200;
                 _engine.Seek(request.Value);
                 break;
             case ControlKind.Volume:

@@ -151,16 +151,19 @@ def _load_rgb_tensor(path: str, device: torch.device) -> torch.Tensor:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input-dir", required=True)
-    ap.add_argument("--output-dir", required=True)
+    ap.add_argument("--input-dir")
+    ap.add_argument("--output-dir")
+    ap.add_argument("--preview-burst")
+    ap.add_argument("--output")
+    ap.add_argument("--video-in")
+    ap.add_argument("--video-out")
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--seconds", type=float, default=0.0)
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     ap.add_argument("--model", required=True)
     ap.add_argument("--sigma", type=float, default=22.0)
     args = ap.parse_args()
-
-    frames = sorted(glob.glob(os.path.join(args.input_dir, "*.png")))
-    if not frames:
-        raise RuntimeError(f"No PNG frames found in {args.input_dir}")
-    os.makedirs(args.output_dir, exist_ok=True)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = None
@@ -172,6 +175,106 @@ def main() -> int:
         model = model.to(device).eval()
 
         sigma_norm = float(np.clip(args.sigma, 2.0, 55.0)) / 255.0
+
+        def denoise_window(win: list[torch.Tensor]) -> np.ndarray:
+            x = torch.cat(win, dim=1)
+            _, _, h, w = x.shape
+            pad_h = (4 - h % 4) % 4
+            pad_w = (4 - w % 4) % 4
+            if pad_h or pad_w:
+                x = F.pad(x, (0, pad_w, 0, pad_h), mode="reflect")
+            noise_map = torch.full((1, 1, x.shape[2], x.shape[3]), sigma_norm, device=device, dtype=x.dtype)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
+                out = model(x, noise_map).float()
+            if pad_h or pad_w:
+                out = out[:, :, :h, :w]
+            return (out.squeeze(0).clamp(0.0, 1.0).permute(1, 2, 0).cpu().numpy() * 255.0 + 0.5).astype(np.uint8)
+
+        if args.preview_burst and args.output:
+            burst = sorted(glob.glob(os.path.join(args.preview_burst, "*.png")))
+            if not burst:
+                raise RuntimeError(f"No PNG frames found in {args.preview_burst}")
+            tensors = [_load_rgb_tensor(p, device) for p in burst]
+            while len(tensors) < 5:
+                tensors.insert(0, tensors[0])
+                if len(tensors) < 5:
+                    tensors.append(tensors[-1])
+            mid = len(tensors) // 2
+            win = [tensors[max(0, min(len(tensors) - 1, mid + d))] for d in (-2, -1, 0, 1, 2)]
+            with torch.inference_mode():
+                out_rgb = denoise_window(win)
+            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
+            cv2.imwrite(args.output, cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR))
+            print("PROGRESS=100|Done", flush=True)
+            return 0
+
+        if args.video_in and args.video_out:
+            import time
+            from collections import deque
+            from _video_pipe import read_exact, run_piped_video
+
+            def _run_dvd(dec, enc, w: int, h: int, total_frames: int, t0: float) -> int:
+                frame_bytes = w * h * 3
+                ring: deque[torch.Tensor] = deque()
+
+                def read_one() -> torch.Tensor | None:
+                    raw = read_exact(dec.stdout, frame_bytes)
+                    if not raw or len(raw) < frame_bytes:
+                        return None
+                    arr = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3).copy()
+                    return torch.from_numpy(arr).to(device, non_blocking=True).permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
+
+                f0 = read_one()
+                if f0 is None:
+                    return 0
+                f1_raw = read_one()
+                f1 = f0 if f1_raw is None else f1_raw
+                f2_raw = read_one()
+                f2 = f1 if f2_raw is None else f2_raw
+                ring.extend([f0, f0, f0, f1, f2])
+                eof = False
+                count = 0
+                with torch.inference_mode():
+                    while True:
+                        out_rgb = denoise_window(list(ring))
+                        enc.stdin.write(out_rgb.tobytes())
+                        count += 1
+                        if count % 10 == 0 or count >= total_frames:
+                            pct = min(98, max(2, int((count / max(1, total_frames)) * 96) + 2))
+                            fps_now = count / max(0.001, time.perf_counter() - t0)
+                            print(f"PROGRESS={pct}|{fps_now:.1f} fps ({count}/{total_frames})", flush=True)
+                        if not eof:
+                            nxt = read_one()
+                            if nxt is None:
+                                eof = True
+                                # Flush remaining buffered frames (ring[3], ring[4] if distinct)
+                                break
+                            ring.popleft()
+                            ring.append(nxt)
+                    # Flush the tail frames that were pre-read into ring[3] and ring[4]
+                    # For a stream of N >= 3 frames, after reading None we still need to output frames N-2 and N-1
+                    tail_steps = 2 if (f2 is not f1) else (1 if (f1 is not f0) else 0)
+                    for _ in range(tail_steps):
+                        last_t = ring[-1]
+                        ring.popleft()
+                        ring.append(last_t)
+                        out_rgb = denoise_window(list(ring))
+                        enc.stdin.write(out_rgb.tobytes())
+                        count += 1
+                return count
+
+            run_piped_video(
+                args.video_in, args.video_out, args.start, args.seconds,
+                scale_factor=1, fps_multiplier=1, prepass="none",
+                process_fn=_run_dvd, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe,
+            )
+            print("PROGRESS=100|Done", flush=True)
+            return 0
+
+        frames = sorted(glob.glob(os.path.join(args.input_dir, "*.png")))
+        if not frames:
+            raise RuntimeError(f"No PNG frames found in {args.input_dir}")
+        os.makedirs(args.output_dir, exist_ok=True)
         n = len(frames)
         cache: dict[int, torch.Tensor] = {}
 
@@ -184,25 +287,12 @@ def main() -> int:
         with torch.inference_mode():
             for i, path in enumerate(frames):
                 win = [get_frame(i + off) for off in (-2, -1, 0, 1, 2)]
-                x = torch.cat(win, dim=1)
-                _, _, h, w = x.shape
-                pad_h = (4 - h % 4) % 4
-                pad_w = (4 - w % 4) % 4
-                if pad_h or pad_w:
-                    x = F.pad(x, (0, pad_w, 0, pad_h), mode="reflect")
-                noise_map = torch.full((1, 1, x.shape[2], x.shape[3]), sigma_norm, device=device, dtype=x.dtype)
-                out = model(x, noise_map)
-                if pad_h or pad_w:
-                    out = out[:, :, :h, :w]
-                out_np = (out.squeeze(0).clamp(0.0, 1.0).permute(1, 2, 0).cpu().numpy() * 255.0 + 0.5).astype(np.uint8)
+                out_np = denoise_window(win)
                 bgr_out = cv2.cvtColor(out_np, cv2.COLOR_RGB2BGR)
                 cv2.imwrite(os.path.join(args.output_dir, os.path.basename(path)), bgr_out)
-
-                # Evict frames no longer needed in the sliding window.
                 old = i - 3
                 if old >= 0 and old in cache:
                     del cache[old]
-
                 pct = int(((i + 1) / n) * 100)
                 print(f"PROGRESS={pct}", flush=True)
         return 0

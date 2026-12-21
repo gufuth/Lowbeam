@@ -57,6 +57,16 @@ public partial class MainWindow
             }
         }
 
+        if (ours && _embedded && !AnyScreenOpen && _engine?.HasCompareTrack == true && Keyboard.FocusedElement is not TextBox)
+        {
+            bool holdOrig = (GetAsyncKeyState(0xDC) & 0x8000) != 0; // Backslash (\)
+            _engine.SetCompareHoldOriginal(holdOrig);
+        }
+        else if (_engine?.HasCompareTrack == true)
+        {
+            _engine.SetCompareHoldOriginal(false);
+        }
+
         if (ours && _embedded && !AnyScreenOpen && _zoom > 1.001 && (GetAsyncKeyState(VkControl) & 0x8000) != 0 &&
             Keyboard.FocusedElement is not TextBox)
         {

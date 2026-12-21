@@ -7,6 +7,14 @@ internal interface IPlaybackEngine : IDisposable
     bool VoiceBoost { get; set; }
     bool AutoLevelVolume { get => false; set { } }
     bool NoiseReduction { get => false; set { } }
+    bool NightMode { get => false; set { } }
+    long PlaybackRestartGeneration => 0;
+    bool HasCompareTrack => false;
+    bool AttachCompareVideo(string restoredPath) => false;
+    void SetCompareHoldOriginal(bool holdOriginal) { }
+    void SetCompareSplitWipe(bool enable, double splitFraction = 0.5) { }
+    void UpdateCompareSplitPosition(double splitFraction) { }
+    void ClearCompareVideo() { }
     /// <summary>How strong the voice boost is, 0 to 100.</summary>
     double VoiceAmount { get; set; }
     /// <summary>Applies live picture tuning while the film plays. Returns false when this engine cannot.</summary>

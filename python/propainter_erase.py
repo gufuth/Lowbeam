@@ -12,9 +12,11 @@ import threading
 import cv2
 import numpy as np
 
+LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
 TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
-PROPAINTER_DIR = os.path.join(TOOLS_ROOT, "propainter")
-PROPAINTER_PY = os.path.join(PROPAINTER_DIR, "venv", "Scripts", "python.exe")
+PROPAINTER_DIR = os.path.join(LOCAL_COMP, "ProPainter") if os.path.isfile(os.path.join(LOCAL_COMP, "ProPainter", "weights", "ProPainter.pth")) else os.path.join(TOOLS_ROOT, "propainter")
+_legacy_pp_py = os.path.join(TOOLS_ROOT, "propainter", "venv", "Scripts", "python.exe")
+PROPAINTER_PY = _legacy_pp_py if os.path.isfile(_legacy_pp_py) else sys.executable
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
 

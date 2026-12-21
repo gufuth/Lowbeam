@@ -10,8 +10,10 @@ import types
 import cv2
 import torch
 
-DDCOLOR_REPO = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "DDColor")
-WEIGHTS_PATH = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools", "enhance_weights", "ddcolor_modelscope.bin")
+LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
+LEGACY_TOOLS = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
+DDCOLOR_REPO = os.path.join(LOCAL_COMP, "DDColor") if os.path.isdir(os.path.join(LOCAL_COMP, "DDColor", "ddcolor")) else os.path.join(LEGACY_TOOLS, "DDColor")
+WEIGHTS_PATH = os.path.join(LOCAL_COMP, "Models", "EnhanceWeights", "ddcolor_modelscope.bin") if os.path.isfile(os.path.join(LOCAL_COMP, "Models", "EnhanceWeights", "ddcolor_modelscope.bin")) else os.path.join(LEGACY_TOOLS, "enhance_weights", "ddcolor_modelscope.bin")
 
 
 def _shim_torchvision() -> None:

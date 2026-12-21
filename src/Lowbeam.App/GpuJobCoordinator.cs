@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Lowbeam.App;
@@ -24,6 +25,7 @@ internal sealed class GpuJobItem
     internal string State { get; set; } = "queued";
     internal string Status { get; set; } = "Queued…";
     internal double? ProgressPercent { get; set; }
+    internal string? EtaText { get; set; }
     internal string? ResultPath { get; set; }
     internal CancellationTokenSource LinkedCts { get; }
 
@@ -31,13 +33,123 @@ internal sealed class GpuJobItem
     {
         try { _cts.Cancel(); } catch (ObjectDisposedException) { }
     }
+
+    internal void DisposeTokens()
+    {
+        try { LinkedCts.Dispose(); } catch (ObjectDisposedException) { }
+        try { _cts.Dispose(); } catch (ObjectDisposedException) { }
+    }
 }
 
-internal sealed class GpuJobContext
+internal sealed class Win32JobObject : IDisposable
+{
+    private nint _handle;
+    private int _disposed;
+
+    internal Win32JobObject()
+    {
+        _handle = CreateJobObjectW(nint.Zero, null);
+        if (_handle == nint.Zero)
+        {
+            return;
+        }
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        int len = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+        nint ptr = Marshal.AllocHGlobal(len);
+        try
+        {
+            Marshal.StructureToPtr(info, ptr, false);
+            _ = SetInformationJobObject(_handle, JobObjectExtendedLimitInformation, ptr, (uint)len);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+    }
+
+    internal bool IsValid => _handle != nint.Zero && Volatile.Read(ref _disposed) == 0;
+
+    internal bool Assign(Process process)
+    {
+        if (!IsValid) return false;
+        try
+        {
+            return AssignProcessToJobObject(_handle, process.Handle);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    internal void TerminateAll()
+    {
+        if (!IsValid) return;
+        try { _ = TerminateJobObject(_handle, 1); } catch { }
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0 && _handle != nint.Zero)
+        {
+            _ = CloseHandle(_handle);
+            _handle = nint.Zero;
+        }
+    }
+
+    private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public nuint MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public nuint Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public nuint ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern nint CreateJobObjectW(nint lpJobAttributes, string? lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool SetInformationJobObject(nint hJob, int infoType, nint lpJobObjectInfo, uint cbJobObjectInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool AssignProcessToJobObject(nint hJob, nint hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool TerminateJobObject(nint hJob, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(nint hObject);
+}
+
+internal sealed class GpuJobContext : IDisposable
 {
     private readonly GpuJobItem _item;
     private readonly GpuJobCoordinator _owner;
     private readonly ConcurrentDictionary<int, byte> _pids = new();
+    private readonly Win32JobObject _jobObject = new();
+    private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
 
     internal GpuJobContext(GpuJobCoordinator owner, GpuJobItem item)
     {
@@ -45,17 +157,40 @@ internal sealed class GpuJobContext
         _item = item;
     }
 
+    internal static string FormatDurationShort(double seconds)
+    {
+        if (seconds < 1) return "<1s";
+        int s = (int)Math.Round(seconds);
+        if (s < 60) return $"{s}s";
+        int m = s / 60;
+        int rem = s % 60;
+        return m < 60 ? $"{m}m {rem:00}s" : $"{m / 60}h {m % 60:00}m";
+    }
+
     internal void ReportProgress(double? percent, string status)
     {
+        double elapsed = _stopwatch.Elapsed.TotalSeconds;
         if (percent is double p)
         {
-            _item.ProgressPercent = Math.Clamp(p, 0, 100);
-            _item.Status = $"{Math.Round(_item.ProgressPercent.Value):0}% · {status}";
+            double clamped = Math.Clamp(p, 0, 100);
+            _item.ProgressPercent = clamped;
+            if (clamped >= 3.0 && clamped < 99.5 && elapsed >= 2.0)
+            {
+                double remaining = elapsed * (100.0 - clamped) / clamped;
+                _item.EtaText = $"~{FormatDurationShort(remaining)} left";
+                _item.Status = $"{Math.Round(clamped):0}% · {_item.EtaText} · {status}";
+            }
+            else
+            {
+                _item.EtaText = null;
+                _item.Status = $"{Math.Round(clamped):0}% · {status}";
+            }
         }
         else
         {
             _item.ProgressPercent = null;
-            _item.Status = status;
+            _item.EtaText = elapsed >= 2.0 ? $"{FormatDurationShort(elapsed)} elapsed" : null;
+            _item.Status = _item.EtaText is not null ? $"{status} ({_item.EtaText})" : status;
         }
         _owner.NotifyUpdated(_item);
     }
@@ -64,6 +199,7 @@ internal sealed class GpuJobContext
     {
         try
         {
+            _jobObject.Assign(process);
             int pid = process.Id;
             _pids.TryAdd(pid, 0);
             _owner.RegisterProcess(pid);
@@ -88,11 +224,17 @@ internal sealed class GpuJobContext
 
     internal void KillOwnedProcesses()
     {
+        _jobObject.TerminateAll();
         foreach (int pid in _pids.Keys.ToArray())
         {
             _pids.TryRemove(pid, out _);
             _owner.KillAndUnregister(pid);
         }
+    }
+
+    public void Dispose()
+    {
+        _jobObject.Dispose();
     }
 }
 
@@ -203,6 +345,7 @@ internal sealed partial class GpuJobCoordinator
         finally
         {
             context.KillOwnedProcesses();
+            context.Dispose();
             if (activeIncremented && Interlocked.Decrement(ref _activeCount) == 0)
             {
                 BusyChanged?.Invoke(false);
@@ -213,7 +356,7 @@ internal sealed partial class GpuJobCoordinator
             {
                 _inProcessGate.Release();
             }
-            item.LinkedCts.Dispose();
+            item.DisposeTokens();
         }
     }
 

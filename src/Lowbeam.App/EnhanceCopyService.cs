@@ -27,6 +27,7 @@ internal static class EnhanceCopyService
 
     internal static readonly IReadOnlyList<EnhanceTool> Tools =
     [
+        new("fast_sharper", "Quick Clean & Sharpen (SPAN-ldl)", "Ultra-fast 2× live-action cleaner & sharpener (SPAN-ldl + temporal denoise). Seconds, not minutes.", "quick sharp", "", "", "spandrel_upscale.py"),
         new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
         new("seedvr2", "Potato Video Rescue (SeedVR2 3B)", "ByteDance SeedVR2 3B diffusion restorer for rescuing blurry or compressed footage without ghosting (slow).", "seedvr2", "", "", "seedvr2_rescue.py"),
         new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
@@ -41,6 +42,7 @@ internal static class EnhanceCopyService
         new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "birefnet_cutout.py"),
         // Sound: splits voices + effects from music & singing, keeping both as separate sound tracks.
         new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py"),
+        new("lavasr", "Rescue Muffled Voice (LavaSR 48 kHz)", "Restores crisp clarity to muffled, distant, or phone-recorded voices at 48 kHz without inventing gibberish.", "clear voice 48k", "", "", "lavasr_rescue.py"),
         new("resemble", "Studio voice restore (Resemble AI)", "Rebuilds muffled, noisy, or thin speech into studio-clear audio without re-encoding video.", "studio voice", "", "", "resemble_voice.py"),
         new("mossformer", "Archival / De-Reverb Rescue (MossFormer2)", "Removes heavy room echo and archival noise at 48 kHz without re-encoding video.", "archival clean", "", "", "mossformer_rescue.py")
     ];
@@ -50,6 +52,21 @@ internal static class EnhanceCopyService
     internal static double ResembleMix { get; set; } = 0.45;
     internal static bool ResembleChainMossFormer { get; set; }
     internal static string StemEngine { get; set; } = "bs_roformer";
+
+    internal static string? FindFastUpscaleModel()
+    {
+        string upscaleDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Upscale");
+        if (!Directory.Exists(upscaleDir))
+        {
+            return null;
+        }
+        List<string> files = Directory.EnumerateFiles(upscaleDir, "*.safetensors")
+            .Concat(Directory.EnumerateFiles(upscaleDir, "*.pth"))
+            .ToList();
+        return files.FirstOrDefault(f => Path.GetFileName(f).Contains("span_multijpg_ldl", StringComparison.OrdinalIgnoreCase))
+            ?? files.FirstOrDefault(f => Path.GetFileName(f).Contains("span", StringComparison.OrdinalIgnoreCase))
+            ?? FindUpscaleModel();
+    }
 
     internal static string? FindUpscaleModel()
     {
@@ -85,11 +102,11 @@ internal static class EnhanceCopyService
     }
     private static string VenvPythonFor(EnhanceTool tool)
     {
-        if (tool.Id is "sharper" or "smoother" or "denoise" or "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
+        if (tool.Id is "fast_sharper" or "sharper" or "smoother" or "denoise" or "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
         }
-        if (tool.Id is "stems" or "resemble" or "mossformer" && File.Exists(LowbeamPaths.AudioPython))
+        if (tool.Id is "stems" or "lavasr" or "resemble" or "mossformer" && File.Exists(LowbeamPaths.AudioPython))
         {
             return LowbeamPaths.AudioPython;
         }
@@ -194,6 +211,14 @@ internal static class EnhanceCopyService
 
     internal static string? FindToolFolder(EnhanceTool tool)
     {
+        if (tool.Id == "fast_sharper" &&
+            FindFastUpscaleModel() is not null &&
+            File.Exists(LowbeamPaths.VisionPython) &&
+            File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+        {
+            return LowbeamPaths.PythonScriptsDir;
+        }
+
         if (tool.Id == "sharper" &&
             FindUpscaleModel() is not null &&
             File.Exists(LowbeamPaths.VisionPython) &&
@@ -231,6 +256,7 @@ internal static class EnhanceCopyService
             string scriptPath = tool.Id switch
             {
                 "stems" => LowbeamPaths.AudioSeparateScript,
+                "lavasr" => LowbeamPaths.LavaSrScript,
                 "cutout" => LowbeamPaths.BiRefNetScript,
                 "resemble" => LowbeamPaths.ResembleScript,
                 "mossformer" => LowbeamPaths.MossFormerScript,
@@ -240,7 +266,7 @@ internal static class EnhanceCopyService
                 "colour" when File.Exists(LowbeamPaths.DdColorScript) => LowbeamPaths.DdColorScript,
                 _ => Path.Combine(ToolsRoot, "enhance_wrappers", tool.Script)
             };
-            return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? ToolsRoot : null;
+            return File.Exists(VenvPythonFor(tool)) && File.Exists(scriptPath) ? LowbeamPaths.PythonScriptsDir : null;
         }
 
         foreach (string root in Roots())
@@ -299,6 +325,11 @@ internal static class EnhanceCopyService
             return await CreateStemsAsync(tool, media, startSeconds, seconds, ffmpeg, status, cancellation);
         }
 
+        if (tool.Id == "lavasr")
+        {
+            return await CreateAudioPythonToolAsync(tool, LowbeamPaths.LavaSrScript, "Rescuing muffled voice (LavaSR v2 48 kHz)…", media, startSeconds, seconds, status, cancellation);
+        }
+
         if (tool.Id == "resemble")
         {
             return await CreateAudioPythonToolAsync(tool, LowbeamPaths.ResembleScript, "Restoring studio voice clarity (Resemble AI)…", media, startSeconds, seconds, status, cancellation);
@@ -314,7 +345,7 @@ internal static class EnhanceCopyService
             return await CreateSeedVr2Async(tool, media, startSeconds, seconds, status, cancellation);
         }
 
-        if (tool.Script is not null && tool.Id != "denoise")
+        if (tool.Script is not null && tool.Id is not ("denoise" or "fast_sharper"))
         {
             return await CreateStillAsync(tool, media, startSeconds, ffmpeg, status, cancellation);
         }
@@ -342,12 +373,91 @@ internal static class EnhanceCopyService
                 try
                 {
                     seconds = Math.Clamp(seconds, 1, MaxVideoSeconds);
+                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
+
+                    string? pipeScript = null;
+                    List<string> pipeArgs = [];
+                    if (tool.Id == "fast_sharper" && FindFastUpscaleModel() is { } fastModel &&
+                        File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+                    {
+                        pipeScript = LowbeamPaths.SpandrelUpscaleScript;
+                        pipeArgs =
+                        [
+                            pipeScript,
+                            "--video-in", media, "--video-out", target,
+                            "--start", ss, "--seconds", len,
+                            "--prepass", "atadenoise",
+                            "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath,
+                            "--model", fastModel
+                        ];
+                    }
+                    else if (tool.Id == "sharper" && FindUpscaleModel() is { } upscaleModel &&
+                        File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+                    {
+                        pipeScript = LowbeamPaths.SpandrelUpscaleScript;
+                        pipeArgs =
+                        [
+                            pipeScript,
+                            "--video-in", media, "--video-out", target,
+                            "--start", ss, "--seconds", len,
+                            "--prepass", "hqdn3d",
+                            "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath,
+                            "--model", upscaleModel
+                        ];
+                    }
+                    else if (tool.Id == "smoother")
+                    {
+                        string rifeV426Pkl = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "RIFE", "rife-v4.26", "train_log", "flownet.pkl");
+                        if (File.Exists(rifeV426Pkl) && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RifeV426Script))
+                        {
+                            pipeScript = LowbeamPaths.RifeV426Script;
+                            pipeArgs =
+                            [
+                                pipeScript,
+                                "--video-in", media, "--video-out", target,
+                                "--start", ss, "--seconds", len,
+                                "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath
+                            ];
+                        }
+                    }
+                    else if (tool.Id == "denoise" && FindFastDvdNetModel() is { } denoiseModel &&
+                        File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.FastDvdNetScript))
+                    {
+                        pipeScript = LowbeamPaths.FastDvdNetScript;
+                        pipeArgs =
+                        [
+                            pipeScript,
+                            "--video-in", media, "--video-out", target,
+                            "--start", ss, "--seconds", len,
+                            "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath,
+                            "--model", denoiseModel, "--sigma", "22"
+                        ];
+                    }
+
+                    if (pipeScript is not null)
+                    {
+                        ctx.ReportProgress(5, $"Streaming {tool.Label} on GPU…");
+                        status($"{tool.Label}: streaming straight through GPU (no temp PNG dump)…");
+                        await RunStreamingAsync(
+                            LowbeamPaths.VisionPython,
+                            Path.GetDirectoryName(pipeScript),
+                            jobToken,
+                            line => ReportDirectPipeProgress(ctx, status, tool.Label, line),
+                            ctx,
+                            pipeArgs.ToArray());
+                        if (!File.Exists(target) || new FileInfo(target).Length < 1024)
+                        {
+                            throw new InvalidDataException("The finished copy was empty.");
+                        }
+                        ctx.ReportProgress(100, "Done");
+                        return target;
+                    }
+
                     string inDir = Path.Combine(work, "in");
                     string outDir = Path.Combine(work, "out");
                     Directory.CreateDirectory(inDir);
                     Directory.CreateDirectory(outDir);
-                    string ss = startSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-                    string len = seconds.ToString("0.###", CultureInfo.InvariantCulture);
 
                     ctx.ReportProgress(5, "Reading video…");
                     status("Reading the video…");
@@ -374,42 +484,14 @@ internal static class EnhanceCopyService
                     {
                         case "sharper":
                             {
-                                string? upscaleModel = FindUpscaleModel();
-                                if (upscaleModel is not null && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
-                                {
-                                    await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken,
-                                        line => ReportPythonProgress(ctx, status, tool.Label, line),
-                                        LowbeamPaths.SpandrelUpscaleScript, "--input-dir", inDir, "--output-dir", outDir, "--model", upscaleModel);
-                                }
-                                else
-                                {
-                                    await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "realesrgan-x4plus", "-s", "2", "-f", "png",
-                                        "-m", Path.Combine(folder, "models"));
-                                }
+                                await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-n", "realesrgan-x4plus", "-s", "2", "-f", "png",
+                                    "-m", Path.Combine(folder, "models"));
                                 break;
                             }
                         case "smoother":
                             {
-                                string rifeV426Pkl = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "RIFE", "rife-v4.26", "train_log", "flownet.pkl");
-                                if (File.Exists(rifeV426Pkl) && File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.RifeV426Script))
-                                {
-                                    await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.RifeV426Script), jobToken,
-                                        line => ReportPythonProgress(ctx, status, tool.Label, line),
-                                        LowbeamPaths.RifeV426Script, "--input-dir", inDir, "--output-dir", outDir);
-                                }
-                                else
-                                {
-                                    await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
-                                }
+                                await RunAsync(exe, folder, jobToken, "-i", inDir, "-o", outDir, "-m", Path.Combine(folder, "rife-v4.6"), "-f", "%08d.png");
                                 outFps = fps * 2;
-                                break;
-                            }
-                        case "denoise":
-                            {
-                                string denoiseModel = FindFastDvdNetModel() ?? throw new InvalidOperationException("FastDVDnet weights are not installed.");
-                                await RunStreamingAsync(LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.FastDvdNetScript), jobToken,
-                                    line => ReportPythonProgress(ctx, status, tool.Label, line),
-                                    LowbeamPaths.FastDvdNetScript, "--input-dir", inDir, "--output-dir", outDir, "--model", denoiseModel, "--sigma", "22");
                                 break;
                             }
                         default:
@@ -466,6 +548,7 @@ internal static class EnhanceCopyService
                 finally
                 {
                     TryDelete(temp);
+                    TryDelete(target + ".part.mp4");
                     RemoveFolder(work);
                 }
             },
@@ -550,6 +633,7 @@ internal static class EnhanceCopyService
                 finally
                 {
                     TryDelete(temp);
+                    TryDelete(target + ".part.mp4");
                     RemoveFolder(work);
                 }
             },
@@ -761,15 +845,16 @@ internal static class EnhanceCopyService
                 }
                 try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 ctx.TrackProcess(proc);
-                string progressLabel = tool.Id == "mossformer" ? "Cleaning reverb & noise (MossFormer2)…" : "Restoring studio voice (Resemble)…";
+                string progressLabel = tool.Id switch
+                {
+                    "mossformer" => "Cleaning reverb & noise (MossFormer2)…",
+                    "lavasr" => "Rescuing muffled voice (LavaSR 48 kHz)…",
+                    _ => "Restoring studio voice (Resemble)…"
+                };
                 Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
                 while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
                 {
-                    if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
-                        double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
-                    {
-                        ctx.ReportProgress(pct, progressLabel);
-                    }
+                    ReportDirectPipeProgress(ctx, status, progressLabel, line);
                 }
                 await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
                 string err = await errTask.ConfigureAwait(false);
@@ -835,11 +920,7 @@ internal static class EnhanceCopyService
                 Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
                 while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
                 {
-                    if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
-                        double.TryParse(line.AsSpan(9).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
-                    {
-                        ctx.ReportProgress(pct, "SeedVR2 3B rescuing video…");
-                    }
+                    ReportDirectPipeProgress(ctx, status, "SeedVR2 3B rescuing video…", line);
                 }
                 await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
                 string err = await errTask.ConfigureAwait(false);
@@ -1034,11 +1115,14 @@ internal static class EnhanceCopyService
     {
         try
         {
-            foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), "lowbeam_enh_*"))
+            foreach (string pattern in new[] { "lowbeam_enh_*", "lowbeam_prev_*" })
             {
-                if (DateTime.UtcNow - Directory.GetCreationTimeUtc(folder) > TimeSpan.FromMinutes(30))
+                foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), pattern))
                 {
-                    RemoveFolder(folder);
+                    if (DateTime.UtcNow - Directory.GetCreationTimeUtc(folder) > TimeSpan.FromMinutes(30))
+                    {
+                        RemoveFolder(folder);
+                    }
                 }
             }
         }
@@ -1067,23 +1151,55 @@ internal static class EnhanceCopyService
         catch (UnauthorizedAccessException) { }
     }
 
-    private static void ReportPythonProgress(GpuJobContext ctx, Action<string> status, string label, string line)
+    private static bool TryParseProgressLine(string line, out double pct, out string? detail)
     {
+        pct = -1;
+        detail = null;
         ReadOnlySpan<char> span = line.AsSpan().Trim();
-        double pct = -1;
         if (span.StartsWith("PROGRESS=", StringComparison.Ordinal))
         {
-            double.TryParse(span["PROGRESS=".Length..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+            ReadOnlySpan<char> rest = span["PROGRESS=".Length..];
+            int bar = rest.IndexOf('|');
+            ReadOnlySpan<char> num = bar >= 0 ? rest[..bar].Trim() : rest.Trim();
+            if (bar >= 0)
+            {
+                string d = rest[(bar + 1)..].Trim().ToString();
+                if (!string.IsNullOrEmpty(d)) detail = d;
+            }
+            return double.TryParse(num, NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
         }
-        else if (span.StartsWith("PROGRESS ", StringComparison.Ordinal))
+        if (span.StartsWith("PROGRESS ", StringComparison.Ordinal))
         {
-            double.TryParse(span["PROGRESS ".Length..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+            ReadOnlySpan<char> rest = span["PROGRESS ".Length..].Trim();
+            return double.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
         }
-        if (pct >= 0)
+        return false;
+    }
+
+    private static void ReportDirectPipeProgress(GpuJobContext ctx, Action<string> status, string label, string line)
+    {
+        if (!TryParseProgressLine(line, out double pct, out string? detail))
+        {
+            return;
+        }
+        double clamped = Math.Clamp(pct, 0, 100);
+        string msg = string.IsNullOrWhiteSpace(detail)
+            ? $"{label} ({(int)Math.Round(clamped)}%)"
+            : $"{label} — {detail}";
+        ctx.ReportProgress(clamped, msg);
+        status(msg);
+    }
+
+    private static void ReportPythonProgress(GpuJobContext ctx, Action<string> status, string label, string line)
+    {
+        if (TryParseProgressLine(line, out double pct, out string? detail))
         {
             double mapped = 35 + Math.Clamp(pct, 0, 100) * 0.50;
-            ctx.ReportProgress(mapped, $"{label} ({(int)Math.Round(pct)}%)");
-            status($"{label}: {(int)Math.Round(pct)}%");
+            string msg = string.IsNullOrWhiteSpace(detail)
+                ? $"{label} ({(int)Math.Round(pct)}%)"
+                : $"{label} — {detail}";
+            ctx.ReportProgress(mapped, msg);
+            status(msg);
         }
     }
 
@@ -1116,10 +1232,14 @@ internal static class EnhanceCopyService
     }
 
     private static Task<string> RunAsync(string file, string? folder, CancellationToken cancellation, params string[] arguments) =>
-        RunStreamingAsync(file, folder, cancellation, onStdoutLine: null, arguments);
+        RunStreamingAsync(file, folder, cancellation, onStdoutLine: null, ctx: null, arguments);
+
+    private static Task<string> RunStreamingAsync(
+        string file, string? folder, CancellationToken cancellation, Action<string>? onStdoutLine, params string[] arguments) =>
+        RunStreamingAsync(file, folder, cancellation, onStdoutLine, ctx: null, arguments);
 
     private static async Task<string> RunStreamingAsync(
-        string file, string? folder, CancellationToken cancellation, Action<string>? onStdoutLine, params string[] arguments)
+        string file, string? folder, CancellationToken cancellation, Action<string>? onStdoutLine, GpuJobContext? ctx, params string[] arguments)
     {
         ProcessStartInfo info = new()
         {
@@ -1143,7 +1263,14 @@ internal static class EnhanceCopyService
         process.Start();
         // Keep the player smooth: the worker yields the processor to the video you are watching.
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
-        GpuJobCoordinator.Shared.RegisterProcess(process.Id);
+        if (ctx is not null)
+        {
+            ctx.TrackProcess(process);
+        }
+        else
+        {
+            GpuJobCoordinator.Shared.RegisterProcess(process.Id);
+        }
         System.Text.StringBuilder stdoutBuilder = new();
         Task output = Task.Run(async () =>
         {
@@ -1173,7 +1300,14 @@ internal static class EnhanceCopyService
         }
         finally
         {
-            GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+            if (ctx is not null)
+            {
+                ctx.UntrackProcess(process);
+            }
+            else
+            {
+                GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+            }
         }
         await output;
         string stdout = stdoutBuilder.ToString();
@@ -1196,14 +1330,19 @@ internal static class EnhanceCopyService
     }
 
     internal static readonly string[] CanonicalPipelineOrder =
-        ["denoise", "darkir", "sharper", "seedvr2", "smoother", "voices", "mossformer"];
+        ["denoise", "darkir", "fast_sharper", "sharper", "seedvr2", "smoother", "voices", "lavasr", "mossformer"];
 
     internal static List<string> OrderPipelineTools(IEnumerable<string> selectedToolIds)
     {
         HashSet<string> set = new(selectedToolIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
-        if (set.Contains("sharper") && set.Contains("seedvr2"))
+        if (set.Contains("seedvr2"))
         {
             set.Remove("sharper");
+            set.Remove("fast_sharper");
+        }
+        else if (set.Contains("sharper") && set.Contains("fast_sharper"))
+        {
+            set.Remove("fast_sharper");
         }
         List<string> ordered = [];
         foreach (string id in CanonicalPipelineOrder)
@@ -1214,6 +1353,115 @@ internal static class EnhanceCopyService
             }
         }
         return ordered;
+    }
+
+    internal static async Task<(string BeforePng, string AfterPng, string Summary)> CreateFramePreviewAsync(
+        IReadOnlyList<string> selectedToolIds,
+        string media,
+        double atSeconds,
+        FfmpegRuntimeValidation ffmpeg,
+        Action<string> status,
+        CancellationToken cancellation)
+    {
+        List<string> ordered = OrderPipelineTools(selectedToolIds)
+            .Where(id => id is "denoise" or "darkir" or "fast_sharper" or "sharper")
+            .ToList();
+        if (ordered.Count == 0)
+        {
+            throw new InvalidOperationException("1-frame preview works with Grain Clean, DarkIR, Quick Clean & Sharpen, or Bigger & Sharper.");
+        }
+
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "Preview 1 Frame",
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_prev_" + Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(work);
+                try
+                {
+                    string beforePng = Path.Combine(work, "before.png");
+                    string curPng = beforePng;
+                    double ss = Math.Max(0, atSeconds);
+
+                    ctx.ReportProgress(15, "Grabbing frame…");
+                    status("Grabbing frame…");
+                    await RunStreamingAsync(
+                        ffmpeg.FfmpegPath, null, jobToken, null, ctx,
+                        "-hide_banner", "-loglevel", "error", "-y",
+                        "-ss", ss.ToString("0.###", CultureInfo.InvariantCulture), "-i", media,
+                        "-frames:v", "1", beforePng);
+                    if (!File.Exists(beforePng))
+                    {
+                        throw new InvalidDataException("Could not grab the current frame.");
+                    }
+
+                    List<string> applied = [];
+                    int step = 0;
+                    foreach (string id in ordered)
+                    {
+                        step++;
+                        string nextPng = Path.Combine(work, $"step_{step}_{id}.png");
+                        double pct = 20 + (step / (double)ordered.Count) * 70;
+                        if (id == "denoise" && FindFastDvdNetModel() is { } denoiseModel && File.Exists(LowbeamPaths.FastDvdNetScript))
+                        {
+                            ctx.ReportProgress(pct, "Preview: FastDVDnet 5-frame denoise…");
+                            status("Preview: cleaning grain across 5 frames…");
+                            string burstDir = Path.Combine(work, "burst");
+                            Directory.CreateDirectory(burstDir);
+                            double burstStart = Math.Max(0, ss - 0.12);
+                            await RunStreamingAsync(
+                                ffmpeg.FfmpegPath, null, jobToken, null, ctx,
+                                "-hide_banner", "-loglevel", "error", "-y",
+                                "-ss", burstStart.ToString("0.###", CultureInfo.InvariantCulture), "-i", media,
+                                "-frames:v", "5", Path.Combine(burstDir, "%04d.png"));
+                            await RunStreamingAsync(
+                                LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.FastDvdNetScript), jobToken, null, ctx,
+                                LowbeamPaths.FastDvdNetScript, "--preview-burst", burstDir, "--output", nextPng, "--model", denoiseModel, "--sigma", "22");
+                            applied.Add("Grain Clean");
+                        }
+                        else if (id == "darkir" && File.Exists(LowbeamPaths.DarkIrFastScript))
+                        {
+                            ctx.ReportProgress(pct, "Preview: DarkIR brighten…");
+                            status("Preview: brightening frame (DarkIR)…");
+                            await RunStreamingAsync(
+                                LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.DarkIrFastScript), jobToken, null, ctx,
+                                LowbeamPaths.DarkIrFastScript, "--image", curPng, nextPng);
+                            applied.Add("DarkIR");
+                        }
+                        else if (id is "fast_sharper" or "sharper" && File.Exists(LowbeamPaths.SpandrelUpscaleScript))
+                        {
+                            string? modelPath = id == "fast_sharper" ? FindFastUpscaleModel() : FindUpscaleModel();
+                            if (modelPath is null) continue;
+                            string label = id == "fast_sharper" ? "SPAN-ldl 2×" : "RealPLKSR 2×";
+                            ctx.ReportProgress(pct, $"Preview: {label}…");
+                            status($"Preview: sharpening frame ({label})…");
+                            await RunStreamingAsync(
+                                LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken, null, ctx,
+                                LowbeamPaths.SpandrelUpscaleScript, "--input", curPng, "--output", nextPng, "--model", modelPath);
+                            applied.Add(label);
+                        }
+                        if (File.Exists(nextPng))
+                        {
+                            curPng = nextPng;
+                        }
+                    }
+
+                    if (string.Equals(curPng, beforePng, StringComparison.OrdinalIgnoreCase) || !File.Exists(curPng))
+                    {
+                        throw new InvalidDataException("Preview produced no enhanced frame.");
+                    }
+                    ctx.ReportProgress(100, "Preview ready");
+                    return (BeforePng: beforePng, AfterPng: curPng, Summary: string.Join(" → ", applied));
+                }
+                catch
+                {
+                    RemoveFolder(work);
+                    throw;
+                }
+            },
+            cancellation,
+            p => p.AfterPng);
     }
 
     internal static async Task<string> CreatePipelineAsync(
@@ -1234,9 +1482,9 @@ internal static class EnhanceCopyService
         }
 
         // Silent videos cannot be voice-cleaned: drop those steps up front instead of failing at the very end.
-        if (ordered.Any(id => id is "voices" or "mossformer") && !await HasAudioStreamAsync(ffmpeg.FfprobePath, media, cancellation).ConfigureAwait(false))
+        if (ordered.Any(id => id is "voices" or "lavasr" or "mossformer") && !await HasAudioStreamAsync(ffmpeg.FfprobePath, media, cancellation).ConfigureAwait(false))
         {
-            ordered.RemoveAll(id => id is "voices" or "mossformer");
+            ordered.RemoveAll(id => id is "voices" or "lavasr" or "mossformer");
             status("This video has no sound, so the voice-cleaning step was skipped.");
             if (ordered.Count == 0)
             {

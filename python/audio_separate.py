@@ -10,16 +10,17 @@ import numpy as np
 import soundfile as sf
 import torch
 
+LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
 TOOLS_ROOT = os.path.join(os.path.expanduser("~"), "Desktop", "PROJECT ZERO", "tools")
-AUDIO_MODELS_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components", "AudioModels")
+AUDIO_MODELS_DIR = os.path.join(LOCAL_COMP, "AudioModels")
 LOCAL_MSST_DIR = os.path.join(AUDIO_MODELS_DIR, "msst")
 MSST_DIR = LOCAL_MSST_DIR if os.path.isdir(LOCAL_MSST_DIR) else os.path.join(TOOLS_ROOT, "msst")
 LEGACY_MSST_WEIGHTS = os.path.join(TOOLS_ROOT, "msst", "weights")
 FFMPEG_EXE = r"C:\ffmpeg\bin\ffmpeg.exe"
-DEEPFILTER_EXE = os.path.join(TOOLS_ROOT, "deepfilter", "deep-filter.exe")
+DEEPFILTER_EXE = os.path.join(LOCAL_COMP, "DeepFilter", "deep-filter.exe") if os.path.isfile(os.path.join(LOCAL_COMP, "DeepFilter", "deep-filter.exe")) else os.path.join(TOOLS_ROOT, "deepfilter", "deep-filter.exe")
 
-BANDIT_CFG = os.path.join(LEGACY_MSST_WEIGHTS, "config_dnr_bandit_bsrnn_multi_mus64.yaml")
-BANDIT_CKPT = os.path.join(LEGACY_MSST_WEIGHTS, "model_bandit_plus_dnr_sdr_11.47.chpt")
+BANDIT_CFG = os.path.join(LOCAL_MSST_DIR, "configs", "config_dnr_bandit_bsrnn_multi_mus64.yaml") if os.path.isfile(os.path.join(LOCAL_MSST_DIR, "configs", "config_dnr_bandit_bsrnn_multi_mus64.yaml")) else os.path.join(LEGACY_MSST_WEIGHTS, "config_dnr_bandit_bsrnn_multi_mus64.yaml")
+BANDIT_CKPT = os.path.join(LOCAL_MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt") if os.path.isfile(os.path.join(LOCAL_MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt")) else os.path.join(LEGACY_MSST_WEIGHTS, "model_bandit_plus_dnr_sdr_11.47.chpt")
 
 
 def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:

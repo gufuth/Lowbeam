@@ -35,8 +35,8 @@ try {
 
     foreach ($req in @(
         "Lowbeam.App.exe", "libmpv-2.dll", "onnxruntime.dll",
-        "python\_ort_cuda.py", "python\_speech_prep.py", "python\darkir_fast.py", "python\propainter_erase.py",
-        "python\siglip2_scene_search.py", "python\resemble_voice.py", "python\rife_v426.py",
+        "python\_ort_cuda.py", "python\_speech_prep.py", "python\_video_pipe.py", "python\darkir_fast.py", "python\propainter_erase.py",
+        "python\siglip2_scene_search.py", "python\resemble_voice.py", "python\lavasr_rescue.py", "python\rife_v426.py",
         "python\spandrel_upscale.py", "python\seedvr2_rescue.py", "python\pulse_upscale.py",
         "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\qwen3_asr.py",
         "python\mossformer_rescue.py", "python\pmrf_faces.py", "python\fastdvdnet_denoise.py", "python\raw_decode.py",

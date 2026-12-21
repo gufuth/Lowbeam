@@ -59,8 +59,14 @@ def _install_rife_model_shims() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input-dir", required=True)
-    ap.add_argument("--output-dir", required=True)
+    ap.add_argument("--input-dir", default=None)
+    ap.add_argument("--output-dir", default=None)
+    ap.add_argument("--video-in", default=None)
+    ap.add_argument("--video-out", default=None)
+    ap.add_argument("--start", type=float, default=0.0)
+    ap.add_argument("--seconds", type=float, default=0.0)
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     ap.add_argument("--model-dir", default=RIFE_V426_DIR)
     args = ap.parse_args()
 
@@ -84,6 +90,69 @@ def main() -> int:
     model.device()
     print(f"ENGINE=rife_v4.26 ({device.type})", flush=True)
 
+    def rgb_to_tensor(rgb: np.ndarray) -> tuple[torch.Tensor, int, int]:
+        h, w = rgb.shape[:2]
+        t = torch.from_numpy(rgb.copy()).to(device, non_blocking=True).permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
+        ph = ((h - 1) // 64 + 1) * 64
+        pw = ((w - 1) // 64 + 1) * 64
+        if ph != h or pw != w:
+            t = F.pad(t, (0, pw - w, 0, ph - h))
+        return t, h, w
+
+    def tensor_to_rgb_bytes(t: torch.Tensor, h: int, w: int) -> bytes:
+        arr = (t[0, :, :h, :w].clamp(0, 1).permute(1, 2, 0) * 255.0).round().to(torch.uint8).cpu().numpy()
+        return arr.tobytes()
+
+    if args.video_in and args.video_out:
+        import time
+        from _video_pipe import read_exact, run_piped_video
+
+        def process_pipe(dec, enc, w: int, h: int, total_frames: int, t0: float) -> int:
+            frame_bytes = w * h * 3
+            raw0 = read_exact(dec.stdout, frame_bytes)
+            if len(raw0) < frame_bytes:
+                raise RuntimeError("No frames decoded from input video.")
+            rgb0 = np.frombuffer(raw0, dtype=np.uint8).reshape(h, w, 3)
+            prev_t, _, _ = rgb_to_tensor(rgb0)
+            enc.stdin.write(raw0)
+            done = 1
+            with torch.inference_mode():
+                while True:
+                    raw = read_exact(dec.stdout, frame_bytes)
+                    if len(raw) < frame_bytes:
+                        break
+                    cur_rgb = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
+                    cur_t, _, _ = rgb_to_tensor(cur_rgb)
+                    with torch.amp.autocast("cuda", dtype=torch.float16, enabled=(device.type == "cuda")):
+                        mid = model.inference(prev_t, cur_t, timestep=0.5, scale=1.0)
+                    enc.stdin.write(tensor_to_rgb_bytes(mid, h, w))
+                    enc.stdin.write(raw)
+                    prev_t = cur_t
+                    done += 1
+                    if done % 6 == 0 or done == total_frames:
+                        elapsed = max(0.001, time.perf_counter() - t0)
+                        fps_now = done / elapsed
+                        pct = min(99, int(done * 100 / max(1, total_frames)))
+                        print(f"PROGRESS={pct}|{fps_now:.1f} fps ({done}/{total_frames})", flush=True)
+            return done
+
+        try:
+            frames_done, elapsed = run_piped_video(
+                args.video_in, args.video_out, args.start, args.seconds,
+                scale_factor=1, fps_multiplier=2, prepass="none",
+                process_fn=process_pipe, ffmpeg=args.ffmpeg, ffprobe=args.ffprobe,
+            )
+            print(f"PROGRESS=100|{frames_done / elapsed:.1f} fps ({frames_done}/{frames_done})", flush=True)
+        finally:
+            del model
+            if torch.cuda.is_available():
+                print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
+                torch.cuda.empty_cache()
+        return 0
+
+    if not args.input_dir or not args.output_dir:
+        raise ValueError("Provide either --video-in/--video-out or --input-dir/--output-dir.")
+
     frames = sorted(glob.glob(os.path.join(args.input_dir, "*.png")))
     if not frames:
         raise RuntimeError(f"No PNG frames found in {args.input_dir}")
@@ -92,14 +161,7 @@ def main() -> int:
     out_idx = 1
 
     def to_tensor(bgr: np.ndarray) -> tuple[torch.Tensor, int, int]:
-        h, w = bgr.shape[:2]
-        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-        t = torch.from_numpy(rgb).to(device, non_blocking=True).permute(2, 0, 1).unsqueeze(0).float().div_(255.0)
-        ph = ((h - 1) // 64 + 1) * 64
-        pw = ((w - 1) // 64 + 1) * 64
-        if ph != h or pw != w:
-            t = F.pad(t, (0, pw - w, 0, ph - h))
-        return t, h, w
+        return rgb_to_tensor(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
 
     def save_tensor(t: torch.Tensor, h: int, w: int, idx: int) -> None:
         arr = (t[0, :, :h, :w].clamp(0, 1).permute(1, 2, 0) * 255.0).round().to(torch.uint8).cpu().numpy()

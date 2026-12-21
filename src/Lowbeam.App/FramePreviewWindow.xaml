@@ -1,0 +1,49 @@
+<Window x:Class="Lowbeam.App.FramePreviewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Lowbeam.App"
+        Title="1-Frame AI Preview"
+        Width="960" Height="640" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        Background="#0F1012"
+        Foreground="#F3F4F6"
+        KeyDown="Window_KeyDown">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock Text="1-Frame Before / After Preview" FontSize="15" FontWeight="SemiBold" Foreground="#F3F4F6" />
+                <TextBlock x:Name="PreviewSubtitleText" Text="Drag the divider to compare Original vs Enhanced." FontSize="11.5" Foreground="#9CA3AF" Margin="0,2,0,0" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="Drag divider · Esc to close" FontSize="11" Foreground="#7A8291" VerticalAlignment="Center" />
+        </Grid>
+
+        <Border Grid.Row="1" Background="#14161A" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+            <local:BeforeAfterSlider x:Name="PreviewSlider" SplitPosition="0.5" />
+        </Border>
+
+        <Grid Grid.Row="2" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="PreviewHintText" Text="Satisfied with this look? Close and click Run to render the clip." FontSize="11.5" Foreground="#9CA3AF" VerticalAlignment="Center" />
+            <Button Grid.Column="1" Content="Close" MinWidth="92" Height="32" Margin="0,0,8,0"
+                    Background="#181B20" Foreground="#F3F4F6" BorderBrush="#262B33" BorderThickness="1"
+                    Cursor="Hand" Click="Close_Click" />
+            <Button Grid.Column="2" Content="Looks Good — Run Clip" MinWidth="168" Height="32"
+                    Background="#E6BC6A" Foreground="#0F1012" FontWeight="SemiBold" BorderThickness="0"
+                    Cursor="Hand" Click="RunClip_Click" />
+        </Grid>
+    </Grid>
+</Window>

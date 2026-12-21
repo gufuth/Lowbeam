@@ -470,6 +470,7 @@ public partial class MainWindow : Window
         Hide();
         _refreshTimer.Stop();
         _playheadTimer.Stop();
+        CancelAndDisposeHoverCts();
         _heatmapCts?.Cancel();
         _soundWaveformCts?.Cancel();
         _manualTranslateCts?.Cancel();
@@ -504,9 +505,10 @@ public partial class MainWindow : Window
         }
         if (Environment.TickCount64 < _seekGraceUntilMs)
         {
-            if (Environment.TickCount64 >= _seekIssuedAtMs + 250 &&
+            if (HasSeekRestartCompleted() &&
+                Environment.TickCount64 >= _seekIssuedAtMs + 120 &&
                 _pendingSeekTargetMs >= 0 &&
-                Math.Abs(observedPosMs - _pendingSeekTargetMs) <= 350)
+                Math.Abs(observedPosMs - _pendingSeekTargetMs) <= 450)
             {
                 _seekGraceUntilMs = 0;
                 _pendingSeekTargetMs = -1;
@@ -5043,8 +5045,10 @@ public partial class MainWindow : Window
     {
         if (!_timelineDragging)
         {
+            UpdateTimelineHoverPreview(e);
             return;
         }
+        HideTimelineHoverPreview();
         if (e.LeftButton != MouseButtonState.Pressed)
         {
             CommitTimelineScrub();
@@ -5087,7 +5091,8 @@ public partial class MainWindow : Window
         long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
         _pendingSeekTargetMs = targetMs;
         _seekIssuedAtMs = Environment.TickCount64;
-        _seekGraceUntilMs = _seekIssuedAtMs + 1200;
+        _seekGraceUntilMs = _seekIssuedAtMs + 1500;
+        _seekRestartGenAtCommit = _engine?.PlaybackRestartGeneration ?? 0;
         if (TimelineSlider.IsMouseCaptured)
         {
             TimelineSlider.ReleaseMouseCapture();
@@ -5132,7 +5137,8 @@ public partial class MainWindow : Window
             long targetMs = Math.Clamp((long)Math.Round(TimelineSlider.Value), 0, (long)Math.Max(0, TimelineSlider.Maximum));
             _pendingSeekTargetMs = targetMs;
             _seekIssuedAtMs = Environment.TickCount64;
-            _seekGraceUntilMs = _seekIssuedAtMs + 1200;
+            _seekRestartGenAtCommit = _engine?.PlaybackRestartGeneration ?? 0;
+            _seekGraceUntilMs = _seekIssuedAtMs + 1500;
             _engine?.Seek(targetMs);
             CurrentTimeText.Text = FormatTime(targetMs);
             UpdateShelfPlayhead(targetMs);

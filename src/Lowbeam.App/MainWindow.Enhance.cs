@@ -98,6 +98,7 @@ public partial class MainWindow
         }
         if (VideoRangeSummaryText is not null) VideoRangeSummaryText.Text = FormatScopeSummary(_videoEnhanceScope);
         if (AudioRangeSummaryText is not null) AudioRangeSummaryText.Text = FormatScopeSummary(_audioEnhanceScope);
+        if (SoundScopeSummaryText is not null) SoundScopeSummaryText.Text = FormatScopeSummary(_audioEnhanceScope);
 
         System.Windows.Media.Brush gold = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58));
         System.Windows.Media.Brush muted = (System.Windows.Media.Brush)FindResource("MutedTextBrush");
@@ -108,6 +109,10 @@ public partial class MainWindow
         if (AudioScopeWholeBtn is not null) AudioScopeWholeBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.WholeVideo ? gold : muted;
         if (AudioScopeMarkedBtn is not null) AudioScopeMarkedBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.MarkedRange ? gold : muted;
         if (AudioScope10sBtn is not null) AudioScope10sBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.Preview10s ? gold : muted;
+
+        if (SoundScopeWholeBtn is not null) SoundScopeWholeBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.WholeVideo ? gold : muted;
+        if (SoundScopeMarkedBtn is not null) SoundScopeMarkedBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.MarkedRange ? gold : muted;
+        if (SoundScope10sBtn is not null) SoundScope10sBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.Preview10s ? gold : muted;
 
         UpdateEnhStackButtonUi();
     }
@@ -156,19 +161,26 @@ public partial class MainWindow
         EnhFramePanel.Visibility = clip ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private Button[] EnhButtons => [EnhVoicesButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
-    private System.Windows.Controls.CheckBox[] EnhStackChecks => [EnhDenoiseCheck, EnhDarkIrCheck, EnhSharperCheck, EnhSeedVr2Check, EnhSmootherCheck, EnhCleanAudioCheck];
+    private Button[] EnhButtons => [EnhVoicesButton, EnhLavaSrButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
+    private System.Windows.Controls.CheckBox[] EnhStackChecks => [EnhDenoiseCheck, EnhDarkIrCheck, EnhFastSharperCheck, EnhSharperCheck, EnhSeedVr2Check, EnhSmootherCheck, EnhCleanAudioCheck];
     private string? _enhStackResult;
 
     private void EnhStackCheck_Changed(object sender, RoutedEventArgs e)
     {
-        if (sender == EnhSeedVr2Check && EnhSeedVr2Check.IsChecked == true && EnhSharperCheck is not null)
+        if (sender == EnhSeedVr2Check && EnhSeedVr2Check.IsChecked == true)
         {
-            EnhSharperCheck.IsChecked = false;
+            if (EnhSharperCheck is not null) EnhSharperCheck.IsChecked = false;
+            if (EnhFastSharperCheck is not null) EnhFastSharperCheck.IsChecked = false;
         }
-        else if (sender == EnhSharperCheck && EnhSharperCheck.IsChecked == true && EnhSeedVr2Check is not null)
+        else if (sender == EnhSharperCheck && EnhSharperCheck.IsChecked == true)
         {
-            EnhSeedVr2Check.IsChecked = false;
+            if (EnhSeedVr2Check is not null) EnhSeedVr2Check.IsChecked = false;
+            if (EnhFastSharperCheck is not null) EnhFastSharperCheck.IsChecked = false;
+        }
+        else if (sender == EnhFastSharperCheck && EnhFastSharperCheck.IsChecked == true)
+        {
+            if (EnhSeedVr2Check is not null) EnhSeedVr2Check.IsChecked = false;
+            if (EnhSharperCheck is not null) EnhSharperCheck.IsChecked = false;
         }
         _enhStackResult = null;
         if (_enhCancellation is null && EnhStatus is not null)
@@ -185,6 +197,15 @@ public partial class MainWindow
         if (EnhRunStackButton is null || EnhRunStackButtonText is null)
         {
             return;
+        }
+        bool hasFastPreviewTool =
+            EnhDenoiseCheck?.IsChecked == true ||
+            EnhDarkIrCheck?.IsChecked == true ||
+            EnhFastSharperCheck?.IsChecked == true ||
+            EnhSharperCheck?.IsChecked == true;
+        if (EnhPreviewFrameBtn is not null)
+        {
+            EnhPreviewFrameBtn.IsEnabled = _enhCancellation is null && hasFastPreviewTool;
         }
         if (_enhCancellation is not null && _enhActiveTool is null)
         {
@@ -215,6 +236,80 @@ public partial class MainWindow
             ? $"Run 1 fix on {scopeWord}"
             : $"Run {count} fixes in tandem on {scopeWord}";
         EnhRunStackButton.IsEnabled = _enhCancellation is null;
+    }
+
+    private async void EnhPreviewFrame_Click(object sender, RoutedEventArgs e)
+    {
+        if (_enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
+        {
+            EnhStatus.Text = "Another GPU job is already running.";
+            return;
+        }
+        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
+        {
+            EnhStatus.Text = "Play a video first.";
+            return;
+        }
+
+        List<string> selected = EnhStackChecks
+            .Where(c => c?.IsChecked == true && c.Tag is string)
+            .Select(c => (string)c.Tag)
+            .ToList();
+        double posSec = Math.Max(0, (_engine?.Read()?.PositionMilliseconds ?? 0) / 1000.0);
+
+        using CancellationTokenSource cancellation = new();
+        _enhCancellation = cancellation;
+        foreach (Button b in EnhButtons) b.IsEnabled = false;
+        foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks) cb.IsEnabled = false;
+        if (EnhPreviewFrameBtn is not null) EnhPreviewFrameBtn.IsEnabled = false;
+        if (EnhRunStackButton is not null) EnhRunStackButton.IsEnabled = false;
+        EnhProgress.IsIndeterminate = true;
+        EnhProgress.Visibility = Visibility.Visible;
+        EnhStatus.Text = "Testing current frame (~1–2s)…";
+
+        string? previewDir = null;
+        bool runClip = false;
+        try
+        {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                EnhStatus.Text = "FFmpeg is not ready on this PC.";
+                return;
+            }
+            (string beforePng, string afterPng, string summary) = await EnhanceCopyService.CreateFramePreviewAsync(
+                selected, media, posSec, ffmpeg,
+                msg => Dispatcher.BeginInvoke(() => EnhStatus.Text = msg),
+                cancellation.Token);
+            previewDir = Path.GetDirectoryName(beforePng);
+            EnhStatus.Text = $"Preview ready ({summary}).";
+            FramePreviewWindow dlg = new(beforePng, afterPng, summary) { Owner = this };
+            dlg.ShowDialog();
+            runClip = dlg.RunClipRequested;
+        }
+        catch (OperationCanceledException)
+        {
+            EnhStatus.Text = "Preview cancelled.";
+        }
+        catch (Exception ex)
+        {
+            EnhStatus.Text = $"Preview failed: {ex.Message}";
+        }
+        finally
+        {
+            _enhCancellation = null;
+            EnhProgress.Visibility = Visibility.Collapsed;
+            ResetEnhButtons();
+            if (!string.IsNullOrWhiteSpace(previewDir) && Directory.Exists(previewDir))
+            {
+                try { Directory.Delete(previewDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        if (runClip && EnhRunStackButton is not null)
+        {
+            EnhRunStack_Click(EnhRunStackButton, new RoutedEventArgs());
+        }
     }
 
     private async void EnhRunStack_Click(object sender, RoutedEventArgs e)
@@ -254,7 +349,7 @@ public partial class MainWindow
             return;
         }
 
-        bool useCloud = CloudGpuSettingsStore.Load().Enabled && selected.Any(id => id is "sharper" or "smoother" or "darkir");
+        bool useCloud = CloudGpuService.IsCloudEnabledAndReady() && selected.Any(id => id is "sharper" or "smoother" or "darkir");
         foreach (string id in selected)
         {
             if (id == "darkir")
@@ -288,6 +383,8 @@ public partial class MainWindow
         foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks) cb.IsEnabled = false;
         EnhRunStackButtonText.Text = "Cancel";
         EnhRunStackButton.IsEnabled = true;
+        EnhProgress.IsIndeterminate = true;
+        EnhProgress.Value = 0;
         EnhProgress.Visibility = Visibility.Visible;
         EnhStatus.Text = selected.Count == 1 ? "Starting…" : $"Starting {selected.Count}-tool tandem pipeline…";
 
@@ -308,6 +405,7 @@ public partial class MainWindow
             _enhStackResult = result;
             RememberCopy(result, selected.Count == 1 ? selected[0] : $"{selected.Count}× Tandem AI");
             EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
+            OfferWatchCompare(result, isWholeVideo);
         }
         catch (OperationCanceledException)
         {
@@ -460,14 +558,14 @@ public partial class MainWindow
             return;
         }
 
-        bool useCloud = CloudGpuSettingsStore.Load().Enabled && tool.Id is "sharper" or "smoother";
+        bool useCloud = CloudGpuService.IsCloudEnabledAndReady() && tool.Id is "sharper" or "smoother";
         if (!useCloud && EnhanceCopyService.WhyNot(tool) is { } missing)
         {
             EnhStatus.Text = missing; _musicOffAuto = false; ActionStatusText.Text = missing;
             return;
         }
 
-        bool isAudioTool = tool.Id is "voices" or "resemble" or "mossformer" or "stems";
+        bool isAudioTool = tool.Id is "voices" or "lavasr" or "resemble" or "mossformer" or "stems";
         (double start, double durationSec) = ResolveScopeRange(isAudioTool ? _audioEnhanceScope : _videoEnhanceScope);
         using CancellationTokenSource cancellation = new();
         _enhCancellation = cancellation;
@@ -487,8 +585,15 @@ public partial class MainWindow
         }
 
         button.Content = "Cancel";
+        EnhProgress.IsIndeterminate = true;
+        EnhProgress.Value = 0;
         EnhProgress.Visibility = Visibility.Visible;
-        if (AudioEnhProgress is not null && isAudioTool) AudioEnhProgress.Visibility = Visibility.Visible;
+        if (AudioEnhProgress is not null && isAudioTool)
+        {
+            AudioEnhProgress.IsIndeterminate = true;
+            AudioEnhProgress.Value = 0;
+            AudioEnhProgress.Visibility = Visibility.Visible;
+        }
         EnhStatus.Text = "Starting…";
         if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = "Starting…";
 
@@ -502,6 +607,7 @@ public partial class MainWindow
             ResetEnhButtons();
             return;
         }
+        string? readyButtonLabel = null;
         try
         {
             // Run on a worker thread so folder cleanup and process waits never freeze the window.
@@ -517,46 +623,41 @@ public partial class MainWindow
             string readyMsg = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
             EnhStatus.Text = readyMsg;
             if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = readyMsg;
-            _enhCancellation = null;
-            ResetEnhButtons();
             if (tool.Id == "stems" && _musicOffAuto)
             {
                 _musicOffAuto = false;
                 _enhResult = null;
                 _enhActiveTool = null;
-                ResetEnhButtons();
                 await LaunchMediaAsync(result, null, null);
                 ActionStatusText.Text = "Music off: playing the voices-only copy";
                 return;
             }
 
-            button.Content = result.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "Open the new picture" : "Watch the new copy";
+            readyButtonLabel = result.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "Open the new picture" : "Watch the new copy";
         }
         catch (OperationCanceledException)
         {
             EnhStatus.Text = "Cancelled. Nothing changed.";
             if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = "Cancelled. Nothing changed.";
             _enhActiveTool = null;
-            _enhCancellation = null;
             _musicOffAuto = false;
-            ResetEnhButtons();
         }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or InvalidDataException or
-            InvalidOperationException or ArgumentException or TimeoutException or
-            System.ComponentModel.Win32Exception)
+        catch (Exception exception)
         {
             EnhStatus.Text = $"It could not finish: {exception.Message}";
             if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = $"It could not finish: {exception.Message}";
             _enhActiveTool = null;
-            _enhCancellation = null;
-            ResetEnhButtons();
         }
         finally
         {
             _enhCancellation = null;
             EnhProgress.Visibility = Visibility.Collapsed;
             if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
+            ResetEnhButtons();
+            if (readyButtonLabel is not null)
+            {
+                button.Content = readyButtonLabel;
+            }
         }
     }
 
@@ -580,13 +681,13 @@ public partial class MainWindow
             return;
         }
 
-        bool useCloud = CloudGpuSettingsStore.Load().Enabled;
+        bool useCloud = CloudGpuService.IsCloudEnabledAndReady();
         if (!useCloud)
         {
-            string propainterPy = Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "venv", "Scripts", "python.exe");
-            string propainterEntry = Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "inference_propainter.py");
+            string compProPainter = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "ProPainter", "inference_propainter.py");
+            string legacyProPainter = Path.Combine(LowbeamPaths.ToolsRoot, "propainter", "inference_propainter.py");
             if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.ProPainterScript) ||
-                !File.Exists(propainterPy) || !File.Exists(propainterEntry))
+                (!File.Exists(compProPainter) && !File.Exists(legacyProPainter)))
             {
                 string msg = "ProPainter local erasure weights/environment are not installed on this PC (enable Cloud GPU in Settings or install tools/propainter).";
                 EnhStatus.Text = msg;
@@ -656,6 +757,8 @@ public partial class MainWindow
             }
 
             EnhProPainterButton.IsEnabled = false;
+            EnhProgress.IsIndeterminate = true;
+            EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             EnhStatus.Text = useCloud
                 ? "Uploading clip + mask to Colab Cloud GPU (0 MB local VRAM)…"

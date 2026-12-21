@@ -79,8 +79,6 @@ public partial class MainWindow
             double seconds = (_engine.Read()?.LengthMilliseconds ?? 0) / 1000d;
             _stemsBusy = true;
             using CancellationTokenSource cancellation = new();
-            JobRow job = BeginJob("Split voice and music", Path.GetFileName(media), () => cancellation.Cancel());
-            job.Status = "Separating voices from music. This can take a while; the video keeps playing.";
             ActionStatusText.Text = "Splitting voice from music…";
             RefreshStemUi();
             HeavyJob(true);
@@ -89,17 +87,14 @@ public partial class MainWindow
                 (string? made, string? reason) = await Task.Run(() => EnhanceCopyService.SeparateWholeFilmAsync(media, seconds, cancellation.Token));
                 if (made is null)
                 {
-                    EndJob(job, "failed", reason ?? "Could not finish.");
                     ActionStatusText.Text = reason ?? "Could not split the sound.";
                     return false;
                 }
 
-                EndJob(job, "done", "Done. Voice and music are ready.", made);
                 voicePath = made;
             }
             catch (OperationCanceledException)
             {
-                EndJob(job, "stopped", "Cancelled. Nothing changed.");
                 ActionStatusText.Text = "Splitting cancelled.";
                 return false;
             }
