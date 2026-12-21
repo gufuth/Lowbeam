@@ -743,6 +743,82 @@ internal static class EnhanceCopyService
 
     internal static string MusicOffMusicPath(string media) => Path.Combine(MusicOffCacheFolder(media), "voices", "music.wav");
 
+    internal static string VoiceRescueCachePath(string media, bool fromVocalStem)
+    {
+        FileInfo info = new(media);
+        string tag = fromVocalStem ? $"stem|{StemEngine}" : "raw";
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|lavasr_v2|{tag}")))[..16];
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Lowbeam", "cache", "voice_rescue", key, "rescued_48k.wav");
+    }
+
+    internal static async Task<(string? WavPath, string? Reason)> PrepareLiveVoiceRescueAsync(
+        string media, string? vocalStemPath, FfmpegRuntimeValidation ffmpeg, CancellationToken cancellation)
+    {
+        bool useStem = !string.IsNullOrWhiteSpace(vocalStemPath) && File.Exists(vocalStemPath);
+        string cached = VoiceRescueCachePath(media, useStem);
+        if (File.Exists(cached) && new FileInfo(cached).Length > 4096)
+        {
+            return (cached, null);
+        }
+
+        EnhanceTool? tool = Tools.FirstOrDefault(t => t.Id == "lavasr");
+        if (tool is null || WhyNot(tool) is not null)
+        {
+            return (null, "LavaSR v2 voice rescue is not installed on this PC.");
+        }
+        if (GpuJobCoordinator.Shared.IsBusy)
+        {
+            return (null, "Another GPU tool is still working. Try again when the Jobs card is clear.");
+        }
+
+        string sourceAudio = useStem ? vocalStemPath! : media;
+        Directory.CreateDirectory(Path.GetDirectoryName(cached)!);
+        string part = cached + ".part.wav";
+        try
+        {
+            string outPath = await GpuJobCoordinator.Shared.EnqueueAsync(
+                useStem ? "Live Voice Rescue (+ Music Off)" : "Live Voice Rescue (48 kHz)",
+                Path.GetFileName(media),
+                async (ctx, jobToken) =>
+                {
+                    ctx.ReportProgress(10, "Rescuing muffled voice (LavaSR 48 kHz)…");
+                    await RunStreamingAsync(
+                        LowbeamPaths.AudioPython,
+                        LowbeamPaths.PythonScriptsDir,
+                        jobToken,
+                        line => ReportDirectPipeProgress(ctx, _ => { }, "Live Voice Rescue (48 kHz)", line),
+                        ctx,
+                        LowbeamPaths.LavaSrScript,
+                        "--input", sourceAudio,
+                        "--output", part,
+                        "--ffmpeg", ffmpeg.FfmpegPath);
+                    if (!File.Exists(part) || new FileInfo(part).Length < 4096)
+                    {
+                        throw new InvalidDataException("LavaSR produced no audio.");
+                    }
+                    File.Move(part, cached, overwrite: true);
+                    ctx.ReportProgress(100, "Live Voice Rescue ready");
+                    return cached;
+                },
+                cancellation,
+                p => p).ConfigureAwait(false);
+            return (outPath, null);
+        }
+        catch (OperationCanceledException)
+        {
+            TryDelete(part);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            TryDelete(part);
+            return (null, ex.Message);
+        }
+    }
+
     /// <summary>Whole-film voices only, kept in the cache. Returns the file, or a plain reason it could not be made.</summary>
     internal static async Task<(string? Voice, string? Reason)> SeparateWholeFilmAsync(
         string media, double seconds, CancellationToken cancellation)

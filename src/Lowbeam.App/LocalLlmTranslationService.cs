@@ -19,7 +19,9 @@ namespace Lowbeam.App;
 internal static partial class LocalLlmTranslationService
 {
     private const int DefaultBatchSize = 30;
-    private const int ContextLines = 3;
+    internal const int PriorContextLines = 6;
+    internal const int TrailingContextLines = 2;
+    private const int SummaryChunkChars = 6_000;
 
     internal static string FindLlamaServer() => FindLlamaServersOrdered().FirstOrDefault() ?? string.Empty;
 
@@ -100,6 +102,44 @@ internal static partial class LocalLlmTranslationService
             ?? string.Empty;
     }
 
+    internal static IReadOnlyList<string> ChunkTranscriptForSummary(string transcriptText, int maxChunkChars = SummaryChunkChars)
+    {
+        if (string.IsNullOrWhiteSpace(transcriptText))
+        {
+            return [];
+        }
+        if (transcriptText.Length <= maxChunkChars)
+        {
+            return [transcriptText.Trim()];
+        }
+        List<string> chunks = [];
+        StringBuilder cur = new(maxChunkChars + 256);
+        foreach (string line in transcriptText.Replace("\r\n", "\n").Split('\n'))
+        {
+            if (cur.Length > 0 && cur.Length + line.Length + 1 > maxChunkChars)
+            {
+                chunks.Add(cur.ToString().Trim());
+                cur.Clear();
+            }
+            if (line.Length > maxChunkChars)
+            {
+                for (int off = 0; off < line.Length; off += maxChunkChars)
+                {
+                    chunks.Add(line.Substring(off, Math.Min(maxChunkChars, line.Length - off)));
+                }
+            }
+            else
+            {
+                cur.AppendLine(line);
+            }
+        }
+        if (cur.Length > 0)
+        {
+            chunks.Add(cur.ToString().Trim());
+        }
+        return chunks;
+    }
+
     internal static async Task<string> SummarizeTranscriptAsync(
         string transcriptText,
         string mediaName,
@@ -110,38 +150,102 @@ internal static partial class LocalLlmTranslationService
             return "No transcript text available to summarize yet.";
         }
 
-        string trimmed = transcriptText.Length > 12_000
-            ? transcriptText[..12_000] + "\n..."
-            : transcriptText;
+        IReadOnlyList<string> chunks = ChunkTranscriptForSummary(transcriptText);
 
         return await RunWithLlamaServerAsync(
-            "Summarize recording (Local AI)",
+            "Summarize & chapters (Local AI)",
             mediaName,
             async (http, ctx, jobToken) =>
             {
-                ctx.ReportProgress(35, "Summarizing transcript locally…");
-                var payload = new
+                static async Task<string> AskAsync(HttpClient client, string system, string user, int maxTokens, CancellationToken ct)
                 {
-                    model = "local",
-                    temperature = 0.2,
-                    max_tokens = 1024,
-                    messages = new[]
+                    var payload = new
                     {
-                        new { role = "system", content = "You summarize audio/video transcripts in clear, plain English: 1 brief overview sentence followed by 3 to 6 concise bullet points." },
-                        new { role = "user", content = "Summarize this recording transcript:\n\n" + trimmed }
+                        model = "local",
+                        temperature = 0.2,
+                        max_tokens = maxTokens,
+                        messages = new[]
+                        {
+                            new { role = "system", content = system },
+                            new { role = "user", content = user }
+                        }
+                    };
+                    using StringContent content = new(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+                    using HttpResponseMessage response = await client.PostAsync("/v1/chat/completions", content, ct).ConfigureAwait(false);
+                    response.EnsureSuccessStatusCode();
+                    string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                    using JsonDocument doc = JsonDocument.Parse(json);
+                    return doc.RootElement
+                        .GetProperty("choices")[0]
+                        .GetProperty("message")
+                        .GetProperty("content")
+                        .GetString()?.Trim() ?? string.Empty;
+                }
+
+                if (chunks.Count <= 1)
+                {
+                    ctx.ReportProgress(35, "Summarizing transcript & chapters locally…");
+                    string single = await AskAsync(
+                        http,
+                        "You summarize audio/video transcripts in clear, plain English: 1 brief overview sentence, 3 to 6 concise key takeaways, and a short 'Chapters' list with [mm:ss] timestamps from the transcript.",
+                        "Summarize and list chapters for this recording:\n\n" + chunks[0],
+                        1024,
+                        jobToken).ConfigureAwait(false);
+                    ctx.ReportProgress(100, "Done");
+                    return string.IsNullOrWhiteSpace(single) ? "No summary generated." : single;
+                }
+
+                List<string> partNotes = new(chunks.Count);
+                for (int i = 0; i < chunks.Count; i++)
+                {
+                    jobToken.ThrowIfCancellationRequested();
+                    double pct = 15 + (65.0 * (i + 1) / chunks.Count);
+                    ctx.ReportProgress(pct, $"Reading part {i + 1} of {chunks.Count}…");
+                    string note = await AskAsync(
+                        http,
+                        "Extract the key points and 2 to 4 timestamped topic shifts ([mm:ss] Topic) from this transcript section in concise plain English.",
+                        $"Section {i + 1} of {chunks.Count}:\n\n{chunks[i]}",
+                        512,
+                        jobToken).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(note))
+                    {
+                        partNotes.Add($"Part {i + 1}:\n{note}");
                     }
-                };
-                using StringContent content = new(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-                using HttpResponseMessage response = await http.PostAsync("/v1/chat/completions", content, jobToken).ConfigureAwait(false);
-                response.EnsureSuccessStatusCode();
-                string json = await response.Content.ReadAsStringAsync(jobToken).ConfigureAwait(false);
-                using JsonDocument doc = JsonDocument.Parse(json);
+                }
+
+                // Hierarchical reduce so even multi-hour recordings stay safely inside -c 8192 context.
+                List<string> reduced = partNotes;
+                while (reduced.Count > 1 && string.Join("\n\n", reduced).Length > 10_000)
+                {
+                    List<string> nextLevel = [];
+                    for (int i = 0; i < reduced.Count; i += 4)
+                    {
+                        jobToken.ThrowIfCancellationRequested();
+                        string group = string.Join("\n\n", reduced.Skip(i).Take(4));
+                        string condensed = await AskAsync(
+                            http,
+                            "Condense these section notes into concise key points while preserving the chronological [mm:ss] timestamps.",
+                            group,
+                            512,
+                            jobToken).ConfigureAwait(false);
+                        if (!string.IsNullOrWhiteSpace(condensed))
+                        {
+                            nextLevel.Add(condensed);
+                        }
+                    }
+                    if (nextLevel.Count == 0 || nextLevel.Count >= reduced.Count) break;
+                    reduced = nextLevel;
+                }
+
+                ctx.ReportProgress(88, "Combining full chapters & summary…");
+                string merged = await AskAsync(
+                    http,
+                    "Combine these section notes into a cohesive plain-English summary: 1 overview sentence, 4 to 6 key bullets, and a clean chronological 'Chapters' list with [mm:ss] timestamps covering the full recording.",
+                    string.Join("\n\n", reduced),
+                    1200,
+                    jobToken).ConfigureAwait(false);
                 ctx.ReportProgress(100, "Done");
-                return doc.RootElement
-                    .GetProperty("choices")[0]
-                    .GetProperty("message")
-                    .GetProperty("content")
-                    .GetString()?.Trim() ?? "No summary generated.";
+                return string.IsNullOrWhiteSpace(merged) ? "No summary generated." : merged;
             },
             cancellationToken).ConfigureAwait(false);
     }
@@ -174,14 +278,11 @@ internal static partial class LocalLlmTranslationService
                     jobToken.ThrowIfCancellationRequested();
                     int count = Math.Min(DefaultBatchSize, total - offset);
                     IReadOnlyList<TimedTextCue> batch = doc.Cues.Skip(offset).Take(count).ToList();
-                    IReadOnlyList<string> priorContext = doc.Cues
-                        .Skip(Math.Max(0, offset - ContextLines))
-                        .Take(Math.Min(ContextLines, offset))
-                        .Select(c => c.Text.Replace('\n', ' '))
-                        .ToList();
+                    (IReadOnlyList<string> priorContext, IReadOnlyList<string> trailingContext) =
+                        SliceSlidingContext(doc.Cues, offset, count);
 
                     IReadOnlyList<string> translatedTexts = await TranslateBatchWithFallbackAsync(
-                        http, batch, priorContext, jobToken, preserveEnglish).ConfigureAwait(false);
+                        http, doc.Cues, offset, batch, priorContext, trailingContext, jobToken, preserveEnglish).ConfigureAwait(false);
 
                     for (int j = 0; j < count; j++)
                     {
@@ -308,20 +409,44 @@ internal static partial class LocalLlmTranslationService
             cancellationToken).ConfigureAwait(false);
     }
 
+    internal static (IReadOnlyList<string> Prior, IReadOnlyList<string> Trailing) SliceSlidingContext(
+        IReadOnlyList<TimedTextCue> allCues, int offset, int count)
+    {
+        int priorStart = Math.Max(0, offset - PriorContextLines);
+        int priorCount = Math.Max(0, offset - priorStart);
+        List<string> prior = new(priorCount);
+        for (int i = priorStart; i < offset; i++)
+        {
+            prior.Add(allCues[i].Text.Replace("\r\n", " ").Replace('\n', ' ').Trim());
+        }
+
+        int afterStart = Math.Min(allCues.Count, offset + count);
+        int afterEnd = Math.Min(allCues.Count, afterStart + TrailingContextLines);
+        List<string> trailing = new(afterEnd - afterStart);
+        for (int i = afterStart; i < afterEnd; i++)
+        {
+            trailing.Add(allCues[i].Text.Replace("\r\n", " ").Replace('\n', ' ').Trim());
+        }
+        return (prior, trailing);
+    }
+
     private static async Task<IReadOnlyList<string>> TranslateBatchWithFallbackAsync(
         HttpClient http,
+        IReadOnlyList<TimedTextCue> allCues,
+        int batchOffset,
         IReadOnlyList<TimedTextCue> batch,
         IReadOnlyList<string> priorContext,
+        IReadOnlyList<string> trailingContext,
         CancellationToken ct,
         bool preserveEnglish = false)
     {
-        string raw = await CallChatCompletionAsync(http, batch, priorContext, ct, preserveEnglish).ConfigureAwait(false);
+        string raw = await CallChatCompletionAsync(http, batch, priorContext, trailingContext, ct, preserveEnglish).ConfigureAwait(false);
         if (TryParseNumberedTranslations(raw, batch.Count, out List<string> parsed))
         {
             return parsed;
         }
 
-        // Retry in smaller batches of 10 if the model merged or skipped a line.
+        // Retry in smaller batches of 10 with the same 6+2 sliding context if the model merged or skipped a line.
         if (batch.Count > 10)
         {
             List<string> combined = new(batch.Count);
@@ -329,10 +454,9 @@ internal static partial class LocalLlmTranslationService
             {
                 int subCount = Math.Min(10, batch.Count - i);
                 IReadOnlyList<TimedTextCue> sub = batch.Skip(i).Take(subCount).ToList();
-                IReadOnlyList<string> subCtx = i == 0
-                    ? priorContext
-                    : batch.Skip(Math.Max(0, i - ContextLines)).Take(Math.Min(ContextLines, i)).Select(c => c.Text.Replace('\r', ' ').Replace('\n', ' ')).ToList();
-                string subRaw = await CallChatCompletionAsync(http, sub, subCtx, ct, preserveEnglish).ConfigureAwait(false);
+                (IReadOnlyList<string> subPrior, IReadOnlyList<string> subTrail) =
+                    SliceSlidingContext(allCues, batchOffset + i, subCount);
+                string subRaw = await CallChatCompletionAsync(http, sub, subPrior, subTrail, ct, preserveEnglish).ConfigureAwait(false);
                 if (ExtractNumberedMap(subRaw).Count == 0)
                 {
                     throw new InvalidOperationException("Local Gemma translator did not return numbered English lines.");
@@ -353,6 +477,7 @@ internal static partial class LocalLlmTranslationService
         HttpClient http,
         IReadOnlyList<TimedTextCue> batch,
         IReadOnlyList<string> priorContext,
+        IReadOnlyList<string> trailingContext,
         CancellationToken ct,
         bool preserveEnglish = false)
     {
@@ -361,7 +486,7 @@ internal static partial class LocalLlmTranslationService
         userPrompt.AppendLine("Rules:");
         userPrompt.AppendLine("- Output ONLY the numbered translations in the exact format [1] <English text>, one per line.");
         userPrompt.AppendLine("- Keep the exact count of lines ([1] through [" + batch.Count.ToString(CultureInfo.InvariantCulture) + "]).");
-        userPrompt.AppendLine("- Do NOT translate or include the prior context lines.");
+        userPrompt.AppendLine("- Do NOT translate or include the prior or trailing context lines.");
         userPrompt.AppendLine("- Keep sound cues like [Music] or [Footsteps] as-is.");
         if (preserveEnglish)
         {
@@ -382,6 +507,15 @@ internal static partial class LocalLlmTranslationService
         {
             string clean = batch[i].Text.Replace("\r\n", " ").Replace('\n', ' ').Trim();
             userPrompt.AppendLine($"[{i + 1}] {clean}");
+        }
+        if (trailingContext.Count > 0)
+        {
+            userPrompt.AppendLine();
+            userPrompt.AppendLine("Following context (read-only, do not output):");
+            foreach (string line in trailingContext)
+            {
+                userPrompt.AppendLine("  " + line);
+            }
         }
 
         var payload = new

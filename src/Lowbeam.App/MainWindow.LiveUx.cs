@@ -160,6 +160,183 @@ public partial class MainWindow
     }
 
     private bool _watchCompareWipeOn;
+    private bool _liveVoiceRescueOn;
+    private bool _liveVoiceRescueBusy;
+    private int _preVoiceRescueTrackId = -1;
+    private CancellationTokenSource? _liveVoiceRescueCts;
+    private const string VoiceRescueTrackTitle = "Voice Rescue (48 kHz)";
+
+    private void CancelAndDisposeVoiceRescueCts()
+    {
+        CancellationTokenSource? old = Interlocked.Exchange(ref _liveVoiceRescueCts, null);
+        if (old is not null)
+        {
+            try { old.Cancel(); } catch (ObjectDisposedException) { }
+            old.Dispose();
+        }
+    }
+
+    private void SyncLiveVoiceRescueUi()
+    {
+        if (WatchLiveVoiceRescueToggle is not null)
+        {
+            WatchLiveVoiceRescueToggle.IsEnabled = !_liveVoiceRescueBusy;
+            WatchLiveVoiceRescueToggle.IsChecked = _liveVoiceRescueOn;
+        }
+        if (SoundLiveVoiceRescueToggle is not null)
+        {
+            SoundLiveVoiceRescueToggle.IsEnabled = !_liveVoiceRescueBusy;
+            SoundLiveVoiceRescueToggle.IsChecked = _liveVoiceRescueOn;
+        }
+    }
+
+    private void ResetLiveVoiceRescueForNewMedia()
+    {
+        CancelAndDisposeVoiceRescueCts();
+        _liveVoiceRescueOn = false;
+        _liveVoiceRescueBusy = false;
+        _preVoiceRescueTrackId = -1;
+        SyncLiveVoiceRescueUi();
+    }
+
+    private async void WatchLiveVoiceRescueToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool wantOn = sender is System.Windows.Controls.CheckBox cb && cb.IsChecked == true;
+        await ToggleLiveVoiceRescueAsync(wantOn);
+    }
+
+    private async void SoundLiveVoiceRescueToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool wantOn = sender is System.Windows.Controls.CheckBox cb && cb.IsChecked == true;
+        await ToggleLiveVoiceRescueAsync(wantOn);
+    }
+
+    private async Task ToggleLiveVoiceRescueAsync(bool wantOn)
+    {
+        if (_engine is null || _ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            _liveVoiceRescueOn = false;
+            SyncLiveVoiceRescueUi();
+            ActionStatusText.Text = "Open a video or audio file first.";
+            return;
+        }
+
+        if (_liveVoiceRescueBusy)
+        {
+            SyncLiveVoiceRescueUi();
+            return;
+        }
+
+        if (!wantOn)
+        {
+            _liveVoiceRescueOn = false;
+            // Restore harmonious audio track: vocal stem if Music Off is active, otherwise the track playing before rescue.
+            (TrackInfo? v, TrackInfo? m, TrackInfo? orig) = StemTracks();
+            if (!_stemMusicOn && v is not null && m is not null && orig is not null)
+            {
+                _engine.SetStemMix(v.Id, m.Id, _stemVoiceOn, _stemMusicOn, orig.Id);
+            }
+            else if (_preVoiceRescueTrackId > 0)
+            {
+                _engine.SetAudioTrack(_preVoiceRescueTrackId);
+            }
+            else if (orig is not null)
+            {
+                _engine.SetAudioTrack(orig.Id);
+            }
+            SyncLiveVoiceRescueUi();
+            ActionStatusText.Text = "Live Voice Rescue OFF (original sound restored)";
+            return;
+        }
+
+        // Harmony: if Remove music & singing is currently ON, run LavaSR on the separated vocal stem!
+        string? vocalStem = (!_stemMusicOn && EnhanceCopyService.MusicOffCachedVoice(media) is { } cachedStem && File.Exists(cachedStem))
+            ? cachedStem
+            : null;
+        string targetTrackTitle = vocalStem is not null
+            ? $"Voice Rescue + Music Off ({EnhanceCopyService.StemEngine})"
+            : VoiceRescueTrackTitle;
+
+        (IReadOnlyList<TrackInfo> existingTracks, int currentTrackId) = _engine.ReadAudioTracks();
+        if (currentTrackId > 0 && existingTracks.FirstOrDefault(t => t.Id == currentTrackId) is { } curTrack &&
+            !curTrack.Name.Contains("Voice Rescue", StringComparison.Ordinal))
+        {
+            _preVoiceRescueTrackId = currentTrackId;
+        }
+        TrackInfo? already = existingTracks.FirstOrDefault(t => t.Name.Contains(targetTrackTitle, StringComparison.Ordinal));
+        if (already is not null)
+        {
+            _engine.SetAudioTrack(already.Id);
+            _liveVoiceRescueOn = true;
+            SyncLiveVoiceRescueUi();
+            ActionStatusText.Text = vocalStem is not null
+                ? "Live Voice Rescue ON (harmonized with Music Off)"
+                : "Live Voice Rescue ON (48 kHz crisp voice)";
+            return;
+        }
+
+        CancelAndDisposeVoiceRescueCts();
+        CancellationTokenSource cts = new();
+        _liveVoiceRescueCts = cts;
+        _liveVoiceRescueBusy = true;
+        SyncLiveVoiceRescueUi();
+        ActionStatusText.Text = "Preparing Live Voice Rescue (48 kHz)… video keeps playing";
+        try
+        {
+            FfmpegRuntimeValidation ff = await Task.Run(() => FfmpegRuntimeValidator.Validate(), cts.Token);
+            if (!ff.Ready)
+            {
+                _liveVoiceRescueOn = false;
+                ActionStatusText.Text = "FFmpeg is not ready on this PC.";
+                return;
+            }
+            (string? wavPath, string? reason) = await EnhanceCopyService.PrepareLiveVoiceRescueAsync(
+                media, vocalStem, ff, cts.Token);
+            if (cts.IsCancellationRequested || wavPath is null || !string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                _liveVoiceRescueOn = false;
+                if (!cts.IsCancellationRequested && !string.IsNullOrWhiteSpace(reason))
+                {
+                    ActionStatusText.Text = reason;
+                    ShowToast(reason, null);
+                }
+                return;
+            }
+
+            _engine.AddAudioTrack(wavPath, targetTrackTitle);
+            (IReadOnlyList<TrackInfo> updated, _) = _engine.ReadAudioTracks();
+            TrackInfo? added = updated.LastOrDefault(t => t.Name.Contains(targetTrackTitle, StringComparison.Ordinal));
+            if (added is not null)
+            {
+                _engine.SetAudioTrack(added.Id);
+                _liveVoiceRescueOn = true;
+                ActionStatusText.Text = vocalStem is not null
+                    ? "Live Voice Rescue ON — 48 kHz crisp voice + Music Off active inside this video"
+                    : "Live Voice Rescue ON — 48 kHz crisp voice active inside this video";
+                ShowToast("Live Voice Rescue (48 kHz) is now active on this video — toggle off anytime.", null);
+            }
+            else
+            {
+                _liveVoiceRescueOn = false;
+                ActionStatusText.Text = "Could not attach rescued audio track.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            _liveVoiceRescueOn = false;
+            ActionStatusText.Text = "Live Voice Rescue cancelled.";
+        }
+        finally
+        {
+            if (ReferenceEquals(_liveVoiceRescueCts, cts))
+            {
+                _liveVoiceRescueCts = null;
+                _liveVoiceRescueBusy = false;
+                SyncLiveVoiceRescueUi();
+            }
+            cts.Dispose();
+        }
+    }
 
     /// <summary>Attaches a whole-video enhanced copy for Hold-\ A/B compare or 60fps GLSL curtain wipe.</summary>
     internal void OfferWatchCompare(string enhancedPath, bool isWholeVideo)

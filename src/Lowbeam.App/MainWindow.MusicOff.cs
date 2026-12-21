@@ -132,12 +132,17 @@ public partial class MainWindow
             return;
         }
 
+        if (_liveVoiceRescueOn)
+        {
+            _liveVoiceRescueOn = false;
+            SyncLiveVoiceRescueUi();
+        }
         _engine.SetStemMix(v.Id, m.Id, _stemVoiceOn, _stemMusicOn, o.Id);
         RefreshStemUi();
         ActionStatusText.Text = (_stemVoiceOn, _stemMusicOn) switch
         {
             (true, true) => "Voice and music on: original sound",
-            (true, false) => "Music off: voices only",
+            (true, false) => "Music off: voices only (toggle Live Voice Rescue again to combine both)",
             (false, true) => "Voice off: music only",
             _ => "Voice and music both off",
         };

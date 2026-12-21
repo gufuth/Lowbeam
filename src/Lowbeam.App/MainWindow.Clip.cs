@@ -18,6 +18,169 @@ public partial class MainWindow
     private string? _clipMedia;
     private DispatcherTimer? _clipWatch;
     private bool _clipSavingNow;
+    private long[] _clipKeyframesMs = [];
+    private string? _clipKeyframesMedia;
+    private CancellationTokenSource? _clipKeyframeCts;
+
+    internal static long[] ParsePacketKeyframesMs(string ffprobeCsv)
+    {
+        List<long> list = [];
+        foreach (string rawLine in ffprobeCsv.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            int comma = rawLine.IndexOf(',');
+            if (comma <= 0 || comma >= rawLine.Length - 1) continue;
+            // Flags field begins with 'K' for keyframe packets.
+            if (!rawLine.AsSpan(comma + 1).Contains('K')) continue;
+            if (double.TryParse(rawLine.AsSpan(0, comma).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sec) && sec >= 0)
+            {
+                list.Add((long)Math.Round(sec * 1000.0));
+            }
+        }
+        list.Sort();
+        List<long> dedup = new(list.Count);
+        foreach (long ms in list)
+        {
+            if (dedup.Count == 0 || ms > dedup[^1]) dedup.Add(ms);
+        }
+        return dedup.ToArray();
+    }
+
+    internal static long FindNearestPriorKeyframeMs(IReadOnlyList<long> keyframesMs, long targetMs)
+    {
+        if (keyframesMs.Count == 0 || targetMs <= 0) return Math.Max(0, targetMs);
+        long best = 0;
+        for (int i = 0; i < keyframesMs.Count; i++)
+        {
+            if (keyframesMs[i] <= targetMs)
+            {
+                best = keyframesMs[i];
+            }
+            else
+            {
+                break;
+            }
+        }
+        return best;
+    }
+
+    internal static async Task<long[]> ProbeKeyframesAsync(string ffprobePath, string mediaPath, CancellationToken ct)
+    {
+        ProcessStartInfo psi = new()
+        {
+            FileName = ffprobePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string a in new[]
+        {
+            "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", mediaPath
+        })
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using Process p = new() { StartInfo = psi };
+        if (!p.Start()) return [];
+        using CancellationTokenRegistration reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
+        Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        string stdout = await p.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
+        await p.WaitForExitAsync(ct).ConfigureAwait(false);
+        _ = await errTask.ConfigureAwait(false);
+        return p.ExitCode == 0 ? ParsePacketKeyframesMs(stdout) : [];
+    }
+
+    private async Task LoadClipKeyframesAsync(string mediaPath)
+    {
+        if (MediaRegistry.IsAudio(mediaPath) || string.Equals(_clipKeyframesMedia, mediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            DrawClipKeyframeTicks();
+            return;
+        }
+        CancellationTokenSource? prev = Interlocked.Exchange(ref _clipKeyframeCts, new CancellationTokenSource());
+        if (prev is not null)
+        {
+            try { prev.Cancel(); } catch { }
+            prev.Dispose();
+        }
+        CancellationToken ct = _clipKeyframeCts!.Token;
+        try
+        {
+            FfmpegRuntimeValidation ff = await Task.Run(() => FfmpegRuntimeValidator.Validate(), ct);
+            if (!ff.Ready) return;
+            long[] kf = await ProbeKeyframesAsync(ff.FfprobePath, mediaPath, ct);
+            if (!ct.IsCancellationRequested && string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _clipKeyframesMs = kf;
+                _clipKeyframesMedia = mediaPath;
+                DrawClipKeyframeTicks();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch { }
+    }
+
+    private static readonly System.Windows.Media.Brush KeyframeTickBrush = CreateFrozenKeyframeBrush();
+    private bool _syncingClipPreset;
+
+    private static System.Windows.Media.Brush CreateFrozenKeyframeBrush()
+    {
+        System.Windows.Media.SolidColorBrush b = new(System.Windows.Media.Color.FromArgb(0x99, 0x5E, 0xA8, 0xDC));
+        b.Freeze();
+        return b;
+    }
+
+    private void ClipExportPresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingClipPreset || CutExactBox is null || ClipExportPresetCombo?.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        _syncingClipPreset = true;
+        try { CutExactBox.IsChecked = tag != "copy"; }
+        finally { _syncingClipPreset = false; }
+    }
+
+    private void CutExactBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingClipPreset || ClipExportPresetCombo is null) return;
+        _syncingClipPreset = true;
+        try
+        {
+            string wantTag = CutExactBox.IsChecked == true ? "h264_nvenc" : "copy";
+            foreach (ComboBoxItem item in ClipExportPresetCombo.Items.OfType<ComboBoxItem>())
+            {
+                if (string.Equals(item.Tag as string, wantTag, StringComparison.Ordinal))
+                {
+                    ClipExportPresetCombo.SelectedItem = item;
+                    break;
+                }
+            }
+        }
+        finally { _syncingClipPreset = false; }
+    }
+
+    private void DrawClipKeyframeTicks()
+    {
+        if (ClipKeyframeCanvas is null) return;
+        ClipKeyframeCanvas.Children.Clear();
+        double max = TimelineSlider?.Maximum ?? 0;
+        double width = ClipKeyframeCanvas.ActualWidth;
+        if (ClipPanel?.Visibility != Visibility.Visible || _clipKeyframesMs.Length == 0 || max <= 0 || width <= 8)
+        {
+            ClipKeyframeCanvas.Visibility = Visibility.Collapsed;
+            return;
+        }
+        ClipKeyframeCanvas.Visibility = Visibility.Visible;
+        int stride = Math.Max(1, _clipKeyframesMs.Length / 180);
+        for (int i = 0; i < _clipKeyframesMs.Length; i += stride)
+        {
+            double x = Math.Clamp(_clipKeyframesMs[i] / max, 0, 1) * width;
+            System.Windows.Shapes.Rectangle r = new() { Width = 1.5, Height = 6, Fill = KeyframeTickBrush };
+            Canvas.SetLeft(r, x);
+            Canvas.SetTop(r, 17);
+            ClipKeyframeCanvas.Children.Add(r);
+        }
+    }
 
     private bool ClipReady()
     {
@@ -85,11 +248,19 @@ public partial class MainWindow
         _clipIn = null;
         _clipOut = null;
         _clipWatch?.Stop();
+        if (!string.Equals(_clipKeyframesMedia, _ownedMediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            CancellationTokenSource? old = Interlocked.Exchange(ref _clipKeyframeCts, null);
+            if (old is not null) { try { old.Cancel(); } catch { } old.Dispose(); }
+            _clipKeyframesMs = [];
+            _clipKeyframesMedia = null;
+        }
         if (_videoEnhanceScope == EnhanceScopeMode.MarkedRange) _videoEnhanceScope = EnhanceScopeMode.Preview10s;
         if (_audioEnhanceScope == EnhanceScopeMode.MarkedRange) _audioEnhanceScope = EnhanceScopeMode.WholeVideo;
         ActionStatusText.Text = "Snippet cleared";
         if (ClipPanel.Visibility == Visibility.Visible) { UpdateClipUi(); }
         PositionClipMarks();
+        DrawClipKeyframeTicks();
         SyncEnhanceRangeUi();
     }
 
@@ -177,42 +348,88 @@ public partial class MainWindow
         ActionStatusText.Text = "Trimming…";
         try
         {
-            double clipSeconds = (range.End - range.Start) / 1000d;
-            bool exact = CutExactBox.IsChecked == true;
+            string presetTag = (ClipExportPresetCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? (CutExactBox.IsChecked == true ? "h264_nvenc" : "copy");
+            bool exact = presetTag != "copy";
+            long[] keyframesForMedia = string.Equals(_clipKeyframesMedia, media, StringComparison.OrdinalIgnoreCase)
+                ? _clipKeyframesMs
+                : [];
+            if (!exact && !audioOnly && keyframesForMedia.Length == 0)
+            {
+                keyframesForMedia = await ProbeKeyframesAsync(ffmpeg.FfprobePath, media, CancellationToken.None);
+                if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+                {
+                    _clipKeyframesMs = keyframesForMedia;
+                    _clipKeyframesMedia = media;
+                }
+            }
+            long effectiveStartMs = !exact && !audioOnly && keyframesForMedia.Length > 0
+                ? FindNearestPriorKeyframeMs(keyframesForMedia, range.Start)
+                : range.Start;
+            double clipSeconds = Math.Max(0.5, (range.End - effectiveStartMs) / 1000d);
+            string ssArg = (effectiveStartMs / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+            string tArg = clipSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+
             int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
                 "Trim clip",
                 Path.GetFileName(media),
                 async (ctx, ct) =>
                 {
-                    string[] args = audioOnly
-                        ? [
+                    if (audioOnly)
+                    {
+                        string[] args =
+                        [
                             "-hide_banner", "-loglevel", "error", "-stats", "-n",
-                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                            "-i", media,
-                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
-                            "-vn", "-c:a", "copy",
-                            output
-                        ]
-                        : exact
-                        ? [
+                            "-ss", ssArg, "-i", media, "-t", tArg,
+                            "-vn", "-c:a", "copy", output
+                        ];
+                        return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Trimming…", ct);
+                    }
+                    if (!exact)
+                    {
+                        string[] args =
+                        [
                             "-hide_banner", "-loglevel", "error", "-stats", "-n",
-                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                            "-i", media,
-                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
-                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                            output
+                            "-ss", ssArg, "-i", media, "-t", tArg,
+                            "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", output
+                        ];
+                        return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Lossless keyframe trim…", ct);
+                    }
+
+                    string[] nvencArgs = presetTag == "av1_nvenc"
+                        ? [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-ss", ssArg, "-i", media, "-t", tArg,
+                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                            "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
                         ]
                         : [
-                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
-                            "-ss", (range.Start / 1000d).ToString("0.###", CultureInfo.InvariantCulture),
-                            "-i", media,
-                            "-t", clipSeconds.ToString("0.###", CultureInfo.InvariantCulture),
-                            "-c", "copy", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
-                            output
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-ss", ssArg, "-i", media, "-t", tArg,
+                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                            "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
                         ];
-                    return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
-                        ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Trimming…", ct);
+                    int rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, nvencArgs, clipSeconds,
+                        presetTag == "av1_nvenc" ? "Encoding AV1 (NVENC)…" : "Encoding H.264 (NVENC)…", ct);
+                    if (rc != 0 && !ct.IsCancellationRequested)
+                    {
+                        if (File.Exists(output)) { File.Delete(output); }
+                        string[] cpuArgs =
+                        [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-ss", ssArg, "-i", media, "-t", tArg,
+                            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
+                        ];
+                        rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpeg.FfmpegPath, cpuArgs, clipSeconds, "Encoding H.264 (CPU)…", ct);
+                    }
+                    return rc;
                 });
 
             if (exitCode != 0 || !File.Exists(output))
@@ -269,6 +486,7 @@ public partial class MainWindow
         ClipPanel.Visibility = Visibility.Collapsed;
         ApplyTransportHeight();
         PositionClipMarks();
+        DrawClipKeyframeTicks();
     }
 
     /// <summary>Bottom bar height: the normal 96 px, plus room for the trim strip when it is open.</summary>
@@ -287,7 +505,11 @@ public partial class MainWindow
     {
         if (_clipHooked) { return; }
         _clipHooked = true;
-        TimelineSlider.SizeChanged += (_, _) => PositionClipMarks();
+        TimelineSlider.SizeChanged += (_, _) => { PositionClipMarks(); DrawClipKeyframeTicks(); };
+        if (ClipKeyframeCanvas is not null)
+        {
+            ClipKeyframeCanvas.SizeChanged += (_, _) => DrawClipKeyframeTicks();
+        }
         TimelineSlider.ValueChanged += (_, _) =>
         {
             if (ClipPanel.Visibility == Visibility.Visible) { PositionClipMarks(); }
@@ -312,6 +534,11 @@ public partial class MainWindow
         ClipPlayButton.IsEnabled = _clipIn is not null || _clipOut is not null;
         ClipSaveButton.IsEnabled = _clipIn is not null || _clipOut is not null;
         PositionClipMarks();
+        _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, DrawClipKeyframeTicks);
+        if (_ownedMediaPath is { } mp)
+        {
+            _ = LoadClipKeyframesAsync(mp);
+        }
     }
 
     private void PositionClipMarks()

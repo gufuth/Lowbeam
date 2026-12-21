@@ -140,12 +140,12 @@ public partial class MainWindow
             _soundWaveformCts = waveCts;
             try
             {
-                double[] peaks = await WaveformService.ExtractPeaksAsync(mediaPath, 220, waveCts.Token);
+                WaveformData wave = await WaveformService.ExtractWaveformDataAsync(mediaPath, 220, waveCts.Token);
                 if (!waveCts.IsCancellationRequested &&
                     string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
                 {
                     _waveformLoadedForPath = mediaPath;
-                    SoundWaveform.SetPeaks(peaks);
+                    SoundWaveform.SetWaveformData(wave);
                 }
             }
             catch (OperationCanceledException)

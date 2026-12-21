@@ -66,6 +66,22 @@ internal static partial class SilenceDetectionService
         double minDurationSec = 0.6,
         CancellationToken cancellationToken = default)
     {
+        if (File.Exists(LowbeamPaths.AudioPython) && File.Exists(LowbeamPaths.VadSilenceScript))
+        {
+            try
+            {
+                (IReadOnlyList<SilenceSpan> Silences, long DurationMs)? vadRes =
+                    await TryDetectSilencesFusedVadAsync(mediaPath, ffmpegPath, minDurationSec, cancellationToken).ConfigureAwait(false);
+                if (vadRes is { DurationMs: > 0 } ok)
+                {
+                    return ok;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+        }
+
         ProcessStartInfo psi = new()
         {
             FileName = ffmpegPath,
@@ -95,6 +111,60 @@ internal static partial class SilenceDetectionService
         _ = await outTask;
         string stderr = await errTask;
         return ParseSilenceDetectOutput(stderr);
+    }
+
+    private static async Task<(IReadOnlyList<SilenceSpan> Silences, long DurationMs)?> TryDetectSilencesFusedVadAsync(
+        string mediaPath,
+        string ffmpegPath,
+        double minDurationSec,
+        CancellationToken cancellationToken)
+    {
+        ProcessStartInfo psi = new()
+        {
+            FileName = LowbeamPaths.AudioPython,
+            WorkingDirectory = LowbeamPaths.PythonScriptsDir,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string a in new[]
+        {
+            LowbeamPaths.VadSilenceScript,
+            "--input", mediaPath,
+            "--ffmpeg", ffmpegPath,
+            "--rms-floor-db", "-45.0",
+            "--min-duration", minDurationSec.ToString("0.##", CultureInfo.InvariantCulture)
+        })
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using Process p = new() { StartInfo = psi };
+        if (!p.Start()) return null;
+        using CancellationTokenRegistration reg = cancellationToken.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
+        Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+        string stdout = await p.StandardOutput.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
+        await p.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        _ = await errTask.ConfigureAwait(false);
+        if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+        {
+            return null;
+        }
+
+        using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(stdout);
+        long durMs = doc.RootElement.GetProperty("duration_ms").GetInt64();
+        List<SilenceSpan> spans = [];
+        foreach (System.Text.Json.JsonElement el in doc.RootElement.GetProperty("silences").EnumerateArray())
+        {
+            if (el.GetArrayLength() == 2)
+            {
+                long st = el[0].GetInt64();
+                long en = el[1].GetInt64();
+                if (en > st) spans.Add(new SilenceSpan(st, en));
+            }
+        }
+        return (spans, durMs);
     }
 
     internal static IReadOnlyList<(double StartSec, double EndSec)> ComputeKeptIntervals(

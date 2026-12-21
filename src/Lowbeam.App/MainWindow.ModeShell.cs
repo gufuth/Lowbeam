@@ -230,6 +230,10 @@ public partial class MainWindow
         {
             RefreshTranscriptViews();
         }
+        else if (InspectorTabCutAi.IsChecked == true)
+        {
+            UpdateAutoRecommendPill();
+        }
         else if (InspectorTabFrame.IsChecked == true)
         {
             EnsureZoomBox();
@@ -587,10 +591,30 @@ public partial class MainWindow
             _ownedMediaPath is not null && File.Exists(_ownedMediaPath);
         RefreshTranscriptGenerationUi(verifiedMedia);
 
-        if (picked == LocalTranscriptionEngine.GeminiTranscribe1 && !GeminiApiKeyStore.HasKey())
+        if (picked == LocalTranscriptionEngine.GeminiTranscribe1)
         {
-            ShowToast("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.", null);
-            return;
+            if (!GeminiApiKeyStore.HasKey())
+            {
+                ShowToast("Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.", null);
+                return;
+            }
+
+            if (_ownedMediaPath is { } geminiMedia)
+            {
+                if (LockedTranscriptStore.TryGetState(geminiMedia) is { Exists: true, UseLocked: true })
+                {
+                    ActionStatusText.Text = "Subtitles are locked for this video — turn off 'Use locked' to re-run.";
+                    ShowToast("Subtitles are locked for this video — turn off 'Use locked' first.", null);
+                    return;
+                }
+
+                if (!ConfirmGeminiCloudCallIfNeeded(geminiMedia))
+                {
+                    ActionStatusText.Text = "Gemini Transcribe 1 selected — click Generate Subtitles when ready.";
+                    ShowToast("Gemini selected (no cloud call made yet). Click Generate Subtitles when ready.", null);
+                    return;
+                }
+            }
         }
 
         if (_ownedMediaPath is { } media)
@@ -621,6 +645,36 @@ public partial class MainWindow
                 ShowToast("Gemini Transcribe 1 started — subtitles will appear shortly.", null);
             }
         }
+    }
+
+    private string? _geminiConfirmedMedia;
+
+    private bool ConfirmGeminiCloudCallIfNeeded(string mediaPath)
+    {
+        if (_subEngine != LocalTranscriptionEngine.GeminiTranscribe1) return true;
+        if (string.Equals(_geminiConfirmedMedia, mediaPath, StringComparison.OrdinalIgnoreCase)) return true;
+        double sec = Math.Max(0, (_engine?.Read()?.LengthMilliseconds ?? (long)TimelineSlider.Maximum) / 1000.0);
+        string estCost = FormatGeminiEstimatedCost(sec);
+        MessageBoxResult confirm = MessageBox.Show(
+            this,
+            $"Gemini Transcribe 1 sends audio to Google Cloud.\n\nEstimated usage: {estCost} against your $40/mo Ultra API credit.\n\nRun cloud transcription on this file now?",
+            "Confirm Cloud Transcription",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return false;
+        }
+        _geminiConfirmedMedia = mediaPath;
+        return true;
+    }
+
+    internal static string FormatGeminiEstimatedCost(double durationSeconds)
+    {
+        double mins = Math.Max(0.1, durationSeconds / 60.0);
+        // Conservative estimate (~$0.002/min for Gemini audio tokens; floor at $0.01 display).
+        double usd = Math.Max(0.01, Math.Round(mins * 0.002, 2));
+        return $"~${usd:0.00} ({Math.Max(1, (int)Math.Ceiling(mins))} min)";
     }
 
     private void RefreshLockedSubtitlesUi()

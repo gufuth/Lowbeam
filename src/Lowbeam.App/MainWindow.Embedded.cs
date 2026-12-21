@@ -238,6 +238,9 @@ public partial class MainWindow
                 _enhResult = null;
                 _propainterResult = null;
                 _watchCompareWipeOn = false;
+                _geminiConfirmedMedia = null;
+                ResetLiveVoiceRescueForNewMedia();
+                if (EnhAutoRecommendBanner is not null) EnhAutoRecommendBanner.Visibility = Visibility.Collapsed;
                 if (WatchCompareBar is not null) WatchCompareBar.Visibility = Visibility.Collapsed;
                 if (WatchCompareWipeBtn is not null) WatchCompareWipeBtn.Content = "Split Wipe: OFF";
                 if (_enhCancellation is null)

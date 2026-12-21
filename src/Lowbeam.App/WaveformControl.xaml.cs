@@ -8,12 +8,17 @@ namespace Lowbeam.App;
 
 public partial class WaveformControl : UserControl
 {
-    private static readonly Brush PlayedBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
-    private static readonly Brush UnplayedBrush = new SolidColorBrush(Color.FromRgb(0x3A, 0x40, 0x4C));
-    private static readonly Brush PlayheadBrush = new SolidColorBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
-    private static readonly Brush RangeHighlightBrush = new SolidColorBrush(Color.FromArgb(0x2E, 0x5E, 0xA8, 0xDC));
+    private static Brush FreezeBrush(Color c) { SolidColorBrush b = new(c); b.Freeze(); return b; }
+    private static readonly Brush PlayedBrush = FreezeBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
+    private static readonly Brush PlayedSilenceBrush = FreezeBrush(Color.FromRgb(0x66, 0x56, 0x35));
+    private static readonly Brush UnplayedSpeechBrush = FreezeBrush(Color.FromRgb(0x5E, 0xA8, 0xDC));
+    private static readonly Brush UnplayedMusicBrush = FreezeBrush(Color.FromRgb(0x4C, 0xC9, 0xB0));
+    private static readonly Brush UnplayedSilenceBrush = FreezeBrush(Color.FromRgb(0x3A, 0x40, 0x4C));
+    private static readonly Brush PlayheadBrush = FreezeBrush(Color.FromRgb(0xE6, 0xBC, 0x6A));
+    private static readonly Brush RangeHighlightBrush = FreezeBrush(Color.FromArgb(0x2E, 0x5E, 0xA8, 0xDC));
 
     private double[] _peaks = [];
+    private WaveformSegmentKind[] _kinds = [];
     private double _progress;
     private double? _rangeStart;
     private double? _rangeEnd;
@@ -31,6 +36,14 @@ public partial class WaveformControl : UserControl
     public void SetPeaks(double[] peaks)
     {
         _peaks = peaks ?? [];
+        _kinds = [];
+        Render();
+    }
+
+    internal void SetWaveformData(WaveformData data)
+    {
+        _peaks = data.Peaks ?? [];
+        _kinds = data.Kinds ?? [];
         Render();
     }
 
@@ -126,13 +139,22 @@ public partial class WaveformControl : UserControl
         {
             double frac = (i + 0.5) / count;
             double barH = Math.Max(4.0, bars[i] * (h - 10));
+            WaveformSegmentKind kind = i < _kinds.Length ? _kinds[i] : WaveformSegmentKind.Silence;
+            Brush fill = frac <= _progress
+                ? (kind == WaveformSegmentKind.Silence && _kinds.Length > 0 ? PlayedSilenceBrush : PlayedBrush)
+                : kind switch
+                {
+                    WaveformSegmentKind.Speech => UnplayedSpeechBrush,
+                    WaveformSegmentKind.Music => UnplayedMusicBrush,
+                    _ => UnplayedSilenceBrush
+                };
             Rectangle rect = new()
             {
                 Width = barW,
                 Height = barH,
                 RadiusX = Math.Min(2.0, barW / 2.0),
                 RadiusY = Math.Min(2.0, barW / 2.0),
-                Fill = frac <= _progress ? PlayedBrush : UnplayedBrush
+                Fill = fill
             };
             Canvas.SetLeft(rect, i * slot + (slot - barW) / 2.0);
             Canvas.SetTop(rect, midY - barH / 2.0);

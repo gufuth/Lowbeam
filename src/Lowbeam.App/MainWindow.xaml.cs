@@ -471,6 +471,8 @@ public partial class MainWindow : Window
         _refreshTimer.Stop();
         _playheadTimer.Stop();
         CancelAndDisposeHoverCts();
+        CancelAndDisposeVoiceRescueCts();
+        _clipKeyframeCts?.Cancel();
         _heatmapCts?.Cancel();
         _soundWaveformCts?.Cancel();
         _manualTranslateCts?.Cancel();
@@ -1344,6 +1346,11 @@ public partial class MainWindow : Window
 
         if (_ownedMediaPath is null || _lastReport?.Status != ProbeStatus.Ready)
         {
+            return;
+        }
+        if (_subEngine == LocalTranscriptionEngine.GeminiTranscribe1 && !ConfirmGeminiCloudCallIfNeeded(_ownedMediaPath))
+        {
+            TranscriptStatusText.Text = "Cloud transcription cancelled.";
             return;
         }
 

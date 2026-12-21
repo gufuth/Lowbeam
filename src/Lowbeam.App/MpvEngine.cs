@@ -560,8 +560,8 @@ internal sealed class MpvEngine : IPlaybackEngine
         // Grain and sharpening run as a GPU shader (non-local means denoise plus adaptive sharpen),
         // so the picture never leaves the graphics card and RTX can run at the same time.
         string? note = null;
-        bool useRtx = _rtxWanted;
-        string hardware = useRtx ? "d3d11va" : DefaultHwdec;
+        bool useRtx = _rtxWanted && !_compareSplitActive;
+        string hardware = _compareSplitActive ? "d3d11va-copy" : (useRtx ? "d3d11va" : DefaultHwdec);
         if (hardware != _hwNow)
         {
             Set("hwdec", hardware);
@@ -596,7 +596,11 @@ internal sealed class MpvEngine : IPlaybackEngine
         Set("vf", BuildVf());
 
         RtxActive = useRtx && !alreadyBigEnough && (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
-        if (alreadyBigEnough)
+        if (_rtxWanted && _compareSplitActive)
+        {
+            note = "Live RTX Upscale is paused while Split Wipe is active — it resumes automatically when Split Wipe turns off.";
+        }
+        else if (alreadyBigEnough)
         {
             note = "This video is already as big as your screen, so RTX upscaling was skipped.";
         }
@@ -803,12 +807,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             _compareSplitActive = false;
             Set("lavfi-complex", string.Empty);
             Set("vid", _compareHoldingOriginal ? "1" : cmpId.ToString(Inv));
-            if (_hwNow != DefaultHwdec)
-            {
-                Set("hwdec", DefaultHwdec);
-                _hwNow = DefaultHwdec;
-            }
-            ApplyPictureShaders();
+            ApplyVideoFilters();
             return true;
         }
 
@@ -818,12 +817,8 @@ internal sealed class MpvEngine : IPlaybackEngine
         _compareSplitShaderPath = System.IO.Path.Combine(dir, "lb_split_wipe.glsl");
         System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
 
-        if (_hwNow != "d3d11va-copy")
-        {
-            Set("hwdec", "d3d11va-copy");
-            _hwNow = "d3d11va-copy";
-        }
         _compareSplitActive = true;
+        ApplyVideoFilters();
         Set("vid", "no");
         Set("lavfi-complex", $"[vid1]setsar=1,format=yuv420p[a];[vid{cmpId}]setsar=1,format=yuv420p[b];[a][b]scale2ref[v1][v2];[v1][v2]hstack=inputs=2[vo]");
         ApplyPictureShaders();
@@ -1281,11 +1276,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             return;
         }
 
-        if (_compareSplitActive)
-        {
-            SetCompareSplitWipe(false);
-        }
-        Set("lavfi-complex", string.Empty);
+        // Switching aid does not disturb video lavfi-complex (Split Wipe), so both tools work harmoniously.
         if (voiceOn && musicOn)
         {
             Set("aid", originalTrack.ToString(Inv));

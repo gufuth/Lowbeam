@@ -306,7 +306,8 @@ internal static class Program
             ("Audit runtime checks: libmpv whitebalance shader, Qwen3/stem cache keys, 5 stem normalizers, untrunc _fixed guard, full FFmpeg filter", AuditRuntimeBehaviorChecks),
             ("Subtitle quiet speech & fast speech pipeline regression checks", SubtitleQuietAndFastSpeechRegressionChecks),
             ("Option B: VideoRepair diagnosis/speed, unified range markers, Audio/Video split, and SeedVR2 3B checks", OptionBVidRepairMarkersAndSeedVr2Checks),
-            ("Unified Master Plan Run 1 (Phases 0-2): Win32 JobObject, MpvEngine AF/NightMode/SplitWipe, Zero-PNG SPAN-ldl pipe, LavaSR 48kHz, DarkIR frame preview, and UI contracts", MasterPlanRun1Phases0To2Checks)
+            ("Unified Master Plan Run 1 (Phases 0-2): Win32 JobObject, MpvEngine AF/NightMode/SplitWipe, Zero-PNG SPAN-ldl pipe, LavaSR 48kHz, DarkIR frame preview, and UI contracts", MasterPlanRun1Phases0To2Checks),
+            ("Unified Master Plan Run 2 (Phases 3-5): SeedVR2 512px tuning, packet keyframes, fused Silero VAD, colored waveform, 6+2 translation, chunked chapters, Gemini cost guard, Live Voice Rescue & Blue-vs-Gold UI", MasterPlanRun2Phases3To5Checks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4046,6 +4047,109 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         })
         {
             Require(xaml.Contains($"x:Name=\"{ctrl}\"", StringComparison.Ordinal), $"MainWindow.xaml missing x:Name=\"{ctrl}\"");
+        }
+    }
+
+    private static void MasterPlanRun2Phases3To5Checks()
+    {
+        // 1. SeedVR2 512px encode+decode tile tuning & VRAM ceiling flags
+        string seedSrc = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "python", "seedvr2_rescue.py"));
+        foreach (string flag in new[]
+        {
+            "--vae_encode_tile_size", "--vae_decode_tile_size", "512",
+            "--vae_encode_tile_overlap", "--vae_decode_tile_overlap", "64",
+            "--blocks_to_swap", "24", "--swap_io_components", "PREFLIGHT_VRAM_FREE_MB"
+        })
+        {
+            Require(seedSrc.Contains(flag, StringComparison.Ordinal), $"seedvr2_rescue.py missing {flag}");
+        }
+
+        // 2. Packet keyframe parser, prior-keyframe snapping, and live ffprobe packet scan
+        long[] parsedKf = MainWindow.ParsePacketKeyframesMs("0.000000,K__\n0.040000,___\n2.500000,K_D\n5.000000,K__\n");
+        Require(parsedKf.Length == 3 && parsedKf[0] == 0 && parsedKf[1] == 2500 && parsedKf[2] == 5000,
+            $"Unexpected parsed keyframes: {string.Join(",", parsedKf)}");
+        Require(MainWindow.FindNearestPriorKeyframeMs(parsedKf, 3100) == 2500, "Expected prior keyframe snap 3100 -> 2500");
+        Require(MainWindow.FindNearestPriorKeyframeMs(parsedKf, 5000) == 5000, "Expected exact keyframe snap 5000 -> 5000");
+
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg runtime must be ready");
+        string sample = FindRepositoryFile(Path.Combine("artifacts", "foundation-8s.mp4"));
+        long[] liveKf = MainWindow.ProbeKeyframesAsync(ff.FfprobePath, sample, CancellationToken.None).GetAwaiter().GetResult();
+        Require(liveKf.Length >= 1, $"Expected >=1 keyframe from live packet probe on {sample}");
+
+        // 3. Fused Silero VAD + -45 dB RMS dead-air detection (preserves pure tones AND detects true dead air)
+        string vadDir = Path.Combine(Path.GetTempPath(), $"lowbeam_vad_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(vadDir);
+        try
+        {
+            string toneWithGap = Path.Combine(vadDir, "tone_gap.wav");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=1.0",
+                "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=1.2",
+                "-f", "lavfi", "-i", "sine=frequency=660:duration=1.0",
+                "-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1[a]", "-map", "[a]", toneWithGap);
+            (IReadOnlyList<SilenceSpan> spans, long durMs) =
+                SilenceDetectionService.DetectSilencesAsync(toneWithGap, ff.FfmpegPath).GetAwaiter().GetResult();
+            Require(durMs >= 3000, $"Expected >=3000ms duration, got {durMs}");
+            Require(spans.Count == 1 && spans[0].StartMs >= 850 && spans[0].EndMs <= 2350,
+                $"Fused Silero VAD + RMS must detect only the middle silent gap (got {spans.Count} spans)");
+        }
+        finally
+        {
+            try { if (Directory.Exists(vadDir)) Directory.Delete(vadDir, true); } catch { }
+        }
+
+        // 4. Color-coded audio waveform data (Speech / Music / Silence)
+        WaveformData wave = WaveformService.ExtractWaveformDataAsync(sample, 120).GetAwaiter().GetResult();
+        Require(wave.Peaks.Length == 120 && wave.Kinds.Length == 120,
+            $"Expected 120 waveform peaks+kinds, got {wave.Peaks.Length}/{wave.Kinds.Length}");
+
+        // 5. 6+2 sliding translation context & chunked full-length summary
+        List<TimedTextCue> dummyCues = Enumerable.Range(0, 20)
+            .Select(i => new TimedTextCue(i + 1, i * 1000L, (i + 1) * 1000L, $"Line {i + 1}"))
+            .ToList();
+        (IReadOnlyList<string> prior, IReadOnlyList<string> trail) = LocalLlmTranslationService.SliceSlidingContext(dummyCues, offset: 8, count: 5);
+        Require(prior.Count == 6 && prior[0] == "Line 3" && prior[^1] == "Line 8",
+            $"Expected 6 prior lines (Line 3..Line 8), got {prior.Count}");
+        Require(trail.Count == 2 && trail[0] == "Line 14" && trail[1] == "Line 15",
+            $"Expected 2 trailing lines (Line 14..Line 15), got {trail.Count}");
+
+        string longTranscript = string.Join("\n", Enumerable.Range(0, 600).Select(i => $"[{i / 60:00}:{i % 60:00}] Spoken sentence number {i} covering topic details."));
+        IReadOnlyList<string> chunks = LocalLlmTranslationService.ChunkTranscriptForSummary(longTranscript);
+        Require(chunks.Count >= 3, $"Expected >=3 chunks for long transcript ({longTranscript.Length} chars), got {chunks.Count}");
+
+        // 6. Gemini cost guard, Auto-Recommend pill, Live Voice Rescue cache separation & Tool Harmony
+        string est = MainWindow.FormatGeminiEstimatedCost(120);
+        Require(est.Contains("$0.01", StringComparison.Ordinal) && est.Contains("2 min", StringComparison.Ordinal),
+            $"Unexpected Gemini cost estimate: {est}");
+        Require(MainWindow.BuildAutoRecommendMessage(360)?.Contains("360p", StringComparison.Ordinal) == true,
+            "Auto-recommend pill missing 360p guidance");
+        string rawCache = EnhanceCopyService.VoiceRescueCachePath(sample, fromVocalStem: false);
+        string stemCache = EnhanceCopyService.VoiceRescueCachePath(sample, fromVocalStem: true);
+        Require(!string.Equals(rawCache, stemCache, StringComparison.OrdinalIgnoreCase),
+            "Live Voice Rescue cache must separate raw audio vs Music-Off vocal stem");
+
+        string mpvSrc = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MpvEngine.cs"));
+        int stemMixIdx = mpvSrc.IndexOf("public void SetStemMix(", StringComparison.Ordinal);
+        string stemMixBody = mpvSrc.Substring(stemMixIdx, 400);
+        Require(!stemMixBody.Contains("SetCompareSplitWipe(false)", StringComparison.Ordinal),
+            "SetStemMix must not kill active Split Wipe compare view");
+
+        // 7. Phase 5 Blue-vs-Gold & Live Voice Rescue XAML contract
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[]
+        {
+            "x:Name=\"WatchLiveVoiceRescueToggle\"",
+            "x:Name=\"SoundLiveVoiceRescueToggle\"",
+            "x:Name=\"ClipKeyframeCanvas\"",
+            "x:Name=\"ClipExportPresetCombo\"",
+            "x:Name=\"EnhAutoRecommendBanner\"",
+            "LIVE WHILE PLAYING · VOICE",
+            "SAVES A CLEANED COPY",
+            "Advanced engine options"
+        })
+        {
+            Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing Phase 4/5 contract: {needle}");
         }
     }
 

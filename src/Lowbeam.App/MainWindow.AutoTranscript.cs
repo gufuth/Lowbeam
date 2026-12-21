@@ -334,6 +334,11 @@ public partial class MainWindow
             TranscriptStatusText.Text = msg;
             return;
         }
+        if (force && _subEngine == LocalTranscriptionEngine.GeminiTranscribe1 && !ConfirmGeminiCloudCallIfNeeded(mediaPath))
+        {
+            ActionStatusText.Text = "Cloud transcription cancelled.";
+            return;
+        }
 
         CancellationTokenSource cancellation = new();
         _autoTranscriptCancellation = cancellation;

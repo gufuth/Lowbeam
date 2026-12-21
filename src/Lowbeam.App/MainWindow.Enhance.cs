@@ -114,7 +114,40 @@ public partial class MainWindow
         if (SoundScopeMarkedBtn is not null) SoundScopeMarkedBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.MarkedRange ? gold : muted;
         if (SoundScope10sBtn is not null) SoundScope10sBtn.Foreground = _audioEnhanceScope == EnhanceScopeMode.Preview10s ? gold : muted;
 
+        UpdateAutoRecommendPill();
         UpdateEnhStackButtonUi();
+    }
+
+    internal static string? BuildAutoRecommendMessage(int videoHeight)
+    {
+        if (videoHeight <= 0) return null;
+        if (videoHeight <= 480)
+        {
+            return $"Tip ({videoHeight}p clip): Start with Quick Clean & Sharpen (2× · ~6s), or Rescue Blurry Video for heavy blur. Click Preview 1 Frame first.";
+        }
+        if (videoHeight <= 720)
+        {
+            return $"Tip ({videoHeight}p clip): Quick Clean & Sharpen (2×) or Grain Clean works great here. Test with Preview 1 Frame (~1s).";
+        }
+        return $"Tip ({videoHeight}p HD clip): Already sharp — try Grain Clean or Brighten Dark if needed.";
+    }
+
+    private void UpdateAutoRecommendPill()
+    {
+        if (EnhAutoRecommendBanner is null || EnhAutoRecommendText is null) return;
+        int vh = _engine?.Read()?.VideoHeight ?? 0;
+        string? msg = _ownedMediaPath is not null && !MediaRegistry.IsAudio(_ownedMediaPath)
+            ? BuildAutoRecommendMessage(vh)
+            : null;
+        if (string.IsNullOrWhiteSpace(msg))
+        {
+            EnhAutoRecommendBanner.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            EnhAutoRecommendText.Text = msg;
+            EnhAutoRecommendBanner.Visibility = Visibility.Visible;
+        }
     }
 
     private void VideoScope_Click(object sender, RoutedEventArgs e)
