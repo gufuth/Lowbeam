@@ -2741,11 +2741,11 @@ internal static class Program
             "Should keep speaker badge when cue text has no Speaker N: prefix");
 
         string stemPath = Path.Combine(root, "stem-engine.txt");
-        Require(MainWindow.LoadStemEngine(stemPath) == "bandit_dnr", "Default stem engine should be bandit_dnr");
+        Require(MainWindow.LoadStemEngine(stemPath) == "bandit_v2", "Default stem engine should be bandit_v2");
         MainWindow.SaveStemEngine("sc_former", stemPath);
         Require(MainWindow.LoadStemEngine(stemPath) == "sc_former", "Stem engine round trip failed for sc_former");
         MainWindow.SaveStemEngine("unknown_value", stemPath);
-        Require(MainWindow.LoadStemEngine(stemPath) == "bandit_dnr", "Invalid stem engine should normalize to bandit_dnr");
+        Require(MainWindow.LoadStemEngine(stemPath) == "bandit_v2", "Invalid stem engine should normalize to bandit_v2");
 
         Exception? failure = null;
         Thread thread = new(() =>
@@ -3372,15 +3372,17 @@ internal static class Program
 
     private static void Phase3VocalClarityAndSubtitlesChecks()
     {
-        Require(EnhanceCopyService.StemEngine == "bandit_dnr", $"Default StemEngine should be bandit_dnr, got {EnhanceCopyService.StemEngine}");
+        Require(EnhanceCopyService.StemEngine == "bandit_v2", $"Default StemEngine should be bandit_v2, got {EnhanceCopyService.StemEngine}");
         string tmpDir = Path.Combine(Path.GetTempPath(), "lowbeam_p3_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpDir);
         try
         {
             string stemFile = Path.Combine(tmpDir, "stem-engine.txt");
-            Require(MainWindow.LoadStemEngine(stemFile) == "bandit_dnr", "Missing stem-engine.txt must default to bandit_dnr");
+            Require(MainWindow.LoadStemEngine(stemFile) == "bandit_v2", "Missing stem-engine.txt must default to bandit_v2");
             MainWindow.SaveStemEngine("bandit_roformer_unison", stemFile);
             Require(MainWindow.LoadStemEngine(stemFile) == "bandit_roformer_unison", "bandit_roformer_unison must persist");
+            MainWindow.SaveStemEngine("bandit_dnr", stemFile);
+            Require(MainWindow.LoadStemEngine(stemFile) == "bandit_dnr", "bandit_dnr must persist");
             MainWindow.SaveStemEngine("bs_roformer", stemFile);
             Require(MainWindow.LoadStemEngine(stemFile) == "bs_roformer", "bs_roformer must persist");
         }
@@ -3479,12 +3481,12 @@ internal static class Program
 
     private static void AuditRuntimeBehaviorChecks()
     {
-        // 1. Stem engine normalizer covers all 6 engines cleanly without reverting bandit_dnr / bandit_roformer_unison / bs_roformer / mel_band_roformer
-        foreach (string eng in new[] { "bandit_dnr", "bandit_roformer_unison", "bs_roformer", "mel_band_roformer", "sub_roformer", "sc_former" })
+        // 1. Stem engine normalizer covers all 7 engines cleanly without reverting bandit_v2 / bandit_dnr / bandit_roformer_unison / bs_roformer / mel_band_roformer
+        foreach (string eng in new[] { "bandit_v2", "bandit_dnr", "bandit_roformer_unison", "bs_roformer", "mel_band_roformer", "sub_roformer", "sc_former" })
         {
             Require(MainWindow.NormalizeStemEngine(eng) == eng, $"NormalizeStemEngine failed for {eng}");
         }
-        Require(MainWindow.NormalizeStemEngine("bogus") == "bandit_dnr", "Unknown stem engine must default to bandit_dnr");
+        Require(MainWindow.NormalizeStemEngine("bogus") == "bandit_v2", "Unknown stem engine must default to bandit_v2");
 
         // 2. Cache key uniqueness: Qwen3Asr != WhisperCppTurbo, and RemoveMusic separates stem engines
         FileInfo dummyMedia = new(Path.Combine(LowbeamPaths.RepoRoot, "artifacts", "foundation-8s.mp4"));
@@ -4160,13 +4162,14 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         Require(EnhanceCopyService.SubtitleVoiceMaxSeconds >= 180 * 60,
             $"SubtitleVoiceMaxSeconds must allow >= 180 min (3 hours), got {EnhanceCopyService.SubtitleVoiceMaxSeconds / 60:0} min");
 
-        // 2. Explicit engine snapshot isolates cache folders cleanly (including new bandit_roformer_unison)
+        // 2. Explicit engine snapshot isolates cache folders cleanly (including bandit_v2 and bandit_roformer_unison)
         string dummyMedia = Path.Combine(LowbeamPaths.RepoRoot, "artifacts", "foundation-8s.mp4");
+        string cBanditV2 = EnhanceCopyService.MusicOffCacheFolder(dummyMedia, "bandit_v2");
         string cBandit = EnhanceCopyService.MusicOffCacheFolder(dummyMedia, "bandit_dnr");
         string cUnison = EnhanceCopyService.MusicOffCacheFolder(dummyMedia, "bandit_roformer_unison");
         string cBs = EnhanceCopyService.MusicOffCacheFolder(dummyMedia, "bs_roformer");
-        Require(cBandit != cUnison && cBandit != cBs && cUnison != cBs,
-            "MusicOffCacheFolder must isolate bandit_dnr, bandit_roformer_unison, and bs_roformer");
+        Require(cBanditV2 != cBandit && cBanditV2 != cUnison && cBanditV2 != cBs && cBandit != cUnison && cBandit != cBs && cUnison != cBs,
+            "MusicOffCacheFolder must isolate bandit_v2, bandit_dnr, bandit_roformer_unison, and bs_roformer");
 
         // 3. Global App.xaml ToolTip style wraps strings cleanly (no horizontal clipping) + App.xaml.cs sets 30s ShowDuration
         string appXaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "App.xaml"));
@@ -4179,22 +4182,24 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         Require(appCs.Contains("ToolTipService.ShowDurationProperty.OverrideMetadata", StringComparison.Ordinal),
             "App.xaml.cs must override ToolTipService.ShowDurationProperty globally");
 
-        // 4. MainWindow.xaml has no local clipped ToolTip override, includes Unison stem option, and cleared stale/jargon copy
+        // 4. MainWindow.xaml has no local clipped ToolTip override, includes Bandit v2 & Unison stem options, and cleared stale/jargon copy
         string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
         Require(!xaml.Contains("<Style TargetType=\"ToolTip\">", StringComparison.Ordinal),
             "MainWindow.xaml must not override App.xaml's global wrapping ToolTip style");
-        Require(xaml.Contains("Tag=\"bandit_roformer_unison\"", StringComparison.Ordinal),
-            "MainWindow.xaml missing bandit_roformer_unison ComboBoxItem");
+        Require(xaml.Contains("Tag=\"bandit_v2\"", StringComparison.Ordinal)
+            && xaml.Contains("Tag=\"bandit_roformer_unison\"", StringComparison.Ordinal),
+            "MainWindow.xaml missing bandit_v2 or bandit_roformer_unison ComboBoxItem");
         Require(!xaml.Contains("Videos over 40 minutes keep the normal sound", StringComparison.Ordinal),
             "MainWindow.xaml still has stale 40-minute tooltip text");
         Require(!xaml.Contains("on your RTX 4070 SUPER", StringComparison.Ordinal),
             "MainWindow.xaml still hardcodes RTX 4070 SUPER in tooltip");
 
-        // 5. Python audio_separate.py supports bandit_roformer_unison syntax cleanly
+        // 5. Python audio_separate.py supports bandit_v2 (48 kHz DnR v3) and bandit_roformer_unison cleanly
         string py = File.ReadAllText(LowbeamPaths.AudioSeparateScript);
-        Require(py.Contains("\"bandit_roformer_unison\"", StringComparison.Ordinal)
+        Require(py.Contains("\"bandit_v2\"", StringComparison.Ordinal)
+            && py.Contains("\"bandit_roformer_unison\"", StringComparison.Ordinal)
             && py.Contains("def _run_chunked_model(", StringComparison.Ordinal),
-            "audio_separate.py missing bandit_roformer_unison 2-pass support");
+            "audio_separate.py missing bandit_v2 or bandit_roformer_unison support");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

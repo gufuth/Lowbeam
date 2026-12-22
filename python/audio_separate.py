@@ -21,6 +21,8 @@ DEEPFILTER_EXE = os.path.join(LOCAL_COMP, "DeepFilter", "deep-filter.exe") if os
 
 BANDIT_CFG = os.path.join(LOCAL_MSST_DIR, "configs", "config_dnr_bandit_bsrnn_multi_mus64.yaml") if os.path.isfile(os.path.join(LOCAL_MSST_DIR, "configs", "config_dnr_bandit_bsrnn_multi_mus64.yaml")) else os.path.join(LEGACY_MSST_WEIGHTS, "config_dnr_bandit_bsrnn_multi_mus64.yaml")
 BANDIT_CKPT = os.path.join(LOCAL_MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt") if os.path.isfile(os.path.join(LOCAL_MSST_DIR, "weights", "model_bandit_plus_dnr_sdr_11.47.chpt")) else os.path.join(LEGACY_MSST_WEIGHTS, "model_bandit_plus_dnr_sdr_11.47.chpt")
+BANDIT_V2_CFG = os.path.join(LOCAL_MSST_DIR, "configs", "bandit_v2_multi_config.yaml")
+BANDIT_V2_CKPT = os.path.join(LOCAL_MSST_DIR, "weights", "bandit_v2_multi.ckpt")
 
 
 def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
@@ -46,6 +48,12 @@ def find_stem_model(engine: str, mode: str) -> tuple[str, str, str] | None:
         pair = _pair("scformer_fp16_musdb_moises_sdr_9.3759.yaml", "scformer_fp16_musdb_moises_sdr_9.3759.ckpt")
         if pair is not None:
             return "sc_former", pair[0], pair[1]
+
+    if engine == "bandit_v2":
+        if os.path.isfile(BANDIT_V2_CFG) and os.path.isfile(BANDIT_V2_CKPT):
+            return "bandit_v2", BANDIT_V2_CFG, BANDIT_V2_CKPT
+        if os.path.isfile(BANDIT_CFG) and os.path.isfile(BANDIT_CKPT):
+            return "bandit", BANDIT_CFG, BANDIT_CKPT
 
     if engine in ("bandit_dnr", "bandit") and os.path.exists(BANDIT_CFG) and os.path.exists(BANDIT_CKPT):
         return "bandit", BANDIT_CFG, BANDIT_CKPT
@@ -196,7 +204,7 @@ def _run_chunked_model(
         overlap_samples = min(int(overlap_sec * model_sr), chunk_samples // 4)
         step_samples = chunk_samples - overlap_samples
 
-        has_effects = model_type == "bandit"
+        has_effects = model_type in ("bandit", "bandit_v2")
         speech_out = np.zeros((total_samples, channels), dtype=np.float32)
         effects_out = np.zeros((total_samples, channels), dtype=np.float32) if has_effects else None
         music_out = np.zeros((total_samples, channels), dtype=np.float32)
@@ -218,7 +226,7 @@ def _run_chunked_model(
                     if "speech" in res:
                         s = res["speech"].T
                         m = res.get("music", np.zeros_like(res["speech"])).T
-                        fx = res.get("effects", np.zeros_like(res["speech"])).T
+                        fx = res.get("effects", res.get("sfx", np.zeros_like(res["speech"]))).T
                     elif "vocals" in res:
                         s = res["vocals"].T
                         non_vocal = [v.T for k, v in res.items() if k != "vocals"]
@@ -272,6 +280,18 @@ def _run_chunked_model(
     return speech_out, speech_fx_out, music_out, model_sr
 
 
+def _resample_array(arr: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
+    if src_sr == dst_sr:
+        return arr
+    with tempfile.TemporaryDirectory(prefix="lowbeam_rs_") as rs_tmp:
+        src_wav = os.path.join(rs_tmp, "in.wav")
+        dst_wav = os.path.join(rs_tmp, f"out_{dst_sr}.wav")
+        sf.write(src_wav, arr, src_sr, subtype="FLOAT")
+        extract_to_wav44k(src_wav, dst_wav, 0.0, None, sr=dst_sr)
+        out, _ = sf.read(dst_wav, dtype="float32", always_2d=True)
+        return out
+
+
 def chunked_separate(
     wav_path: str,
     outdir: str,
@@ -286,9 +306,12 @@ def chunked_separate(
 
     unison = engine == "bandit_roformer_unison"
     if unison:
-        if not (os.path.isfile(BANDIT_CFG) and os.path.isfile(BANDIT_CKPT)):
-            raise RuntimeError("Bandit+ DnR weights are missing for unison mode.")
-        model_type, cfg_path, ckpt_path = "bandit", BANDIT_CFG, BANDIT_CKPT
+        if os.path.isfile(BANDIT_V2_CFG) and os.path.isfile(BANDIT_V2_CKPT):
+            model_type, cfg_path, ckpt_path = "bandit_v2", BANDIT_V2_CFG, BANDIT_V2_CKPT
+        elif os.path.isfile(BANDIT_CFG) and os.path.isfile(BANDIT_CKPT):
+            model_type, cfg_path, ckpt_path = "bandit", BANDIT_CFG, BANDIT_CKPT
+        else:
+            raise RuntimeError("Bandit weights are missing for unison mode.")
     else:
         model_type = "bandit"
         cfg_path, ckpt_path = BANDIT_CFG, BANDIT_CKPT
@@ -305,9 +328,9 @@ def chunked_separate(
     audio, sr = sf.read(wav_path, dtype="float32", always_2d=True)
 
     if unison:
-        # Pass 1: Bandit+ DnR strips background songs (music + singing), keeping speech and effects.
+        # Pass 1: Bandit v2 (DnR v3, or Bandit+ fallback) strips background songs (music + singing), keeping speech and effects.
         speech_p1, speech_fx_p1, music_p1, out_sr = _run_chunked_model(
-            audio, sr, "bandit", BANDIT_CFG, BANDIT_CKPT, device, chunk_sec, overlap_sec, 5.0, 50.0
+            audio, sr, model_type, cfg_path, ckpt_path, device, chunk_sec, overlap_sec, 5.0, 50.0
         )
         effects_p1 = speech_fx_p1 - speech_p1
         del speech_fx_p1
@@ -320,15 +343,14 @@ def chunked_separate(
                 speech_p1, out_sr, bs_pair[0], bs_pair[1], bs_pair[2], device, chunk_sec, overlap_sec, 50.0, 95.0
             )
             del speech_p1
-            if p2_sr == out_sr and speech_clean.shape[0] == effects_p1.shape[0]:
-                speech_out = speech_clean
-                speech_fx_out = speech_clean + effects_p1
-                music_out = music_p1 + residual_beat
-            else:
-                speech_out = speech_clean
-                speech_fx_out = speech_clean
-                music_out = music_p1
+            if p2_sr != out_sr:
+                effects_p1 = _resample_array(effects_p1, out_sr, p2_sr)
+                music_p1 = _resample_array(music_p1, out_sr, p2_sr)
                 out_sr = p2_sr
+            n_min = min(speech_clean.shape[0], effects_p1.shape[0], music_p1.shape[0], residual_beat.shape[0])
+            speech_out = speech_clean[:n_min]
+            speech_fx_out = speech_clean[:n_min] + effects_p1[:n_min]
+            music_out = music_p1[:n_min] + residual_beat[:n_min]
             del effects_p1, music_p1, residual_beat
         else:
             speech_out = speech_p1
@@ -390,7 +412,7 @@ def main() -> int:
     parser.add_argument("--chunk-sec", type=float, default=60.0)
     parser.add_argument("--overlap-sec", type=float, default=2.0)
     parser.add_argument("--deepfilter", action="store_true")
-    parser.add_argument("--engine", choices=["auto", "bandit_dnr", "bandit_roformer_unison", "bs_roformer", "sub_roformer", "sc_former", "mel_band_roformer", "bandit"], default="auto")
+    parser.add_argument("--engine", choices=["auto", "bandit_v2", "bandit_dnr", "bandit_roformer_unison", "bs_roformer", "sub_roformer", "sc_former", "mel_band_roformer", "bandit"], default="auto")
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_sep_") as tmp:

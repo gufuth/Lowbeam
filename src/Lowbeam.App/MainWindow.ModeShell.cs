@@ -451,9 +451,9 @@ public partial class MainWindow
         "Lowbeam",
         "stem-engine.txt");
 
-    internal static string NormalizeStemEngine(string? engine) => engine is "bandit_dnr" or "bandit_roformer_unison" or "bs_roformer" or "sub_roformer" or "sc_former" or "mel_band_roformer"
+    internal static string NormalizeStemEngine(string? engine) => engine is "bandit_v2" or "bandit_dnr" or "bandit_roformer_unison" or "bs_roformer" or "sub_roformer" or "sc_former" or "mel_band_roformer"
         ? engine
-        : "bandit_dnr";
+        : "bandit_v2";
 
     internal static string LoadStemEngine(string? customPath = null)
     {
@@ -468,7 +468,7 @@ public partial class MainWindow
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
         }
-        return "bandit_dnr";
+        return "bandit_v2";
     }
 
     internal static void SaveStemEngine(string engine, string? customPath = null)

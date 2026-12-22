@@ -51,7 +51,7 @@ internal static class EnhanceCopyService
 
     internal static double ResembleMix { get; set; } = 0.45;
     internal static bool ResembleChainMossFormer { get; set; }
-    internal static string StemEngine { get; set; } = "bandit_dnr";
+    internal static string StemEngine { get; set; } = "bandit_v2";
 
     // Single-flight deduplication with ref-counted cancellation so Live "Remove music & singing" and Subtitles
     // "Clean loud music first" share one GPU run; cancelling one caller never aborts another active waiter.
