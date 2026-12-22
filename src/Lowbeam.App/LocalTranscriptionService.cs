@@ -643,7 +643,8 @@ internal sealed class LocalTranscriptionService
         }
 
         string jobId = Guid.NewGuid().ToString("N");
-        string cacheKey = CreateCacheKey(media, options);
+        string stemEngineSnapshot = EnhanceCopyService.StemEngine;
+        string cacheKey = CreateCacheKey(media, options, stemEngineSnapshot);
         string cacheDirectory = Path.Combine(_cacheRoot, "Cache", cacheKey);
         string transcriptPath = useCache
             ? Path.Combine(cacheDirectory, "transcript.srt")
@@ -666,7 +667,7 @@ internal sealed class LocalTranscriptionService
         try
         {
             progress?.Report(new("audio", 0.05, "Preparing private local audio"));
-            await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio, audioStreamIndex: options.AudioStreamIndex);
+            await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio && !options.RemoveMusic, audioStreamIndex: options.AudioStreamIndex);
             cancellationToken.ThrowIfCancellationRequested();
 
             bool usedSeparatedVoice = false;
@@ -674,13 +675,13 @@ internal sealed class LocalTranscriptionService
             {
                 progress?.Report(new("audio", 0.1, "Removing music & singing first"));
                 double audioSeconds = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
-                string? cachedVoice = EnhanceCopyService.MusicOffCachedAsrVoice(fullMediaPath);
+                string? cachedVoice = EnhanceCopyService.MusicOffCachedAsrVoice(fullMediaPath, stemEngineSnapshot);
                 string? voiceOnly = cachedVoice ?? await EnhanceCopyService.SeparateVoiceForSubtitlesAsync(
-                    fullMediaPath, audioSeconds, EnhanceCopyService.MusicOffCacheFolder(fullMediaPath), cancellationToken, forAsr: true);
+                    fullMediaPath, audioSeconds, EnhanceCopyService.MusicOffCacheFolder(fullMediaPath, stemEngineSnapshot), cancellationToken, forAsr: true, engine: stemEngineSnapshot);
                 if (voiceOnly is not null)
                 {
                     string voiceWave = Path.Combine(jobDirectory, "voice16k.wav");
-                    await ExtractAudioAsync(voiceOnly, voiceWave, cancellationToken, plainMix: true);
+                    await ExtractAudioAsync(voiceOnly, voiceWave, cancellationToken, cleanVoices: options.CleanAudio, plainMix: !options.CleanAudio);
                     File.Move(voiceWave, wavePath, overwrite: true);
                     usedSeparatedVoice = true;
                 }
@@ -707,7 +708,7 @@ internal sealed class LocalTranscriptionService
                 : options;
             if (cacheOptions != options)
             {
-                cacheKey = CreateCacheKey(media, cacheOptions);
+                cacheKey = CreateCacheKey(media, cacheOptions, stemEngineSnapshot);
                 cacheDirectory = Path.Combine(_cacheRoot, "Cache", cacheKey);
                 if (useCache)
                 {
@@ -2280,7 +2281,7 @@ internal sealed class LocalTranscriptionService
             options.Language);
     }
 
-    internal string CreateCacheKey(FileInfo media, LocalTranscriptionOptions options)
+    internal string CreateCacheKey(FileInfo media, LocalTranscriptionOptions options, string? stemEngineOverride = null)
     {
         List<string> parts =
         [
@@ -2304,7 +2305,8 @@ internal sealed class LocalTranscriptionService
         }
         if (options.RemoveMusic)
         {
-            parts.Add($"voices-only-stem-v5-{EnhanceCopyService.StemEngine}");
+            string eng = string.IsNullOrWhiteSpace(stemEngineOverride) ? EnhanceCopyService.StemEngine : stemEngineOverride;
+            parts.Add($"voices-only-stem-v5-{eng}");
         }
         if (options.TranslateToEnglish)
         {

@@ -583,6 +583,10 @@ public partial class MainWindow
         EnhanceCopyService.StemEngine = normalized;
         SaveStemEngine(normalized);
         SyncStemEngineCombos();
+        if (_engine is not null && _ownedMediaPath is not null && (!_stemMusicOn || !_stemVoiceOn))
+        {
+            _ = ResplitActiveStemsForEngineAsync();
+        }
     }
 
     private void SoundRestoreMixSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)

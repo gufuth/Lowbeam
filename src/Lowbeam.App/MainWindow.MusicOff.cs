@@ -18,12 +18,20 @@ public partial class MainWindow
     private bool _stemMusicOn = true;
     private string? _stemMedia;
 
-    private (TrackInfo? Voice, TrackInfo? Music, TrackInfo? Original) StemTracks()
+    private static string VoiceStemTitleFor(string engine) => $"{VoiceStemTitle} [{engine}]";
+    private static string MusicStemTitleFor(string engine) => $"{MusicStemTitle} [{engine}]";
+
+    private (TrackInfo? Voice, TrackInfo? Music, TrackInfo? Original) StemTracks(string? engine = null)
     {
+        string activeEngine = NormalizeStemEngine(engine ?? EnhanceCopyService.StemEngine);
+        string voiceTag = VoiceStemTitleFor(activeEngine);
+        string musicTag = MusicStemTitleFor(activeEngine);
         (IReadOnlyList<TrackInfo> tracks, _) = _engine!.ReadAudioTracks();
-        TrackInfo? voice = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(VoiceStemTitle, StringComparison.Ordinal));
-        TrackInfo? music = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(MusicStemTitle, StringComparison.Ordinal));
-        TrackInfo? original = tracks.FirstOrDefault(t => t.Id >= 0 && t != voice && t != music);
+        TrackInfo? voice = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(voiceTag, StringComparison.Ordinal));
+        TrackInfo? music = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(musicTag, StringComparison.Ordinal));
+        TrackInfo? original = tracks.FirstOrDefault(t => t.Id >= 0
+            && !t.Name.Contains(VoiceStemTitle, StringComparison.Ordinal)
+            && !t.Name.Contains(MusicStemTitle, StringComparison.Ordinal));
         return (voice, music, original);
     }
 
@@ -48,7 +56,7 @@ public partial class MainWindow
     }
 
     /// <summary>Makes sure the voice and music tracks are on the playing video. Returns false when it could not.</summary>
-    private async Task<bool> EnsureStemsAsync()
+    private async Task<bool> EnsureStemsAsync(string? engineOverride = null)
     {
         if (_engine is null || _ownedMediaPath is not { } media)
         {
@@ -63,7 +71,8 @@ public partial class MainWindow
             _stemMusicOn = true;
         }
 
-        if (StemTracks() is { Voice: not null, Music: not null })
+        string activeEngine = NormalizeStemEngine(engineOverride ?? EnhanceCopyService.StemEngine);
+        if (StemTracks(activeEngine) is { Voice: not null, Music: not null })
         {
             return true;
         }
@@ -74,17 +83,17 @@ public partial class MainWindow
             return false;
         }
 
-        if (EnhanceCopyService.MusicOffCachedVoice(media) is not { } voicePath)
+        if (EnhanceCopyService.MusicOffCachedVoice(media, activeEngine) is not { } voicePath)
         {
             double seconds = (_engine.Read()?.LengthMilliseconds ?? 0) / 1000d;
             _stemsBusy = true;
             using CancellationTokenSource cancellation = new();
-            ActionStatusText.Text = "Splitting voice from music…";
+            ActionStatusText.Text = "Splitting voice from music & singing…";
             RefreshStemUi();
             HeavyJob(true);
             try
             {
-                (string? made, string? reason) = await Task.Run(() => EnhanceCopyService.SeparateWholeFilmAsync(media, seconds, cancellation.Token));
+                (string? made, string? reason) = await Task.Run(() => EnhanceCopyService.SeparateWholeFilmAsync(media, seconds, cancellation.Token, activeEngine));
                 if (made is null)
                 {
                     ActionStatusText.Text = reason ?? "Could not split the sound.";
@@ -111,22 +120,64 @@ public partial class MainWindow
             return false;
         }
 
-        _engine.AddAudioTrack(voicePath, VoiceStemTitle);
-        _engine.AddAudioTrack(EnhanceCopyService.MusicOffMusicPath(media), MusicStemTitle);
+        _engine.AddAudioTrack(voicePath, VoiceStemTitleFor(activeEngine));
+        _engine.AddAudioTrack(EnhanceCopyService.MusicOffMusicPath(media, activeEngine), MusicStemTitleFor(activeEngine));
         for (int attempt = 0; attempt < 12; attempt++)
         {
-            if (StemTracks() is { Voice: not null, Music: not null })
+            if (StemTracks(activeEngine) is { Voice: not null, Music: not null })
             {
                 return true;
             }
             await Task.Delay(50);
         }
-        return StemTracks() is { Voice: not null, Music: not null };
+        return StemTracks(activeEngine) is { Voice: not null, Music: not null };
     }
 
-    private void ApplyStemMix()
+    private bool _pendingResplitForEngine;
+
+    /// <summary>When the user switches Stem engine while Music Off is already active on an open video,
+    /// re-split live with the new engine and swap onto the new tracks without closing the video.</summary>
+    private async Task ResplitActiveStemsForEngineAsync()
     {
-        if (_engine is null || StemTracks() is not { Voice: { } v, Music: { } m, Original: { } o })
+        if (_engine is null || _ownedMediaPath is null || (_stemMusicOn && _stemVoiceOn))
+        {
+            return;
+        }
+        if (_stemsBusy)
+        {
+            _pendingResplitForEngine = true;
+            return;
+        }
+
+        do
+        {
+            _pendingResplitForEngine = false;
+            string requestedEngine = NormalizeStemEngine(EnhanceCopyService.StemEngine);
+            ActionStatusText.Text = "Switching stem engine live (video stays open)…";
+            if (await EnsureStemsAsync(requestedEngine))
+            {
+                ApplyStemMix(requestedEngine);
+                if (!_pendingResplitForEngine)
+                {
+                    ShowToast("Switched music remover live — no need to reopen the video.", null);
+                }
+            }
+            else
+            {
+                RefreshStemUi();
+                string msg = string.IsNullOrWhiteSpace(ActionStatusText.Text)
+                    ? "Could not switch music remover for this file."
+                    : ActionStatusText.Text;
+                ShowToast(msg, null);
+                break;
+            }
+        }
+        while (_pendingResplitForEngine && _engine is not null && _ownedMediaPath is not null && (!_stemMusicOn || !_stemVoiceOn));
+    }
+
+    private void ApplyStemMix(string? engineOverride = null)
+    {
+        if (_engine is null || StemTracks(engineOverride) is not { Voice: { } v, Music: { } m, Original: { } o })
         {
             RefreshStemUi();
             return;
@@ -150,27 +201,38 @@ public partial class MainWindow
 
     private async Task ToggleStemAsync(bool voice)
     {
+        // Always allow returning to original sound (both voice + music ON) even if a different stem engine failed to split.
+        bool nextVoice = voice ? !_stemVoiceOn : _stemVoiceOn;
+        bool nextMusic = voice ? _stemMusicOn : !_stemMusicOn;
+        if (nextVoice && nextMusic && _engine is not null && StemTracks().Original is { } orig)
+        {
+            _stemVoiceOn = true;
+            _stemMusicOn = true;
+            _engine.SetAudioTrack(orig.Id);
+            RefreshStemUi();
+            ActionStatusText.Text = "Voice and music on: original sound";
+            return;
+        }
+
         bool wasBusy = _stemsBusy;
-        if (!await EnsureStemsAsync())
+        string activeEngine = NormalizeStemEngine(EnhanceCopyService.StemEngine);
+        if (!await EnsureStemsAsync(activeEngine))
         {
             RefreshStemUi();
             if (!wasBusy)
             {
-                ShowToast("Could not split voice and music tracks for this file.", null);
+                string msg = string.IsNullOrWhiteSpace(ActionStatusText.Text)
+                    ? "Could not split voice and music tracks for this file."
+                    : ActionStatusText.Text;
+                ShowToast(msg, null);
             }
             return;
         }
 
-        if (voice)
-        {
-            _stemVoiceOn = !_stemVoiceOn;
-        }
-        else
-        {
-            _stemMusicOn = !_stemMusicOn;
-        }
+        _stemVoiceOn = nextVoice;
+        _stemMusicOn = nextMusic;
 
-        ApplyStemMix();
+        ApplyStemMix(activeEngine);
     }
 
     private async void MusicOffButton_Click(object sender, RoutedEventArgs e) => await ToggleStemAsync(voice: false);

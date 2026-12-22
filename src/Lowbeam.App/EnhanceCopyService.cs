@@ -51,7 +51,19 @@ internal static class EnhanceCopyService
 
     internal static double ResembleMix { get; set; } = 0.45;
     internal static bool ResembleChainMossFormer { get; set; }
-    internal static string StemEngine { get; set; } = "bs_roformer";
+    internal static string StemEngine { get; set; } = "bandit_dnr";
+
+    // Single-flight deduplication with ref-counted cancellation so Live "Remove music & singing" and Subtitles
+    // "Clean loud music first" share one GPU run; cancelling one caller never aborts another active waiter.
+    private sealed class InFlightSplitEntry
+    {
+        public readonly CancellationTokenSource JobCts = new();
+        public int ActiveWaiters;
+        public Task<bool> Task = System.Threading.Tasks.Task.FromResult(false);
+    }
+
+    private static readonly object InFlightSplitLock = new();
+    private static readonly Dictionary<string, InFlightSplitEntry> InFlightSplits = new(StringComparer.OrdinalIgnoreCase);
 
     internal static string? FindFastUpscaleModel()
     {
@@ -650,13 +662,37 @@ internal static class EnhanceCopyService
             .Any(codec => codec is not ("mjpeg" or "png" or "bmp" or "gif" or "jpeg" or "webp"));
     }
 
-    /// <summary>Longest film the subtitle writer will take the music out of first (separating a whole film is slow and large).</summary>
-    internal const double SubtitleVoiceMaxSeconds = 40 * 60;
+    /// <summary>Longest film for live "Remove music &amp; singing" and subtitle music removal (audio_separate.py chunks every 60s).</summary>
+    internal const double SubtitleVoiceMaxSeconds = 180 * 60;
 
-    /// <summary>Voices alone (music and effects removed) for the subtitle writer. Returns the voice file, or null when the
-    /// tool is not installed, the graphics card is busy, the film is too long, or the separation fails.</summary>
+    private static string ResolveSeparatedOutput(string workDir, bool forAsr)
+    {
+        string asrVoice = Path.Combine(workDir, "asr_voice.wav");
+        string speechFx = Path.Combine(workDir, "speech_effects.wav");
+        string voice = Path.Combine(workDir, "voice.wav");
+        if (forAsr)
+        {
+            return File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096 ? asrVoice : string.Empty;
+        }
+        if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)
+        {
+            return speechFx;
+        }
+        return File.Exists(voice) && new FileInfo(voice).Length > 4096 ? voice : string.Empty;
+    }
+
+    internal static bool IsSplitInFlight(string outDir)
+    {
+        lock (InFlightSplitLock)
+        {
+            return InFlightSplits.ContainsKey(outDir);
+        }
+    }
+
+    /// <summary>Voices alone (music and singing removed) for live playback and the subtitle writer.
+    /// Shares any in-flight split for the same cache folder + engine so live Music Off and Subtitles work in unison.</summary>
     internal static async Task<string?> SeparateVoiceForSubtitlesAsync(
-        string media, double seconds, string outDir, CancellationToken cancellation, bool forAsr = false)
+        string media, double seconds, string outDir, CancellationToken cancellation, bool forAsr = false, string? engine = null)
     {
         EnhanceTool? tool = Tools.FirstOrDefault(t => t.Id == "stems");
         if (tool is null || WhyNot(tool) is not null || seconds < 1 || seconds > SubtitleVoiceMaxSeconds)
@@ -664,6 +700,67 @@ internal static class EnhanceCopyService
             return null;
         }
 
+        string effectiveEngine = string.IsNullOrWhiteSpace(engine) ? StemEngine : engine;
+        string work = Path.Combine(outDir, "voices");
+
+        InFlightSplitEntry entry;
+        lock (InFlightSplitLock)
+        {
+            if (!InFlightSplits.TryGetValue(outDir, out entry!))
+            {
+                entry = new InFlightSplitEntry();
+                InFlightSplits[outDir] = entry;
+                entry.Task = RunSingleFlightSplitAsync(tool, media, seconds, work, effectiveEngine, outDir, entry);
+            }
+            entry.ActiveWaiters++;
+        }
+
+        int released = 0;
+        void ReleaseWaiter()
+        {
+            if (Interlocked.Exchange(ref released, 1) != 0)
+            {
+                return;
+            }
+            bool shouldCancel = false;
+            lock (InFlightSplitLock)
+            {
+                entry.ActiveWaiters--;
+                if (entry.ActiveWaiters <= 0)
+                {
+                    shouldCancel = true;
+                }
+            }
+            if (shouldCancel)
+            {
+                try { entry.JobCts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
+
+        using CancellationTokenRegistration cancelReg = cancellation.Register(ReleaseWaiter);
+        try
+        {
+            bool ok = await entry.Task.WaitAsync(cancellation);
+            if (!ok)
+            {
+                return null;
+            }
+            string resolved = ResolveSeparatedOutput(work, forAsr);
+            return string.IsNullOrEmpty(resolved) ? null : resolved;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            ReleaseWaiter();
+        }
+    }
+
+    private static async Task<bool> RunSingleFlightSplitAsync(
+        EnhanceTool tool, string media, double seconds, string work, string effectiveEngine, string outDir, InFlightSplitEntry entry)
+    {
         try
         {
             return await GpuJobCoordinator.Shared.EnqueueAsync(
@@ -673,7 +770,6 @@ internal static class EnhanceCopyService
                 {
                     ctx.ReportProgress(20, "Separating voices & effects from music & singing…");
                     string script = LowbeamPaths.AudioSeparateScript;
-                    string work = Path.Combine(outDir, "voices");
                     Directory.CreateDirectory(work);
                     await RunStreamingAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken,
                         line =>
@@ -686,42 +782,44 @@ internal static class EnhanceCopyService
                         },
                         script, "--input", media, "--start", "0", "--seconds",
                         seconds.ToString("0.###", CultureInfo.InvariantCulture), "--outdir", work, "--mode", "speech_effects",
-                        "--engine", StemEngine);
-                    string asrVoice = Path.Combine(work, "asr_voice.wav");
-                    string speechFx = Path.Combine(work, "speech_effects.wav");
-                    string voice = Path.Combine(work, "voice.wav");
-                    if (forAsr)
-                    {
-                        return File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096 ? asrVoice : null;
-                    }
-                    if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096)
-                    {
-                        return speechFx;
-                    }
-                    return File.Exists(voice) && new FileInfo(voice).Length > 4096 ? voice : null;
+                        "--engine", effectiveEngine);
+                    return !string.IsNullOrEmpty(ResolveSeparatedOutput(work, forAsr: false))
+                        || !string.IsNullOrEmpty(ResolveSeparatedOutput(work, forAsr: true));
                 },
-                cancellation);
+                entry.JobCts.Token);
         }
-        catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception)
         {
-            return null;
+            return false;
+        }
+        finally
+        {
+            lock (InFlightSplitLock)
+            {
+                if (InFlightSplits.TryGetValue(outDir, out InFlightSplitEntry? current) && ReferenceEquals(current, entry))
+                {
+                    InFlightSplits.Remove(outDir);
+                }
+            }
+            entry.JobCts.Dispose();
         }
     }
 
     /// <summary>Where the whole-film voices-only file for this video is kept: one managed folder under the user's
-    /// local app data (never beside the video), keyed by path, size and date so a changed file gets a fresh one.</summary>
-    internal static string MusicOffCacheFolder(string media)
+    /// local app data (never beside the video), keyed by path, size, date and stem engine so each engine caches cleanly.</summary>
+    internal static string MusicOffCacheFolder(string media, string? engine = null)
     {
         FileInfo info = new(media);
+        string effectiveEngine = string.IsNullOrWhiteSpace(engine) ? StemEngine : engine;
         string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes($"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{StemEngine}")))[..16];
+            System.Text.Encoding.UTF8.GetBytes($"{info.FullName.ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{effectiveEngine}")))[..16];
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lowbeam", "cache", "music_off", key);
     }
 
-    internal static string? MusicOffCachedAsrVoice(string media)
+    internal static string? MusicOffCachedAsrVoice(string media, string? engine = null)
     {
-        string asrVoice = Path.Combine(MusicOffCacheFolder(media), "voices", "asr_voice.wav");
-        string music = MusicOffMusicPath(media);
+        string asrVoice = Path.Combine(MusicOffCacheFolder(media, engine), "voices", "asr_voice.wav");
+        string music = MusicOffMusicPath(media, engine);
         if (File.Exists(asrVoice) && new FileInfo(asrVoice).Length > 4096 && File.Exists(music))
         {
             return asrVoice;
@@ -729,11 +827,11 @@ internal static class EnhanceCopyService
         return null;
     }
 
-    internal static string? MusicOffCachedVoice(string media)
+    internal static string? MusicOffCachedVoice(string media, string? engine = null)
     {
-        string speechFx = Path.Combine(MusicOffCacheFolder(media), "voices", "speech_effects.wav");
-        string voice = Path.Combine(MusicOffCacheFolder(media), "voices", "voice.wav");
-        string music = MusicOffMusicPath(media);
+        string speechFx = Path.Combine(MusicOffCacheFolder(media, engine), "voices", "speech_effects.wav");
+        string voice = Path.Combine(MusicOffCacheFolder(media, engine), "voices", "voice.wav");
+        string music = MusicOffMusicPath(media, engine);
         if (File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096 && File.Exists(music))
         {
             return speechFx;
@@ -741,7 +839,7 @@ internal static class EnhanceCopyService
         return File.Exists(voice) && new FileInfo(voice).Length > 4096 && File.Exists(music) ? voice : null;
     }
 
-    internal static string MusicOffMusicPath(string media) => Path.Combine(MusicOffCacheFolder(media), "voices", "music.wav");
+    internal static string MusicOffMusicPath(string media, string? engine = null) => Path.Combine(MusicOffCacheFolder(media, engine), "voices", "music.wav");
 
     internal static string VoiceRescueCachePath(string media, bool fromVocalStem)
     {
@@ -821,9 +919,10 @@ internal static class EnhanceCopyService
 
     /// <summary>Whole-film voices only, kept in the cache. Returns the file, or a plain reason it could not be made.</summary>
     internal static async Task<(string? Voice, string? Reason)> SeparateWholeFilmAsync(
-        string media, double seconds, CancellationToken cancellation)
+        string media, double seconds, CancellationToken cancellation, string? engine = null)
     {
-        if (MusicOffCachedVoice(media) is { } cached)
+        string effectiveEngine = string.IsNullOrWhiteSpace(engine) ? StemEngine : engine;
+        if (MusicOffCachedVoice(media, effectiveEngine) is { } cached)
         {
             return (cached, null);
         }
@@ -846,15 +945,16 @@ internal static class EnhanceCopyService
 
         if (seconds > SubtitleVoiceMaxSeconds)
         {
-            return (null, $"Music off works on videos up to {(int)(SubtitleVoiceMaxSeconds / 60)} minutes for now. This one is {(int)(seconds / 60)} minutes.");
+            return (null, $"Music off works on videos up to {(int)(SubtitleVoiceMaxSeconds / 60)} minutes (3 hours). This one is {(int)(seconds / 60)} minutes.");
         }
 
-        if (GpuJobCoordinator.Shared.IsBusy)
+        string cacheFolder = MusicOffCacheFolder(media, effectiveEngine);
+        if (GpuJobCoordinator.Shared.IsBusy && !IsSplitInFlight(cacheFolder))
         {
             return (null, "Another tool is still working. One at a time keeps the graphics card free. Try again when the Jobs card is clear.");
         }
 
-        string? voice = await SeparateVoiceForSubtitlesAsync(media, seconds, MusicOffCacheFolder(media), cancellation);
+        string? voice = await SeparateVoiceForSubtitlesAsync(media, seconds, cacheFolder, cancellation, forAsr: false, engine: effectiveEngine);
         return voice is null ? (null, "The music could not be separated. The original sound is unchanged.") : (voice, null);
     }
 
@@ -1046,6 +1146,7 @@ internal static class EnhanceCopyService
                     ctx.ReportProgress(25, "Separating voices & effects from music & singing…");
                     status($"{tool.Label}: separating voices from music and singing…");
                     string script = LowbeamPaths.AudioSeparateScript;
+                    string snapshotEngine = StemEngine;
                     await RunStreamingAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken,
                         line =>
                         {
@@ -1055,7 +1156,7 @@ internal static class EnhanceCopyService
                                 ctx.ReportProgress(pct * 0.75, "Separating voices & singing…");
                             }
                         },
-                        script, "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--mode", "speech_effects", "--engine", StemEngine);
+                        script, "--input", media, "--start", ss, "--seconds", len, "--outdir", work, "--mode", "speech_effects", "--engine", snapshotEngine);
                     string speechFx = Path.Combine(work, "speech_effects.wav");
                     string voice = File.Exists(speechFx) && new FileInfo(speechFx).Length > 4096
                         ? speechFx

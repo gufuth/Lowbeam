@@ -4717,7 +4717,7 @@ public partial class MainWindow : Window
             // Plain-text info circles get a wrapped tooltip the first time they are clicked.
             plain.ToolTip = new ToolTip
             {
-                Content = new TextBlock { Text = words, TextWrapping = TextWrapping.Wrap, MaxWidth = 280 }
+                Content = new TextBlock { Text = words, TextWrapping = TextWrapping.Wrap, MaxWidth = 344, LineHeight = 17.5 }
             };
         }
 

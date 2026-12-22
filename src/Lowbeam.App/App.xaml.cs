@@ -1,6 +1,7 @@
 using System.IO;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -83,9 +84,24 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    private static bool _tooltipMetadataInstalled;
+
+    internal static void EnsureTooltipDefaults()
+    {
+        if (_tooltipMetadataInstalled)
+        {
+            return;
+        }
+        _tooltipMetadataInstalled = true;
+        ToolTipService.ShowDurationProperty.OverrideMetadata(
+            typeof(DependencyObject),
+            new FrameworkPropertyMetadata(30000));
+    }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        EnsureTooltipDefaults();
         if (e.Args.Any(a => a.Equals("--register-shell", StringComparison.OrdinalIgnoreCase)))
         {
             try

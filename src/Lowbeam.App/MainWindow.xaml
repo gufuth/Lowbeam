@@ -52,17 +52,7 @@
         <SolidColorBrush x:Key="PausedSessionBrush" Color="#0F1012" />
         <SolidColorBrush x:Key="ActiveSessionBrush" Color="#0F1012" />
 
-        <Style TargetType="ToolTip">
-            <Setter Property="Background" Value="#21252C" />
-            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource EdgeBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="12,10" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="Placement" Value="Bottom" />
-            <Setter Property="HasDropShadow" Value="True" />
-            <Setter Property="MaxWidth" Value="300" />
-        </Style>
+        <!-- Global ToolTip style lives in App.xaml with guaranteed word wrapping and 30s readability -->
 
         <!-- Layman info badge: subtle (i) circle with immediate, long-readable tooltip -->
         <Style x:Key="InfoBadge" TargetType="Border">
@@ -1136,10 +1126,10 @@
                     <Button x:Name="WatchModeRailButton" Style="{StaticResource RailButton}" Tag="Active" Click="WatchModeRailButton_Click" ToolTip="Watch Mode: play videos with AI look, audio &amp; subtitle tools" AutomationProperties.Name="Watch mode">
                         <StackPanel><TextBlock Text="&#xE768;" FontFamily="Segoe Fluent Icons" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="Watch" FontFamily="Segoe UI" FontSize="10" Margin="0,4,0,0" HorizontalAlignment="Center" /></StackPanel>
                     </Button>
-                    <Button x:Name="PicturesModeRailButton" Style="{StaticResource RailButton}" Click="PicturesModeRailButton_Click" ToolTip="Pictures Mode: view photos, compare Before/After, remove backgrounds, erase objects, upscale, and strip EXIF" AutomationProperties.Name="Pictures mode">
+                    <Button x:Name="PicturesModeRailButton" Style="{StaticResource RailButton}" Click="PicturesModeRailButton_Click" ToolTip="Pictures Mode: view photos, compare Before/After, cut out backgrounds, erase objects, sharpen, and remove hidden location info." AutomationProperties.Name="Pictures mode">
                         <StackPanel><TextBlock Text="&#xEB9F;" FontFamily="Segoe Fluent Icons" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="Pictures" FontFamily="Segoe UI" FontSize="10" Margin="0,4,0,0" HorizontalAlignment="Center" /></StackPanel>
                     </Button>
-                    <Button x:Name="SoundModeRailButton" Style="{StaticResource RailButton}" Click="SoundModeRailButton_Click" ToolTip="Sound Mode: waveform player, isolate voices/music/singing/noise, synced transcript, and AI summary" AutomationProperties.Name="Sound mode">
+                    <Button x:Name="SoundModeRailButton" Style="{StaticResource RailButton}" Click="SoundModeRailButton_Click" ToolTip="Sound Mode: play audio with a clickable sound bar, remove music &amp; singing, clean noisy voices, read synced transcripts, and summarize." AutomationProperties.Name="Sound mode">
                         <StackPanel><TextBlock Text="&#xE8D6;" FontFamily="Segoe Fluent Icons" FontSize="18" HorizontalAlignment="Center" /><TextBlock Text="Sound" FontFamily="Segoe UI" FontSize="10" Margin="0,4,0,0" HorizontalAlignment="Center" /></StackPanel>
                     </Button>
 
@@ -1319,7 +1309,7 @@
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <TextBlock Text="Paint over object" Foreground="{StaticResource TextBrush}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0" />
                                             <TextBlock Text="Brush" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,6,0" />
-                                            <Slider x:Name="EraseBrushSizeSlider" Minimum="8" Maximum="96" Value="24" Width="88" VerticalAlignment="Center" Style="{StaticResource StudioSlider}" ValueChanged="EraseBrushSize_Changed" ToolTip="Adjust eraser brush size (8–96 px)." />
+                                            <Slider x:Name="EraseBrushSizeSlider" Minimum="8" Maximum="96" Value="24" Width="88" VerticalAlignment="Center" Style="{StaticResource StudioSlider}" ValueChanged="EraseBrushSize_Changed" ToolTip="Make the paint-over eraser brush smaller or bigger." />
                                             <TextBlock x:Name="EraseBrushSizeText" Text="24px" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Width="34" VerticalAlignment="Center" Margin="6,0,10,0" Typography.NumeralAlignment="Tabular" />
                                             <Button Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,6,0" Content="Undo" Click="PictureUndoErase_Click" ToolTip="Undo last brush stroke." />
                                             <Button Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,8,0" Content="Clear" Click="PictureClearErase_Click" ToolTip="Clear all painted strokes." />
@@ -1398,7 +1388,7 @@
                                 </WrapPanel>
                                 <WrapPanel Grid.Column="1" Orientation="Horizontal">
                                     <Button x:Name="PictureCopyImageBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Copy Image" Click="PictureCopyImage_Click" ToolTip="Copy the current restored or adjusted photo directly to your clipboard." />
-                                    <Button x:Name="PictureStripExifBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Strip Privacy Info (EXIF)" Click="PictureStripExif_Click" ToolTip="Saves a lossless copy with GPS location and camera metadata removed." />
+                                    <Button x:Name="PictureStripExifBtn" Style="{StaticResource SoftButton}" Height="30" Padding="10,0" Margin="0,0,6,4" Content="Strip Privacy Info (EXIF)" Click="PictureStripExif_Click" ToolTip="Saves a clean copy with hidden GPS location, phone model, and camera details wiped out. Quality stays identical." />
                                     <Button x:Name="PictureSaveCopyBtn" Height="30" Padding="14,0" Margin="0,0,0,4" Background="{StaticResource PrimaryBrush}" Foreground="#0F1012" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Content="Save Copy" Click="PictureSaveCopy_Click" ToolTip="Saves an adjusted copy at your chosen Strength next to your original photo.">
                                         <Button.Template>
                                             <ControlTemplate TargetType="Button">
@@ -1455,14 +1445,14 @@
                                         </Grid.ColumnDefinitions>
                                         <WrapPanel Orientation="Horizontal">
                                             <Button x:Name="SoundTranscriptOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Original" Click="SoundTranscriptOriginal_Click" />
-                                            <Button x:Name="SoundTranscriptTranslateBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="View or translate the transcript into English locally via Gemma." />
-                                            <Button x:Name="SoundTranscriptBothBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show Original and English side-by-side." />
-                                            <ToggleButton x:Name="SoundSpeakerLabelsToggle" Style="{StaticResource SoftToggleButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Speaker labels" Click="SoundSpeakerLabelsToggle_Click" ToolTip="Detect speakers locally ([Speaker 1], [Speaker 2]) via ECAPA-VOXCELEB." />
+                                            <Button x:Name="SoundTranscriptTranslateBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="Translate the transcript into natural English right on your PC (stays offline)." />
+                                            <Button x:Name="SoundTranscriptBothBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show the original words and English translation side by side." />
+                                            <ToggleButton x:Name="SoundSpeakerLabelsToggle" Style="{StaticResource SoftToggleButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Speaker labels" Click="SoundSpeakerLabelsToggle_Click" ToolTip="Automatically label different people talking ([Speaker 1], [Speaker 2]) right on your PC." />
                                         </WrapPanel>
                                         <WrapPanel Grid.Column="2" Orientation="Horizontal">
                                             <Button x:Name="SoundTranscribeNowBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Transcribe Audio" Click="SoundTranscribeNow_Click" />
-                                            <Button x:Name="SoundCopyAllBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy the full transcript text to clipboard." />
-                                            <Button x:Name="SoundExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Export…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
+                                            <Button x:Name="SoundCopyAllBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy the full transcript text to your clipboard." />
+                                            <Button x:Name="SoundExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save the full transcript to your PC as plain text (.txt), subtitle file (.srt), formatted notes (.md), or data (.json)." />
                                             <Button x:Name="SoundCutHighlightedBtn" Style="{StaticResource QuickActionRectButton}" Height="28" Padding="10,0" Margin="0,0,0,4" IsEnabled="False" Content="Cut Clip From Highlighted Text" Click="SoundCutHighlighted_Click" ToolTip="Select one or more transcript lines (Shift+click for a range) to save that exact segment as a new clip." />
                                         </WrapPanel>
                                     </Grid>
@@ -1615,7 +1605,7 @@
                                         <Button x:Name="DetectedShotsButton" Style="{StaticResource ShelfTab}" Click="DetectedShotsButton_Click" ToolTip="Find scene changes on this PC" AutomationProperties.Name="Show scene changes" Content="Every scene" />
                                         <Button x:Name="BookmarksScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="BookmarksScenesButton_Click" ToolTip="Show moments you saved for this video" AutomationProperties.Name="Show bookmarks" Content="Bookmarks" />
                                         <Button x:Name="OverviewScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="OverviewScenesButton_Click" ToolTip="Show twelve evenly spaced moments" AutomationProperties.Name="Show scene overview" Content="Evenly spaced" />
-                                        <Button Style="{StaticResource ShelfTab}" Margin="6,0,0,0" Click="GlobalSearchPill_Click" ToolTip="Search scenes by visual description using local SigLIP 2 AI (Ctrl+K)" AutomationProperties.Name="Visual scene search AI" Content="Visual Search (AI)" />
+                                        <Button Style="{StaticResource ShelfTab}" Margin="6,0,0,0" Click="GlobalSearchPill_Click" ToolTip="Type what a scene looks like (for example: 'red car' or 'beach at sunset') to jump right to it. Runs on your PC (Ctrl+K)." AutomationProperties.Name="Visual scene search AI" Content="Visual Search (AI)" />
                                         <TextBlock x:Name="ScenesSubtitleText" Visibility="Collapsed" Margin="12,0,0,0" MaxWidth="150" Text="" Foreground="#b09a82" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
                                     <TextBlock x:Name="ScenesStatusText" Grid.Column="1" Margin="20,0" Text="" Foreground="#797773" FontSize="11" HorizontalAlignment="Left" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="Scenes status" />
@@ -1767,7 +1757,7 @@
                                                     <MenuItem Header="Rename / edit" Click="EditBookmarkMenuItem_Click" AutomationProperties.Name="Edit selected saved moment" />
                                                     <MenuItem x:Name="SaveClipMenuItem" Header="Save as a clip" Click="SaveClipMenuItem_Click" IsEnabled="False" AutomationProperties.Name="Save selected range as a clip" />
                                                     <MenuItem x:Name="CreateEnhancedPreviewMenuItem" Header="Create enhanced preview" Click="CreateEnhancedPreviewMenuItem_Click" IsEnabled="False" AutomationProperties.Name="Create enhanced preview from selected range" />
-                                                    <MenuItem x:Name="BrightenDarkScenesMenuItem" Header="Brighter dark scenes (DarkIR)" Click="BrightenDarkScenesMenuItem_Click" IsEnabled="False" ToolTip="Makes a brightened copy of this saved range with DarkIR, on this PC. Your original is not changed." AutomationProperties.Name="Make a brighter copy of the selected range with DarkIR" />
+                                                    <MenuItem x:Name="BrightenDarkScenesMenuItem" Header="Brighter dark scenes (DarkIR)" Click="BrightenDarkScenesMenuItem_Click" IsEnabled="False" ToolTip="Saves a brightened copy of this saved dark scene right on your PC. Your original video stays untouched." AutomationProperties.Name="Make a brighter copy of the selected range with DarkIR" />
                                                     <MenuItem x:Name="CancelEnhancedPreviewMenuItem" Header="Cancel the running job" Click="CancelEnhancedPreviewMenuItem_Click" Visibility="Collapsed" AutomationProperties.Name="Cancel enhanced preview creation" />
                                                     <MenuItem x:Name="CompareEnhancedPreviewMenuItem" Header="Before and after" ToolTip="Opens your original and the brightened copy side by side, starting at this moment." Click="CompareEnhancedPreviewMenuItem_Click" IsEnabled="False" AutomationProperties.Name="Compare original with enhanced preview" />
                                                     <MenuItem Header="Remove" Click="RemoveBookmarkMenuItem_Click" AutomationProperties.Name="Remove selected saved moment" />
@@ -1960,7 +1950,7 @@
                                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                 <StackPanel Orientation="Horizontal">
                                                     <TextBlock Text="Tint (Green ↔ Magenta)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Fixes pink, magenta, or green color casts live on GPU. Negative values pull green to neutralize pink/magenta tint.">
+                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Fixes pink, purple, or green color tints live while the video plays.&#x0a;Tip: Slide left (negative) to take out a pinkish tint; slide right to take out green.">
                                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
@@ -2018,7 +2008,7 @@
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Click="LiveUpscaler_Click" />
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
                                         </UniformGrid>
-                                        <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses NVIDIA RTX Video Super Resolution during playback.">RTX sharper picture: off</Button>
+                                        <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses your NVIDIA graphics card to sharpen blurry or low-res video live as it plays — no waiting and no new file saved.">RTX sharper picture: off</Button>
                                         <TextBlock x:Name="PicRtxStatus" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Text="Needs Super Resolution switched on in the NVIDIA app." />
                                     </StackPanel>
                                 </Border>
@@ -2072,24 +2062,24 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language subtitles into natural English using your local Gemma 4 AI model.&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language subtitles into natural English right on your PC (stays offline).&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="WatchTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchTranslateToggle_Click" ToolTip="Translate spoken foreign-language subtitles into natural English locally using Gemma." />
+                                            <CheckBox x:Name="WatchTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchTranslateToggle_Click" ToolTip="Translate foreign-language subtitles into natural English right on your PC." />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <CheckBox x:Name="WatchSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchSoundCuesToggle_Click" ToolTip="Include SDH sound cues like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], and [Slapping / smacking] locally on this PC." />
+                                            <CheckBox x:Name="WatchSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="WatchSoundCuesToggle_Click" ToolTip="Adds hard-of-hearing sound labels like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], [Slapping], and [Thumping]. Runs offline on your PC." />
                                             
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Smartly strips loud background music while keeping quiet dialogue untouched when no music is playing.&#x0a;Tip: Turn ON for music videos, vlogs, or scenes with loud soundtracks.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips loud background music and singing before writing subtitles, while keeping quiet talking untouched when no music is playing.&#x0a;Harmony: Shares the same split as 'Remove music &amp; singing' below so the two never clash or run twice.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2100,7 +2090,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lowers the speech threshold and gently boosts whispers so soft voices aren't skipped.&#x0a;Tip: Great for phone clips or quiet dialogue; turn OFF if room hiss causes stray captions.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Turns up sensitivity for whispers and quiet voices so soft lines don't get skipped.&#x0a;Tip: Great for phone clips or quiet talking; turn OFF if room hiss causes stray captions.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2110,7 +2100,7 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local · Bilingual Pro): Strong local bilingual &amp; fast-speech engine with word-level alignment.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which speech engine to pick:&#x0a;• Whisper Large-v3 (Local): Best everyday choice for English, Spanish, mixed EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local): Great for fast talking and bilingual English/Spanish clips with tight timing.&#x0a;• Whisper Turbo (Local): Faster everyday option for clear audio.&#x0a;• Parakeet v3 (Local): Fastest option for crisp English or European speech.&#x0a;• Gemini Transcribe 1 (Cloud): Google's cloud model (uses your Ultra monthly credit) — best rescue for heavy accents or very noisy clips; sends audio to Google.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2141,7 +2131,7 @@
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
-                                        <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
+                                        <Button x:Name="WatchExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Save the full transcript to your PC as plain text (.txt), subtitles (.srt), notes (.md), or data (.json)." />
                                     </StackPanel>
                                 </Border>
 
@@ -2155,41 +2145,41 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Remove music &amp; singing" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE (harmonizes with Night Mode &amp; Voice Rescue): Splits background music out so you hear voices clearly inside this video — also gives subtitles cleaner speech.&#x0a;Tip: First click takes a few seconds; after that, toggling is instant.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE INSIDE THIS VIDEO (works on videos up to 3 hours):&#x0a;Separates background music AND singing out so you hear spoken talking clearly — and shares that same clean track with Subtitles so nothing runs twice.&#x0a;&#x0a;Tip: Default 'Bandit+ DnR' removes BOTH music and singing. If a beat still leaks through, switch Stem engine below to 'Unison (Bandit+ + BS-RoFormer)' — it re-splits live without closing your video.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Separates vocals/speech from backing music so you can mute music live inside this video." />
+                                            <CheckBox x:Name="WatchRemoveMusicToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveMusicToggle_Click" ToolTip="Removes background music and singing live inside this video (up to 3 hours)." />
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Live Voice Rescue (48 kHz)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE INSIDE THIS VIDEO (LavaSR v2 · ~4s prep, 0 MB idle GPU): Restores crisp clarity to muffled or distant voices right inside the video you are watching — no new file saved beside your original.&#x0a;Harmony: If Remove music &amp; singing is already ON, this rescues the clean voice track so both work together.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE INSIDE THIS VIDEO (~4s prep, no new file saved):&#x0a;Makes muffled, distant, or phone-recorded voices sound crisp and clear while you watch — without inventing fake words.&#x0a;Harmony: If 'Remove music &amp; singing' is already ON, this cleans that isolated voice track so both work together.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="WatchLiveVoiceRescueToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchLiveVoiceRescueToggle_Click" ToolTip="Applies LavaSR v2 48 kHz voice clarity directly inside this playing video (cached locally, no extra file saved)." />
+                                            <CheckBox x:Name="WatchLiveVoiceRescueToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchLiveVoiceRescueToggle_Click" ToolTip="Makes muffled voices sound crisp right inside the playing video — no extra file saved." />
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Night Mode (Whisper Leveler)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE (0s wait, 0 GPU): Smoothly lifts quiet whispers and tames loud bursts without pumping background room hiss during pauses.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE (instant, zero graphics card load):&#x0a;Gently brings up quiet whispers and softens sudden loud bursts without making quiet room noise swell up during pauses.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="WatchNightModeToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchNightModeToggle_Click" ToolTip="Live Night Mode: boosts whispers and tames loud bursts without pumping room noise." />
+                                            <CheckBox x:Name="WatchNightModeToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchNightModeToggle_Click" ToolTip="Lifts quiet whispers and softens loud bursts live — great for late-night watching." />
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Live hiss filter (light)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE (0s wait, 0 GPU): Light real-time hiss &amp; rumble filter while playing. For heavy AI noise removal, use Save noise-free copy or Archival De-Reverb below.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE (instant, zero graphics card load):&#x0a;Light real-time filter that softens steady fan hum and hiss while playing. For heavy noise or room echo, use the 'Saves a Cleaned Copy' tools below.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Light live hiss &amp; rumble filter while playing." />
+                                            <CheckBox x:Name="WatchRemoveNoiseToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRemoveNoiseToggle_Click" ToolTip="Softens steady fan hum and background hiss live while playing." />
                                         </Grid>
                                         <StackPanel Margin="0,2,0,10">
                                             <Grid>
@@ -2210,16 +2200,17 @@
                                             <StackPanel Margin="0,6,0,2">
                                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                     <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Warm Vocals (Mel-Band RoFormer): Smooth natural vocals on singing/acoustics.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long videos.">
+                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which music remover to pick (switches live without closing your video):&#x0a;• Dialogue Only · Bandit+ DnR (Default): Removes BOTH background music AND singing while keeping spoken talking and room sounds.&#x0a;• Unison · Bandit+ + BS-RoFormer: Two-step combo — strips singing &amp; music first, then scrubs any leftover beat from talking (takes ~2× longer, cleanest result).&#x0a;• Instruments Only (BS-RoFormer 1297): Cleanest cut for pure instrumentals, but KEEPS singing inside the voice track.&#x0a;• Warm Vocals / Studio / Fast: Alternate music-only splitters (also keep singing).">
                                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
-                                                <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; Mel-Band RoFormer keeps warm vocals; SC-Former runs fastest.">
-                                                    <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
-                                                    <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
-                                                    <ComboBoxItem Content="Warm Vocals (Mel-Band RoFormer)" Tag="mel_band_roformer" />
-                                                    <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
-                                                    <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
+                                                <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit+ DnR or Unison to strip BOTH music and singing. BS-RoFormer strips instruments only and leaves singing in.">
+                                                    <ComboBoxItem Content="Dialogue Only · No Singing (Bandit+ DnR)" Tag="bandit_dnr" IsSelected="True" />
+                                                    <ComboBoxItem Content="Unison · No Singing + Beat Scrub (Bandit+ + BS)" Tag="bandit_roformer_unison" />
+                                                    <ComboBoxItem Content="Instruments Only · Keeps Singing (BS-RoFormer)" Tag="bs_roformer" />
+                                                    <ComboBoxItem Content="Warm Vocals · Keeps Singing (Mel-Band)" Tag="mel_band_roformer" />
+                                                    <ComboBoxItem Content="Studio 4-Track · Keeps Singing (SubRoformer)" Tag="sub_roformer" />
+                                                    <ComboBoxItem Content="Fast · Keeps Singing (SC-Former)" Tag="sc_former" />
                                                 </ComboBox>
                                             </StackPanel>
                                         </Expander>
@@ -2244,9 +2235,9 @@
                                             <Button x:Name="AudioScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">Marked</Button>
                                             <Button x:Name="AudioScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">10s test</Button>
                                         </UniformGrid>
-                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Fast DeepFilterNet3 noise cleanup — preserves real speech faithfully without inventing words.">Save noise-free copy</Button></Grid>
-                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhLavaSrButton" Tag="lavasr" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="LavaSR v2 48 kHz speech rescue — saves a crisp copy for muffled, distant, or phone-recorded voices without inventing gibberish."><TextBlock Text="Rescue Muffled Voice (48 kHz)" TextTrimming="CharacterEllipsis" /></Button></Grid>
-                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="MossFormer2 48 kHz de-reverb &amp; archival speech rescue — faithful cleanup without gibberish."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Fast cleanup that removes steady hiss, fan noise, and traffic while keeping real voices natural — never invents fake words.">Save noise-free copy</Button></Grid>
+                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhLavaSrButton" Tag="lavasr" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Makes muffled, distant, or phone-recorded voices sound crisp and clear in a saved copy — without inventing gibberish."><TextBlock Text="Rescue Muffled Voice (48 kHz)" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                        <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Heavy-duty cleanup for hollow room echo, bathroom reverb, or noisy old recordings — keeps real speech intact."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         <Expander Header="Advanced · Studio Voice Polish (Resemble AI)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,2,0,4">
                                             <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,6,0,0">
                                                 <StackPanel>
@@ -2254,18 +2245,18 @@
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                             <TextBlock Text="Studio Voice Polish" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" />
-                                                            <Border Style="{StaticResource InfoBadge}" ToolTip="Generative polish (Resemble AI) — best for clean or mildly noisy speech. Avoid on very quiet or muffled voices, where it can turn faint speech into gibberish. Default blend: 45%.">
+                                                            <Border Style="{StaticResource InfoBadge}" ToolTip="AI voice polish that makes clear talking sound like a podcast mic.&#x0a;Warning: Don't use on very faint or muffled voices — it can turn weak speech into gibberish. Use 'Rescue Muffled Voice' or 'Archival De-Reverb' for those instead.">
                                                                 <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                             </Border>
                                                         </StackPanel>
                                                     </Grid>
-                                                    <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="34" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Generative studio voice polish (Resemble AI). Best on clear speech; use LavaSR or MossFormer2 for faint/muffled voices."><TextBlock Text="Studio Voice Restore" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                                    <Grid Margin="0,0,0,6"><Button x:Name="EnhResembleButton" Tag="resemble" Style="{StaticResource ToolRow}" Height="34" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Gives clear voices a studio-mic sheen. For muffled or faint voices, use Rescue Muffled Voice or Archival De-Reverb instead."><TextBlock Text="Studio Voice Restore" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                                     <Grid Margin="0,0,0,2">
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                         <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
                                                         <TextBlock x:Name="WatchResembleMixValueText" Grid.Column="1" Text="45%" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" />
                                                     </Grid>
-                                                    <Slider x:Name="WatchResembleMixSlider" Minimum="0" Maximum="100" Value="45" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,0,0,4" ToolTip="Blend original dry voice with Resemble output (double-click resets to 45%)." />
+                                                    <Slider x:Name="WatchResembleMixSlider" Minimum="0" Maximum="100" Value="45" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,0,0,4" ToolTip="Mix between the original voice (0%) and full studio polish (100%). Double-click to reset to 45%." />
                                                     <Grid>
                                                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                                         <TextBlock Text="Clean noise first (MossFormer2)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" />
@@ -2296,8 +2287,8 @@
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
                                             <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="4,0,0,0" Content="Save Cut Clip" Click="CutGo_Click" />
                                         </UniformGrid>
-                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (whole file, saves a copy)" Click="RemoveDeadAir_Click" ToolTip="Trims long silent pauses (&gt;0.6s) from the WHOLE file into a new copy. It ignores your I/O markers. The original is never touched." />
-                                        <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" Checked="CutExactBox_Changed" Unchecked="CutExactBox_Changed" ToolTip="Re-encodes so the cut starts on the exact frame you marked." />
+                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (whole file, saves a copy)" Click="RemoveDeadAir_Click" ToolTip="Cuts out long silent pauses (over 0.6 seconds) across the whole file into a new copy. Ignores Start/End markers; your original stays untouched." />
+                                        <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" Checked="CutExactBox_Changed" Unchecked="CutExactBox_Changed" ToolTip="Re-saves the video so your cut starts on the exact frame you picked instead of jumping to the nearest keyframe." />
                                         <StackPanel Visibility="Collapsed">
                                             <Button x:Name="CutStartButton" Click="CutStart_Click" />
                                             <Button x:Name="CutEndButton" Click="CutEnd_Click" />
@@ -2334,62 +2325,62 @@
                                             </StackPanel>
                                             <Grid Margin="0,0,0,8">
                                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                <Button x:Name="CutRtxQuickBtn" Style="{StaticResource ToolRow}" BorderBrush="#2A3E52" Height="36" HorizontalAlignment="Stretch" Click="PicRtx_Click" ToolTip="Sharpens low-res video LIVE while playing on your RTX 4070 SUPER — 0 seconds wait, whole video.">Live RTX upscale: off</Button>
+                                                <Button x:Name="CutRtxQuickBtn" Style="{StaticResource ToolRow}" BorderBrush="#2A3E52" Height="36" HorizontalAlignment="Stretch" Click="PicRtx_Click" ToolTip="Sharpens low-res video live while playing using your NVIDIA graphics card — instant, whole video, no new file saved.">Live RTX upscale: off</Button>
                                             </Grid>
                                             <Border Height="1" Background="#262B33" Margin="0,0,0,8" />
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                                 <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
                                                 <TextBlock Text="SAVES A NEW COPY — PICK 1 OR MORE" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: runs every fix you tick, one after another, and saves ONE new copy next to your original (the original is never touched).&#x0a;Order: grain &#x2192; brighten &#x2192; upscale &#x2192; smooth motion &#x2192; voice cleanup, chosen for you.&#x0a;Scope: uses 10s preview, Marked section, or Whole video from above (max 10 min; Rescue is max 2 min).&#x0a;Tip: click Preview 1 Frame (~1s) first to check the look before rendering.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Runs every fix you check off in the best order and saves ONE clean copy next to your original (original is never touched).&#x0a;Order: clean grain &#x2192; brighten dark scenes &#x2192; sharpen/enlarge &#x2192; smooth motion &#x2192; clean audio.&#x0a;Length: Uses 10s preview, Marked section, or Whole video above (up to 10 min; Heavy Rescue is up to 2 min).&#x0a;Tip: Click 'Preview 1 Frame (~1s)' first to check the result before running the full clip.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
                                             <Border x:Name="EnhAutoRecommendBanner" Visibility="Collapsed" Background="#121820" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
                                                 <TextBlock x:Name="EnhAutoRecommendText" Text="" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" />
                                             </Border>
-                                            <CheckBox x:Name="EnhDenoiseCheck" Tag="denoise" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Removes heavy film grain cleanly across 5 frames using FastDVDnet without ghosting.">
+                                            <CheckBox x:Name="EnhDenoiseCheck" Tag="denoise" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Cleans heavy film grain and speckle smoothly across 5 neighboring frames — no ghosting or smeared motion.">
                                                 <StackPanel>
                                                     <TextBlock Text="Clean up grain &amp; noise" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Removes film grain, runs first (FastDVDnet)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhDarkIrCheck" Tag="darkir" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Brightens dark scenes locally using DarkIR AI.">
+                                            <CheckBox x:Name="EnhDarkIrCheck" Tag="darkir" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Pulls hidden detail out of very dark or night-time video right on your PC.">
                                                 <StackPanel>
                                                     <TextBlock Text="Brighten dark scenes" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Brings out detail in night video (DarkIR)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhFastSharperCheck" Tag="fast_sharper" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Ultra-fast 2× live-action cleaner &amp; sharpener (SPAN-ldl + temporal denoise) — processes clips in seconds, not minutes.">
+                                            <CheckBox x:Name="EnhFastSharperCheck" Tag="fast_sharper" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Fast everyday 2× sharpener and cleaner for real-world video — finishes short clips in seconds.">
                                                 <StackPanel>
                                                     <TextBlock Text="Quick clean &amp; sharpen (2×)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Fast everyday upscale — seconds (SPAN-ldl)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhSharperCheck" Tag="sharper" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="2x RealPLKSR no-ghost AI upscale on CUDA.">
+                                            <CheckBox x:Name="EnhSharperCheck" Tag="sharper" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Higher-detail 2× video sharpener for real-world footage — crisp edges without ghosting trails.">
                                                 <StackPanel>
                                                     <TextBlock Text="Bigger &amp; sharper (2×)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="High-detail live-action upscale (RealPLKSR)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhSeedVr2Check" Tag="seedvr2" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="ByteDance SeedVR2 3B diffusion restorer — best for rescuing blurry, tiny, or compressed footage without ghosting (slow — best on 10s preview or marked section).">
+                                            <CheckBox x:Name="EnhSeedVr2Check" Tag="seedvr2" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Heavy AI video rescuer for tiny, blurry, or heavily compressed clips — rebuilds lost detail without ghosting. Slowest option, so test on a 10s preview or marked section first.">
                                                 <StackPanel>
                                                     <TextBlock Text="Rescue blurry, tiny video" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Slow, best quality, max 2 min (SeedVR2 3B)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhSmootherCheck" Tag="smoother" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Doubles frame rate via RIFE v4.26.">
+                                            <CheckBox x:Name="EnhSmootherCheck" Tag="smoother" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Doubles the video's frame rate (for example 30 fps to 60 fps) so jerky motion looks smooth.">
                                                 <StackPanel>
                                                     <TextBlock Text="Smoother motion" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Doubles the frame rate (RIFE)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <CheckBox x:Name="EnhCleanAudioCheck" Tag="voices" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Removes background hiss and hum into the same copy via DeepFilterNet3.">
+                                            <CheckBox x:Name="EnhCleanAudioCheck" Tag="voices" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Strips background hiss, fan hum, and steady room noise inside the same saved copy.">
                                                 <StackPanel>
                                                     <TextBlock Text="Clean voice (no hiss)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
                                                     <TextBlock Text="Removes background hiss and hum (DeepFilterNet3)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
-                                            <Button x:Name="EnhPreviewFrameBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhPreviewFrame_Click" Margin="0,2,0,6" ToolTip="Tests your ticked fast fixes (Grain Clean, DarkIR, SPAN-ldl, RealPLKSR) on the current frame in ~1–2 seconds with a Before/After slider before rendering.">
+                                            <Button x:Name="EnhPreviewFrameBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhPreviewFrame_Click" Margin="0,2,0,6" ToolTip="Tests your checked fast fixes on this single frame in ~1–2 seconds with a Before/After slider before waiting on the full clip.">
                                                 <TextBlock Text="Preview 1 Frame (~1s)" TextTrimming="CharacterEllipsis" />
                                             </Button>
                                             <Button x:Name="EnhRunStackButton" Style="{StaticResource GoldCtaButton}" Height="38" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhRunStack_Click" Margin="0,0,0,4">
@@ -2397,7 +2388,7 @@
                                             </Button>
                                             <TextBlock Text="Runs automatically in optimal order (Denoise → Brighten → Upscale → Smooth → Audio) into ONE copy." Foreground="{StaticResource DimTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />
                                             <Border Height="1" Background="#262B33" Margin="0,0,0,8" />
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over an object to erase it in the video clip via ProPainter."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over a logo, watermark, or unwanted object in one spot to erase it across the clip."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                             <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix freezes, broken audio, wrong playback speed, or unplayable MP4/MOV files."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
@@ -2524,7 +2515,7 @@
                                             <Button x:Name="OrientResetBtn" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" Click="Orient_Click" Tag="reset">Reset</Button>
                                             <Button x:Name="OrientSaveBtn" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" Margin="6,0,0,0" Click="OrientSave_Click">Save &amp; Apply</Button>
                                         </StackPanel>
-                                        <Button x:Name="FrameCopyTextBtn" Style="{StaticResource QuickActionRectButton}" Height="30" Content="Copy Text from Frame (OCR)" Click="FrameCopyText_Click" ToolTip="Reads any visible text on the current video frame locally via RapidOCR and copies it to the clipboard." />
+                                        <Button x:Name="FrameCopyTextBtn" Style="{StaticResource QuickActionRectButton}" Height="30" Content="Copy Text from Frame (OCR)" Click="FrameCopyText_Click" ToolTip="Reads any visible words on this video frame right on your PC and copies them to your clipboard." />
                                         <TextBlock x:Name="OrientSaveStatus" Text="" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Margin="0,4,0,0" />
                                     </StackPanel>
                                 </Border>
@@ -2571,7 +2562,7 @@
 
                         <UniformGrid Grid.Row="1" Rows="1" Columns="3" Margin="0,0,0,8">
                             <Button x:Name="WatchTextModeOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Original" Click="SoundTranscriptOriginal_Click" />
-                            <Button x:Name="WatchTextModeEnglishBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="View or translate subtitles into English locally via Gemma." />
+                            <Button x:Name="WatchTextModeEnglishBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="Translate subtitles into natural English right on your PC (stays offline)." />
                             <Button x:Name="WatchTextModeBothBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show Original and English side-by-side." />
                         </UniformGrid>
 
@@ -2688,7 +2679,7 @@
 
                         <UniformGrid Grid.Row="4" Rows="1" Columns="2" Margin="0,10,0,0">
                             <Button x:Name="WatchTextCopyAllBtn" Style="{StaticResource SoftButton}" Height="30" Margin="0,0,4,0" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy all visible lines to clipboard." />
-                            <Button Style="{StaticResource SoftButton}" Height="30" Margin="4,0,0,0" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save as .txt, .srt, .md, or .json." />
+                            <Button Style="{StaticResource SoftButton}" Height="30" Margin="4,0,0,0" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save transcript as plain text (.txt), subtitle file (.srt), notes (.md), or data (.json)." />
                         </UniformGrid>
                     </Grid>
                 </Grid>
@@ -2721,25 +2712,25 @@
                             <StackPanel x:Name="PictureRestoreTabContent" Visibility="Visible">
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
                                     <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool to use:&#x0a;• Fix Blurry Faces (PMRF): Best for soft portraits and group photos—faithful likeness.&#x0a;• Balanced 2× (NomosUni): Crisp general photo detail.&#x0a;• Fast 4× (PULSE): Instant 4× enlargement with transparency support.&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, blurry, or ruined photos when real detail is missing (~20–30s on GPU).&#x0a;Tip: Use the Restored ↔ Original slider at the bottom after running to blend natural texture back in.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which photo tool to pick:&#x0a;• Fix Blurry Faces: Best for soft portraits and group shots — keeps the real person's face natural.&#x0a;• Balanced 2×: Crisp everyday photo sharpening and enlarging.&#x0a;• Fast 4×: Very fast 4× enlargement (also keeps see-through backgrounds).&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, ruined, or badly blurred photos (~20–30s on your graphics card).&#x0a;Tip: Use the Strength slider at the bottom afterward to blend back toward the original photo.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Restores faces in soft or blurry photos locally via PMRF on CUDA.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Sharpens blurry faces in portraits and group photos right on your PC while keeping the person looking like themselves.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces (PMRF)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Local AI super-resolution without waxy artifacts.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="upscale" Click="PictureAiTool_Click" ToolTip="Makes photos bigger and sharper right on your PC without making skin look waxy or fake.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE740;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Upscale &amp; Sharpen" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
                                 <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
-                                    <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="2xNomosUni: crisp photo detail." />
-                                    <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="PULSE Photo M ONNX: ultra-fast 4× upscale." />
+                                    <RadioButton x:Name="PictureUpscaleBalancedRadio" GroupName="PictureUpscaleMode" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Content="Balanced 2×" ToolTip="Doubles photo size with crisp, natural detail." />
+                                    <RadioButton x:Name="PictureUpscaleFastRadio" GroupName="PictureUpscaleMode" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Content="Fast 4× (PULSE)" ToolTip="Very fast 4× photo enlargement (works on transparent PNGs too)." />
                                 </UniformGrid>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
                                     <StackPanel>
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <TextBlock Text="HEAVY AI RESCUE · KANDINSKY 2.0" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                            <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Rebuilds tiny, badly blurred, or heavily compressed photos locally on your GPU using Kandinsky ImageSR 2.0 (Q8_0) — a diffusion model with zero cloud upload.&#x0a;&#x0a;Creativity (0–8) guide:&#x0a;• 0–2 (Strict / Safe Faces): Most accurate to the real person. Hugs original pixels tightly and avoids inventing facial features (default: 2).&#x0a;• 3–5 (Balanced): Crisper pores, hair, and eyes, with mild liberties if the face is very blurry.&#x0a;• 6–8 (Extreme): Great for clothing, foliage, or architecture, but bad for real faces — it will invent a sharper, different-looking face.&#x0a;&#x0a;Tip: Use the Strength slider afterward to blend back toward the original photo.">
+                                            <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Rebuilds tiny, badly blurred, or heavily compressed photos right on your PC (nothing is uploaded).&#x0a;&#x0a;Creativity (0–8) guide:&#x0a;• 0–2 (Safe Faces): Sticks tightly to the real person and avoids inventing new facial features (default: 2).&#x0a;• 3–5 (Balanced): Crisper hair, eyes, and skin with mild guesswork if very blurry.&#x0a;• 6–8 (Extreme): Great for clothes, trees, or buildings — avoid on real faces because it can invent a different-looking face.&#x0a;&#x0a;Tip: Use the Strength slider afterward to blend back toward the original.">
                                                 <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                         </StackPanel>
@@ -2752,7 +2743,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Creativity" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Kandinsky ImageSR 2.0 is a diffusion model, so Creativity (0–8) controls how closely it sticks to the original face vs. invents new detail:&#x0a;&#x0a;• 0–2 (Strict / Safe Faces): Most accurate to the real person. Hugs the original pixels tightly and avoids inventing new facial features (default: 2).&#x0a;• 3–5 (Balanced): Crisper pores, hair, and eyes, with mild liberties if the original face is very blurry.&#x0a;• 6–8 (Extreme): Great for clothing, foliage, or architecture, but bad for real faces — it will happily invent a sharper, different-looking face.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Controls how closely AI Rescue sticks to the real photo vs. invents new detail:&#x0a;&#x0a;• 0–2 (Safe Faces): Most accurate to the real person. Sticks closely to original pixels and avoids inventing facial features (default: 2).&#x0a;• 3–5 (Balanced): Crisper hair, eyes, and texture, with mild liberties if very blurry.&#x0a;• 6–8 (Extreme): Great for clothing, trees, or buildings — avoid on real faces because it can invent a different-looking face.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2774,13 +2765,13 @@
                                         <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,6" Margin="0,0,0,10">
                                             <TextBlock x:Name="PictureKandinskyCreativityHintText" Text="0–2 Strict / Safe Faces: Most accurate to the real person. Hugs the original pixels tightly and avoids inventing new facial features (default: 2)." TextWrapping="Wrap" FontSize="10.5" Foreground="{StaticResource MutedTextBrush}" />
                                         </Border>
-                                        <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds fine detail locally on GPU (~20–30s). Original photo is never changed." />
+                                        <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds lost detail right on your PC (~20–30s). Your original photo is never changed." />
                                     </StackPanel>
                                 </Border>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Removes sensor noise and grain cleanly via Restormer.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Cleans up grainy or noisy low-light photos right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens camera shake or subject motion blur via Restormer.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens shaky-hand or moving-subject blur right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Motion Blur" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
                             </StackPanel>
@@ -2789,23 +2780,23 @@
                             <StackPanel x:Name="PictureEditTabContent" Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
                                     <TextBlock Text="EDIT &amp; CLEAN" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What each edit tool does (all local, original never touched):&#x0a;• Remove Background (BiRefNet): Cuts out the subject with transparent background.&#x0a;• Erase an Object (LaMa): Paint over unwanted people/clutter to remove them.&#x0a;• Colorize Photo (DDColor): Brings realistic color to black-and-white photos.&#x0a;• Copy Text (OCR) / Strip Privacy Info: Grab text or wipe GPS/camera EXIF.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="What each edit tool does (runs offline, original never changed):&#x0a;• Remove Background: Cuts out the person or object with a see-through background.&#x0a;• Erase an Object: Paint over unwanted people or clutter to wipe them out cleanly.&#x0a;• Colorize Photo: Adds natural color to black-and-white photos.&#x0a;• Copy Text / Strip Privacy Info: Copy words from the photo or wipe hidden GPS &amp; camera info.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" ToolTip="Cuts out the subject with a transparent background (BiRefNet).">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="cutout" Click="PictureAiTool_Click" ToolTip="Cuts out the main person or object and makes the background see-through.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B9;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Background" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" ToolTip="Paint over any unwanted object on the photo and remove it cleanly with LaMa.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="erase" Click="PictureAiTool_Click" ToolTip="Paint over anything you want gone and fill in the background cleanly.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE75C;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Erase an Object" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" ToolTip="Adds realistic colour to black-and-white photos (DDColor).">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="colour" Click="PictureAiTool_Click" ToolTip="Adds realistic color to black-and-white photos right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Colorize Photo" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads visible text from this photo locally via RapidOCR and copies it to clipboard.">
+                                <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads any visible words in this photo right on your PC and copies them to your clipboard.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Copy Text (OCR)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureStripExif_Click" ToolTip="Saves a lossless copy with GPS location and camera metadata removed.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureStripExif_Click" ToolTip="Saves a clean copy with hidden GPS location, phone model, and camera details wiped out. Quality stays identical.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Strip Privacy Info (EXIF)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
 
@@ -2882,7 +2873,7 @@
                                         <StackPanel Margin="0,0,0,10">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                 <TextBlock Text="Subtitle engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Whisper Large-v3 (Local): Best overall for Spanish, bilingual EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local · Bilingual Pro): Strong local bilingual &amp; fast-speech engine with word-level alignment.&#x0a;• Whisper Turbo (Local): Faster balanced local option for everyday clips.&#x0a;• Parakeet v3 (Local): Ultra-fast for clean English/European speech.&#x0a;• Gemini Transcribe 1 (Cloud · Ultra): Google's newest model using your Ultra $40/mo AI Studio credits—great rescue for heavy accents, jargon, or noisy clips (uploads audio to Google).">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="Which speech engine to pick:&#x0a;• Whisper Large-v3 (Local): Best everyday choice for English, Spanish, mixed EN/ES, and quiet speech.&#x0a;• Qwen3-ASR 1.7B (Local): Great for fast talking and bilingual English/Spanish clips with tight timing.&#x0a;• Whisper Turbo (Local): Faster everyday option for clear audio.&#x0a;• Parakeet v3 (Local): Fastest option for crisp English or European speech.&#x0a;• Gemini Transcribe 1 (Cloud): Google's cloud model (uses your Ultra monthly credit) — best rescue for heavy accents or very noisy clips; sends audio to Google.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2922,22 +2913,22 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Translate to English" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language transcripts into natural English using your local Gemma 4 AI model.&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Translates foreign-language transcripts into natural English right on your PC (stays offline).&#x0a;Tip: Works best when Spoken language is set to Auto-detect, Spanish, or Bilingual.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
-                                            <CheckBox x:Name="SoundTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundTranslateToggle_Click" ToolTip="Translate spoken foreign-language transcripts into natural English locally using Gemma." />
+                                            <CheckBox x:Name="SoundTranslateToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="SoundTranslateToggle_Click" ToolTip="Translate foreign-language transcripts into natural English right on your PC." />
                                         </Grid>
                                         <Grid Margin="0,0,0,10">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <TextBlock Text="Sound cues [Music, Footsteps]" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                            <CheckBox x:Name="SoundSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundSoundCuesToggle_Click" ToolTip="Include SDH sound cues like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], and [Slapping / smacking] locally on this PC." />
+                                            <CheckBox x:Name="SoundSoundCuesToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="SoundSoundCuesToggle_Click" ToolTip="Adds hard-of-hearing sound labels like [Music], [Footsteps], [Laughter], [Heavy breathing], [Moaning], [Clapping], [Slapping], and [Thumping]. Runs offline on your PC." />
                                         </Grid>
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Clean loud music first" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Smartly strips loud background music while keeping quiet dialogue untouched when no music is playing.&#x0a;Tip: Turn ON for music clips or recordings with loud background tracks.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Strips loud background music and singing before writing the transcript, while keeping quiet talking untouched when no music is playing.&#x0a;Harmony: Shares the same split as the Music button so nothing clashes or runs twice.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2947,7 +2938,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Catch quiet speech" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Lowers the speech threshold and gently boosts whispers so soft voices aren't skipped.&#x0a;Tip: Great for phone memos or quiet dialogue; turn OFF if room hiss causes stray lines.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Turns up sensitivity for whispers and quiet voices so soft lines aren't skipped.&#x0a;Tip: Great for phone memos or quiet talking; turn OFF if room hiss causes stray lines.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -2972,7 +2963,7 @@
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
-                                        <Button x:Name="SoundInspectorExportBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Download the full transcript (.txt, .srt, .md, or .json)." />
+                                        <Button x:Name="SoundInspectorExportBtn" Style="{StaticResource SoftButton}" Height="28" Content="Export Transcript…" Click="ExportTranscript_Click" ToolTip="Save the full transcript to your PC as plain text (.txt), subtitles (.srt), notes (.md), or data (.json)." />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -3002,7 +2993,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Live Voice Rescue (48 kHz)" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE INSIDE THIS FILE (LavaSR v2 · ~4s prep, 0 MB idle GPU): Restores crisp 48 kHz clarity to muffled voices right inside playback without saving a separate file.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="LIVE INSIDE THIS FILE (~4s prep, no new file saved):&#x0a;Makes muffled or distant voices sound crisp right while playing — without saving an extra file or inventing fake words.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -3022,7 +3013,7 @@
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <TextBlock Text="Skip Silence" Foreground="{StaticResource TextBrush}" FontSize="12" VerticalAlignment="Center" />
-                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Uses Silero VAD + RMS floor to skip true dead air (&gt;0.6s) without chopping quiet speech or music.">
+                                                <Border Style="{StaticResource InfoBadge}" ToolTip="What it does: Automatically skips long silent pauses (over 0.6 seconds) while listening, without cutting off quiet talking or music.">
                                                     <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                             </StackPanel>
@@ -3032,16 +3023,17 @@
                                             <StackPanel Margin="0,6,0,2">
                                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
                                                     <TextBlock Text="Stem engine" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
-                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which one is better at what:&#x0a;• Purest Voice (BS-RoFormer 1297): Cleanest vocal extraction (12.97 SDR) for music-heavy clips &amp; subtitles.&#x0a;• Dialogue + Effects (Bandit+ DnR): Keeps speech + room effects while stripping background music.&#x0a;• Warm Vocals (Mel-Band RoFormer): Smooth natural vocals on singing/acoustics.&#x0a;• Studio (SubRoformer): Balanced 4-stem vocal separation.&#x0a;• Fast 40MB (SC-Former): Much faster on long recordings.">
+                                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which music remover to pick (switches live without closing your file):&#x0a;• Dialogue Only · Bandit+ DnR (Default): Removes BOTH background music AND singing while keeping spoken talking and room sounds.&#x0a;• Unison · Bandit+ + BS-RoFormer: Two-step combo — strips singing &amp; music first, then scrubs any leftover beat from talking (takes ~2× longer, cleanest result).&#x0a;• Instruments Only (BS-RoFormer 1297): Cleanest cut for pure instrumentals, but KEEPS singing inside the voice track.&#x0a;• Warm Vocals / Studio / Fast: Alternate music-only splitters (also keep singing).">
                                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
-                                                <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="BS-RoFormer 1297 gives the purest vocal clarity; Bandit+ DnR keeps dialogue + natural sound effects; Mel-Band RoFormer keeps warm vocals; SC-Former runs fastest.">
-                                                    <ComboBoxItem Content="Purest Voice (BS-RoFormer 1297)" Tag="bs_roformer" IsSelected="True" />
-                                                    <ComboBoxItem Content="Dialogue + FX (Bandit+ DnR)" Tag="bandit_dnr" />
-                                                    <ComboBoxItem Content="Warm Vocals (Mel-Band RoFormer)" Tag="mel_band_roformer" />
-                                                    <ComboBoxItem Content="Studio (SubRoformer)" Tag="sub_roformer" />
-                                                    <ComboBoxItem Content="Fast 40MB (SC-Former)" Tag="sc_former" />
+                                                <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit+ DnR or Unison to strip BOTH music and singing. BS-RoFormer strips instruments only and leaves singing in.">
+                                                    <ComboBoxItem Content="Dialogue Only · No Singing (Bandit+ DnR)" Tag="bandit_dnr" IsSelected="True" />
+                                                    <ComboBoxItem Content="Unison · No Singing + Beat Scrub (Bandit+ + BS)" Tag="bandit_roformer_unison" />
+                                                    <ComboBoxItem Content="Instruments Only · Keeps Singing (BS-RoFormer)" Tag="bs_roformer" />
+                                                    <ComboBoxItem Content="Warm Vocals · Keeps Singing (Mel-Band)" Tag="mel_band_roformer" />
+                                                    <ComboBoxItem Content="Studio 4-Track · Keeps Singing (SubRoformer)" Tag="sub_roformer" />
+                                                    <ComboBoxItem Content="Fast · Keeps Singing (SC-Former)" Tag="sc_former" />
                                                 </ComboBox>
                                             </StackPanel>
                                         </Expander>
@@ -3051,7 +3043,7 @@
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
                                     <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
                                     <TextBlock Text="SAVES A NEW COPY · CLEANUP &amp; EXPORT" Foreground="#E6BC6A" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which tool is better at what:&#x0a;• Rescue Muffled Voice (LavaSR 48 kHz): Fast faithful clarity boost for muffled, distant, or phone-recorded voices without inventing gibberish.&#x0a;• Archival De-Reverb (MossFormer2): Best for heavy room echo, reverb, or old noisy recordings.&#x0a;• Studio Voice Restore (Resemble AI): Under Advanced — studio polish for already clear speech.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which cleanup tool to pick (all save a new copy, never touching your original):&#x0a;• Rescue Muffled Voice: Fast clarity boost for muffled, distant, or phone recordings — never invents gibberish.&#x0a;• Archival De-Reverb: Best for hollow room echo or noisy old recordings.&#x0a;• Studio Voice Polish (under Advanced): Podcast-mic sheen for already clear speech.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
@@ -3070,18 +3062,18 @@
                                 <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Exports a tighter copy with true dead air (&gt;0.6s, fused Silero VAD + RMS) removed, leaving the original untouched.">
+                                <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Saves a tighter copy with long silent pauses (over 0.6 seconds) cut out, leaving your original untouched.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button x:Name="SoundLavaSrBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundLavaSr_Click" ToolTip="LavaSR v2 48 kHz speech rescue — restores crisp clarity to muffled, distant, or phone-recorded voices in seconds without inventing gibberish.">
+                                <Button x:Name="SoundLavaSrBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundLavaSr_Click" ToolTip="Makes muffled, distant, or phone-recorded voices crisp in a saved copy — fast and never invents gibberish.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE767;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundLavaSrBtnText" Text="Rescue Muffled Voice (48 kHz)" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
                                 </Button>
-                                <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Uses ClearerVoice MossFormer2 (48 kHz) on GPU to rescue heavy room echo or archival noise.">
+                                <Button x:Name="SoundMossFormerBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundMossFormer_Click" ToolTip="Heavy-duty cleanup for hollow room echo, reverb, or noisy old recordings — saves a cleaned copy right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundMossFormerBtnText" Text="Archival De-Reverb" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
                                 </Button>
                                 <Expander Header="Advanced · Studio Voice Polish (Resemble AI)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,2,0,8">
                                     <StackPanel Margin="0,6,0,0">
-                                        <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Generative studio voice polish (Resemble AI). Best on clean or mildly noisy speech; use LavaSR or MossFormer2 for faint/muffled voices.">
+                                        <Button x:Name="SoundResembleBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundResemble_Click" ToolTip="Gives clear voices a studio-mic sheen. Avoid on faint or muffled voices (use Rescue Muffled Voice or Archival De-Reverb instead).">
                                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE720;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundResembleBtnText" Text="Studio Voice Restore" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
                                         </Button>
                                         <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,8">
@@ -3091,13 +3083,13 @@
                                                     <TextBlock Text="Restore Mix (Dry ↔ Studio)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
                                                     <TextBlock x:Name="SoundRestoreMixValueText" Grid.Column="1" Text="45%" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                                 </Grid>
-                                                <Slider x:Name="SoundRestoreMixSlider" Minimum="0" Maximum="100" Value="45" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,2,0,4" ToolTip="Blend original dry voice with Resemble studio output (double-click resets to 45%)." />
-                                                <CheckBox x:Name="SoundResembleChainToggle" Content="Clean noise first (MossFormer2 → Resemble)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SoundResembleChainToggle_Click" ToolTip="Strips room echo and noise first before light Resemble restoration." />
+                                                <Slider x:Name="SoundRestoreMixSlider" Minimum="0" Maximum="100" Value="45" Style="{StaticResource StudioSlider}" ValueChanged="SoundRestoreMixSlider_Changed" Margin="0,2,0,4" ToolTip="Mix between the original voice (0%) and full studio polish (100%). Double-click to reset to 45%." />
+                                                <CheckBox x:Name="SoundResembleChainToggle" Content="Clean noise first (MossFormer2 → Resemble)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SoundResembleChainToggle_Click" ToolTip="Removes room echo and background noise first, then adds light studio polish." />
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
                                 </Expander>
-                                <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Uses local Gemma LLM ephemerally (0 MB idle VRAM) to summarize the transcript.">
+                                <Button x:Name="SoundSummarizeBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,12" HorizontalAlignment="Stretch" Click="SoundSummarize_Click" ToolTip="Writes a quick bullet summary of the transcript right on your PC — stays offline and frees all graphics memory when done.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8BD;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Summarize Recording (Local AI)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
                                 <Border x:Name="SoundSummaryCard" Visibility="Collapsed" Background="#181B20" BorderBrush="#5EA8DC" BorderThickness="1" CornerRadius="8" Padding="12">
@@ -3296,18 +3288,18 @@
                                     </StackPanel>
                                 </Button>
                                 <Grid Grid.Column="2">
-                                    <Button Style="{StaticResource QuickActionRectButton}" HorizontalAlignment="Stretch" Click="PicDarkIr_Click" ToolTip="Brighten very dark scenes locally with DarkIR AI without touching the original.">
+                                    <Button Style="{StaticResource QuickActionRectButton}" HorizontalAlignment="Stretch" Click="PicDarkIr_Click" ToolTip="Brightens very dark night-time scenes into a new copy right on your PC without touching the original.">
                                         <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
                                             <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons" FontSize="13" VerticalAlignment="Center" Margin="0,0,6,0" />
                                             <TextBlock Text="DarkIR" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Button>
-                                    <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0" Style="{StaticResource InfoButton}" Width="15" Height="15" FontSize="9" Click="InfoButton_Click" ToolTip="Runs the local DarkIR low-light AI model on the next 10–60s of video (0 MB idle VRAM)." />
+                                    <Button HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,6,0" Style="{StaticResource InfoButton}" Width="15" Height="15" FontSize="9" Click="InfoButton_Click" ToolTip="Pulls hidden detail out of very dark night video on the next 10–60 seconds right on your PC, and frees all graphics memory when finished." />
                                 </Grid>
                             </Grid>
                         </StackPanel>
 
-                        <Button x:Name="GpuStatusBarButton" Click="GpuStatusBar_Click" Cursor="Hand" Height="34" HorizontalContentAlignment="Stretch" ToolTip="Click to expand or collapse local GPU &amp; background jobs.">
+                        <Button x:Name="GpuStatusBarButton" Click="GpuStatusBar_Click" Cursor="Hand" Height="34" HorizontalContentAlignment="Stretch" ToolTip="Click to show or hide active background jobs and graphics card status.">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="GpuRect" Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="10,0">
@@ -3952,7 +3944,7 @@
                             </Button.ContextMenu>
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C1;" FontFamily="Segoe Fluent Icons" /><TextBlock x:Name="TranscriptLanguageButtonText" Text="Auto-detect" Margin="7,0,0,0" /></StackPanel>
                         </Button>
-                        <CheckBox x:Name="IgnoreMusicBox" Visibility="Collapsed" Grid.Column="5" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Ignore music" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="IgnoreMusicBox_Click" ToolTip="The subtitle writer listens to the voices alone, with the music and background sound taken out first. It can catch more words under loud music. It adds about half a minute per ten minutes of video, and the subtitles are rewritten when you tick it. Videos over 40 minutes keep the normal sound." AutomationProperties.Name="Ignore music when writing subtitles" />
+                        <CheckBox x:Name="IgnoreMusicBox" Visibility="Collapsed" Grid.Column="5" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Ignore music" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="IgnoreMusicBox_Click" ToolTip="Takes background music and singing out before writing subtitles so more words come through. Works on videos up to 3 hours and shares the same split as 'Remove music &amp; singing'." AutomationProperties.Name="Ignore music when writing subtitles" />
                         <Button x:Name="RedoSubtitlesButton" Grid.Column="5" HorizontalAlignment="Left" Margin="8,0,0,0" Height="32" Style="{StaticResource SoftButton}" Padding="10,0" Click="RedoSubtitles_Click" ToolTip="Throws away the saved subtitles for this video and writes them again from scratch. Use it when the subtitles are missing or wrong. Takes about a minute for a 15-minute video." AutomationProperties.Name="Redo subtitles">
                             <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72C;" FontFamily="Segoe Fluent Icons" /><TextBlock Text="Redo subtitles" Margin="7,0,0,0" /></StackPanel>
                         </Button>
@@ -4170,7 +4162,7 @@
                                     <Button x:Name="RegisterFileAssociationButton" Style="{StaticResource SoftButton}" Padding="13,0" Click="RegisterFileAssociationButton_Click" AutomationProperties.Name="Register Lowbeam with Windows Open with">Register</Button>
                                     <Button x:Name="RemoveFileAssociationButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="RemoveFileAssociationButton_Click" AutomationProperties.Name="Remove Lowbeam Windows registration">Remove</Button>
                                     <Button x:Name="OpenWindowsDefaultsButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="OpenWindowsDefaultsButton_Click" AutomationProperties.Name="Open Windows default apps settings">Make default…</Button>
-                                    <Button x:Name="OpenMpvUserConfButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="OpenMpvUserConf_Click" ToolTip="Open optional mpv-user.conf overrides in Notepad.">mpv-user.conf…</Button>
+                                    <Button x:Name="OpenMpvUserConfButton" Style="{StaticResource SoftButton}" Margin="8,0,0,0" Padding="13,0" Click="OpenMpvUserConf_Click" ToolTip="Optional power-user playback settings file — opens in Notepad.">mpv-user.conf…</Button>
                                 </WrapPanel>
                                 <CheckBox x:Name="SettingsHeatmapToggle" Grid.Row="3" VerticalAlignment="Bottom" Margin="0,0,0,4" IsChecked="True" Content="Show timeline audio heatmap on scrub bar" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SettingsHeatmapToggle_Click" />
                             </Grid>
@@ -4236,14 +4228,14 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="CLOUD SUBTITLES (ULTRA CREDITS)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="How it works: Paste an API key from Google AI Studio (where your $99 Ultra plan gives $40/mo in free credits).&#x0a;Lowbeam stays 100% offline unless you explicitly choose 'Gemini Transcribe 1' in Subtitle engine.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="How it works: Paste your key from Google AI Studio (your Ultra plan includes $40/mo in free credits).&#x0a;Lowbeam stays 100% offline unless you specifically pick 'Gemini Transcribe 1' as your subtitle engine.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
                                 <TextBlock Text="Gemini Transcribe 1 (Optional 4th Engine)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
                                 <TextBlock x:Name="SettingsGeminiKeyStatusText" Margin="0,8,0,12" Text="Not set — paste your Google AI Studio key below to use your Ultra $40/mo credits." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
                                 <StackPanel HorizontalAlignment="Stretch">
-                                    <PasswordBox x:Name="SettingsGeminiKeyBox" MaxWidth="420" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Encrypted locally with Windows DPAPI. Never shared unless you pick Gemini Transcribe 1." />
+                                    <PasswordBox x:Name="SettingsGeminiKeyBox" MaxWidth="420" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Locked safely on your PC using Windows encryption. Never sent anywhere unless you pick Gemini Transcribe 1." />
                                     <WrapPanel Margin="0,8,0,0">
                                         <Button x:Name="SettingsSaveGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save Key" Click="SettingsSaveGeminiKey_Click" />
                                         <Button x:Name="SettingsClearGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Clear" Click="SettingsClearGeminiKey_Click" />
@@ -4263,7 +4255,7 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="CLOUD GPU OFFLOAD (COLAB VIA RCLONE)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Stays 100% local unless enabled. When enabled, DarkIR, ProPainter, Bigger &amp; sharper (Spandrel), and Smoother motion (RIFE) transfer clips via rclone (0 MB idle RAM) to your Google Colab worker notebook.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Stays 100% on your PC unless you turn this ON. When enabled, heavy video jobs (Brighten dark scenes, Erase object, Bigger &amp; sharper, Smoother motion) can send clips to your Google Colab notebook instead of using your local graphics card.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
@@ -4271,7 +4263,7 @@
                                 <TextBlock x:Name="SettingsCloudGpuStatusText" Margin="0,8,0,10" Text="Checking rclone remote…" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
                                 <CheckBox x:Name="SettingsCloudGpuEnabledToggle" Content="Enable Cloud GPU for DarkIR, ProPainter, Upscale &amp; Smoother" Margin="0,0,0,10" Foreground="{StaticResource TextBrush}" FontSize="12" AutomationProperties.Name="Enable Cloud GPU in settings" Click="SettingsCloudGpuEnabledToggle_Click" />
                                 <TextBlock Text="Colab Worker Notebook URL (optional)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,0,4" />
-                                <TextBox x:Name="SettingsCloudGpuNotebookUrlBox" MaxWidth="460" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" AutomationProperties.Name="Colab worker notebook URL" ToolTip="Optional: paste your Google Colab link to lowbeam_cloud_worker.ipynb so Open Colab Worker launches it directly." />
+                                <TextBox x:Name="SettingsCloudGpuNotebookUrlBox" MaxWidth="460" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" AutomationProperties.Name="Colab worker notebook URL" ToolTip="Optional: paste your Google Colab notebook link here so the Open Colab Worker button jumps straight to it." />
                                 <WrapPanel Margin="0,10,0,0">
                                     <Button x:Name="SettingsTestCloudGpuButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save &amp; Test rclone" Click="SettingsTestCloudGpu_Click" AutomationProperties.Name="Save Cloud GPU settings and test rclone" />
                                     <Button x:Name="SettingsOpenColabWorkerButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Open Colab Worker…" Click="SettingsOpenColabWorker_Click" AutomationProperties.Name="Open Lowbeam Colab Cloud Worker notebook" />
@@ -4305,7 +4297,7 @@
                         </StackPanel>
                         <TextBlock x:Name="ClipHintText" Grid.Column="1" Margin="14,0" Foreground="{StaticResource DimTextBrush}" FontSize="10" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ComboBox x:Name="ClipExportPresetCombo" Width="154" Height="28" Margin="0,0,6,0" FontSize="11" SelectedIndex="0" SelectionChanged="ClipExportPresetCombo_SelectionChanged" ToolTip="Fast Copy snaps cleanly to the nearest keyframe (instant, zero quality loss). Exact H.264 / AV1 use RTX NVENC hardware encoding.">
+                            <ComboBox x:Name="ClipExportPresetCombo" Width="154" Height="28" Margin="0,0,6,0" FontSize="11" SelectedIndex="0" SelectionChanged="ClipExportPresetCombo_SelectionChanged" ToolTip="Fast Copy cuts instantly with zero quality loss (snaps to the nearest cut point). Exact H.264 and Compact AV1 re-encode on your graphics card for frame-exact cuts.">
                                 <ComboBoxItem Content="Fast Copy (Keyframe)" Tag="copy" IsSelected="True" />
                                 <ComboBoxItem Content="Exact H.264 (NVENC)" Tag="h264_nvenc" />
                                 <ComboBoxItem Content="Compact AV1 (NVENC)" Tag="av1_nvenc" />

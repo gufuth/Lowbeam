@@ -23,23 +23,34 @@ public partial class MainWindow
 
     private async void RefreshToolStatus()
     {
-        void Show(System.Windows.Controls.TextBlock label, bool ready, string? detail = null)
+        void Show(System.Windows.Controls.TextBlock label, bool ready, string plainSummary, string? detail = null)
         {
             label.Text = ready ? "Ready" : "Needs setup";
             label.Foreground = (System.Windows.Media.Brush)FindResource(ready ? "TextBrush" : "MutedTextBrush");
-            if (!string.IsNullOrWhiteSpace(detail))
-            {
-                label.ToolTip = detail;
-            }
+            label.ToolTip = string.IsNullOrWhiteSpace(detail)
+                ? plainSummary
+                : $"{plainSummary}\n\nDetails: {detail}";
         }
 
         ToolHealthReport report = await Task.Run(ToolHealthService.Inspect);
-        Show(ToolStatusEngine, _embedded && report.LibMpv.Ready, report.LibMpv.Detail);
-        Show(ToolStatusFfmpeg, report.Ffmpeg.Ready, report.Ffmpeg.Detail);
-        Show(ToolStatusWhisper, report.WhisperCuda.Ready, report.WhisperCuda.Detail);
-        Show(ToolStatusSimilar, report.VisionPython.Ready && report.AudioPython.Ready, $"{report.VisionPython.Detail} | {report.AudioPython.Detail}");
-        Show(ToolStatusNvenc, report.EnhanceBinaries.Ready, report.EnhanceBinaries.Detail);
-        Show(ToolStatusCompare, report.LocalLlm.Ready, report.LocalLlm.Detail);
+        Show(ToolStatusEngine, _embedded && report.LibMpv.Ready,
+            _embedded && report.LibMpv.Ready ? "Built-in video player is ready." : "Video player needs setup.",
+            report.LibMpv.Detail);
+        Show(ToolStatusFfmpeg, report.Ffmpeg.Ready,
+            report.Ffmpeg.Ready ? "FFmpeg media engine is ready for clips, repairs, and thumbnails." : "FFmpeg needs setup.",
+            report.Ffmpeg.Detail);
+        Show(ToolStatusWhisper, report.WhisperCuda.Ready,
+            report.WhisperCuda.Ready ? "Offline subtitle engine is ready on this PC." : "Offline subtitle engine needs setup.",
+            report.WhisperCuda.Detail);
+        Show(ToolStatusSimilar, report.VisionPython.Ready && report.AudioPython.Ready,
+            report.VisionPython.Ready && report.AudioPython.Ready ? "Local photo, video, and audio AI environments are ready." : "One of the local AI environments needs setup.",
+            $"{report.VisionPython.Detail} | {report.AudioPython.Detail}");
+        Show(ToolStatusNvenc, report.EnhanceBinaries.Ready,
+            report.EnhanceBinaries.Ready ? "Installed AI photo, video, and sound tools are ready." : "Some AI tools are missing.",
+            report.EnhanceBinaries.Detail);
+        Show(ToolStatusCompare, report.LocalLlm.Ready,
+            report.LocalLlm.Ready ? "Offline English translation and summaries are ready." : "Offline translation/summary engine needs setup.",
+            report.LocalLlm.Detail);
     }
 
     private bool _videoPlaying;
