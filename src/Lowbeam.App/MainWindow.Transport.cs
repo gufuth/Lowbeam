@@ -41,11 +41,38 @@ public partial class MainWindow
 
     private async void Forward10Button_Click(object sender, RoutedEventArgs e) => await SeekByAsync(10_000);
 
+    private long _lastFrameStepTicks;
+
+    private async Task StepFrameSmoothAsync(bool forward)
+    {
+        if (_embedded && _engine is { HasMedia: true })
+        {
+            long now = Environment.TickCount64;
+            // Gentle guard so holding RepeatButton or key stays smooth (~18 fps forward, ~12 fps backward) without flooding libmpv.
+            int minGapMs = forward ? 45 : 75;
+            if (now - _lastFrameStepTicks < minGapMs)
+            {
+                return;
+            }
+            _lastFrameStepTicks = now;
+            EngineSnapshot? snap = _engine.Read();
+            _engine.StepFrame(forward, snap?.PositionMilliseconds ?? 0, snap?.FramesPerSecond ?? 24.0);
+            _seekGraceUntilMs = now + 120;
+            if (snap is not null)
+            {
+                CurrentTimeText.Text = FormatTime(snap.PositionMilliseconds);
+            }
+            ActionStatusText.Text = forward ? "Next frame" : "Previous frame";
+            return;
+        }
+        await ExecuteControlAsync(new ControlRequest(ControlKind.FrameStep, forward ? 1 : -1));
+    }
+
     private async void FrameBackButton_Click(object sender, RoutedEventArgs e) =>
-        await ExecuteControlAsync(new ControlRequest(ControlKind.FrameStep, -1));
+        await StepFrameSmoothAsync(forward: false);
 
     private async void FrameForwardButton_Click(object sender, RoutedEventArgs e) =>
-        await ExecuteControlAsync(new ControlRequest(ControlKind.FrameStep, 1));
+        await StepFrameSmoothAsync(forward: true);
 
     /// <summary>Back to start of this file, or previous file in playlist/folder when already near the start.</summary>
     private async void PreviousButton_Click(object sender, RoutedEventArgs e) =>

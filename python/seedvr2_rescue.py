@@ -38,11 +38,65 @@ def _probe_short_side(input_path: str) -> int:
     return 480
 
 
-def _run_with_progress(cmd, cwd, env):
-    """Run SeedVR2 and turn its 'Encoding/Upscaling/Decoding batch n/m' lines into PROGRESS=<pct>|<detail>."""
+def _probe_frame_count(input_path: str) -> int:
+    ffprobe = _resolve_bin(FFPROBE, "ffprobe")
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe, "-v", "error", "-select_streams", "v:0",
+                "-count_packets", "-show_entries", "stream=nb_read_packets",
+                "-of", "csv=p=0", input_path,
+            ],
+            text=True,
+            timeout=15,
+        ).strip()
+        val = int(out.splitlines()[0].strip())
+        if val > 0:
+            return val
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe, "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=r_frame_rate,duration",
+                "-of", "csv=p=0", input_path,
+            ],
+            text=True,
+            timeout=10,
+        ).strip()
+        parts = [p.strip() for p in out.split(",")]
+        if len(parts) == 2:
+            num, den = (parts[0].split("/") + ["1"])[:2]
+            fps = float(num) / max(1.0, float(den))
+            dur = float(parts[1])
+            if fps > 0 and dur > 0:
+                return max(1, int(round(fps * dur)))
+    except Exception:
+        pass
+    return 0
+
+
+def _format_eta(seconds_left: float) -> str:
+    sec = max(0, int(round(seconds_left)))
+    if sec < 60:
+        return f"~{sec}s left"
+    mins, rem = divmod(sec, 60)
+    if mins < 60:
+        return f"~{mins}m {rem:02d}s left" if mins < 10 else f"~{mins}m left"
+    hrs, mins = divmod(mins, 60)
+    return f"~{hrs}h {mins:02d}m left"
+
+
+def _run_with_progress(cmd, cwd, env, expected_chunks: int = 1):
+    """Run SeedVR2 and convert Chunk + Encoding/Upscaling/Decoding batch lines into smooth global PROGRESS=<pct>|<detail>."""
     import re
-    pat = re.compile(r"(Encoding|Upscaling|Decoding) batch (\d+)/(\d+)")
-    bands = {"Encoding": (15, 35), "Upscaling": (35, 70), "Decoding": (70, 88)}
+    import time
+    chunk_pat = re.compile(r"Chunk\s+(\d+)/(\d+)", re.IGNORECASE)
+    batch_pat = re.compile(r"(Encoding|Upscaling|Decoding) batch (\d+)/(\d+)")
+    # Relative weight of each phase inside a single chunk (0.0 .. 1.0)
+    phase_bands = {"Encoding": (0.00, 0.25), "Upscaling": (0.25, 0.78), "Decoding": (0.78, 1.00)}
+
     env = dict(env)
     env["PYTHONIOENCODING"] = "utf-8"
     proc = subprocess.Popen(
@@ -50,8 +104,32 @@ def _run_with_progress(cmd, cwd, env):
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace",
     )
-    last = -1
+    total_chunks = max(1, expected_chunks)
+    current_chunk = 1
+    saw_explicit_chunk = False
+    prev_phase = ""
+    last_pct = 14
+    last_emit = 0.0
+    t_start = time.perf_counter()
     tail: list[str] = []
+
+    def emit(global_frac: float, detail: str, force: bool = False):
+        nonlocal last_pct, last_emit
+        global_frac = max(0.0, min(1.0, global_frac))
+        pct = min(89, max(15, int(15 + global_frac * 74)))
+        now = time.perf_counter()
+        if not force and pct <= last_pct and (now - last_emit) < 3.0:
+            return
+        if pct > last_pct:
+            last_pct = pct
+        last_emit = now
+        eta_str = ""
+        elapsed = now - t_start
+        if global_frac >= 0.04 and elapsed >= 8.0:
+            est_total = elapsed / global_frac
+            eta_str = f" · {_format_eta(est_total - elapsed)}"
+        print(f"PROGRESS={last_pct}|{detail}{eta_str}", flush=True)
+
     try:
         assert proc.stdout is not None
         for line in proc.stdout:
@@ -60,16 +138,28 @@ def _run_with_progress(cmd, cwd, env):
                 tail.append(s)
                 if len(tail) > 25:
                     tail.pop(0)
-            m = pat.search(line)
-            if m:
-                phase = m.group(1)
-                cur = int(m.group(2))
-                total = max(1, int(m.group(3)))
-                lo, hi = bands[phase]
-                pct = int(lo + (hi - lo) * min(1.0, cur / total))
-                if pct > last:
-                    last = pct
-                    print(f"PROGRESS={pct}|SeedVR2 {phase} {cur}/{total}", flush=True)
+            cm = chunk_pat.search(line)
+            if cm:
+                saw_explicit_chunk = True
+                current_chunk = max(1, int(cm.group(1)))
+                total_chunks = max(current_chunk, int(cm.group(2)))
+                prev_phase = ""
+                emit((current_chunk - 1) / total_chunks, f"SeedVR2 chunk {current_chunk}/{total_chunks}", force=True)
+                continue
+            bm = batch_pat.search(line)
+            if bm:
+                phase = bm.group(1)
+                cur = int(bm.group(2))
+                total = max(1, int(bm.group(3)))
+                # Fallback if stdout omitted 'Chunk n/m': detect wrap-around from Decoding back to Encoding
+                if not saw_explicit_chunk and phase == "Encoding" and cur == 1 and prev_phase == "Decoding":
+                    current_chunk = min(total_chunks, current_chunk + 1)
+                prev_phase = phase
+                lo, hi = phase_bands[phase]
+                chunk_local = lo + (hi - lo) * min(1.0, cur / total)
+                global_frac = ((current_chunk - 1) + chunk_local) / total_chunks
+                chunk_tag = f"chunk {current_chunk}/{total_chunks} · " if total_chunks > 1 else ""
+                emit(global_frac, f"SeedVR2 {chunk_tag}{phase} {cur}/{total}")
         rc = proc.wait()
         if rc != 0 and tail:
             print("\n".join(tail[-10:]), file=sys.stderr, flush=True)
@@ -143,7 +233,9 @@ def main() -> int:
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", clip_in,
         ]
         subprocess.run(cut_cmd, check=True)
-        print("PROGRESS=15|Starting SeedVR2 3B (512px VAE tiles)…", flush=True)
+        clip_frames = _probe_frame_count(clip_in)
+        expected_chunks = max(1, (clip_frames + 44) // 45) if clip_frames > 0 else 1
+        print(f"PROGRESS=15|Starting SeedVR2 3B ({expected_chunks} chunk{'s' if expected_chunks != 1 else ''})…", flush=True)
 
         cmd = [
             sys.executable, cli_py, clip_in,
@@ -170,7 +262,7 @@ def main() -> int:
             "--vae_decode_tile_size", "512",
             "--vae_decode_tile_overlap", "64",
         ]
-        res = _run_with_progress(cmd, repo_dir, env)
+        res = _run_with_progress(cmd, repo_dir, env, expected_chunks=expected_chunks)
         if res != 0 or not os.path.isfile(raw_out):
             return res or 1
 

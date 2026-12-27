@@ -248,6 +248,64 @@ internal sealed partial class GpuJobCoordinator
     internal static GpuJobCoordinator Shared { get; } = new();
 
     private const string CrossProcessMutexName = @"Local\LowbeamGpuJobQueue";
+    private static readonly string LockHolderPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "gpu-lock-holder.json");
+
+    internal static string FormatWaitingHolderStatus(string? holderPath = null)
+    {
+        string path = holderPath ?? LockHolderPath;
+        try
+        {
+            if (File.Exists(path))
+            {
+                using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+                System.Text.Json.JsonElement root = doc.RootElement;
+                int pid = root.TryGetProperty("pid", out var pidEl) && pidEl.TryGetInt32(out int p) ? p : 0;
+                string job = root.TryGetProperty("job", out var jobEl) ? jobEl.GetString() ?? "" : "";
+                string media = root.TryGetProperty("media", out var mediaEl) ? mediaEl.GetString() ?? "" : "";
+                if (pid > 0 && pid != Environment.ProcessId && !string.IsNullOrWhiteSpace(job))
+                {
+                    string label = string.IsNullOrWhiteSpace(media) ? job : $"{job} · {media}";
+                    return $"Waiting for another Lowbeam window ({label})…";
+                }
+            }
+        }
+        catch { }
+        return "Waiting for another Lowbeam window's GPU job…";
+    }
+
+    private static void WriteLockHolder(string job, string media)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(LockHolderPath)!);
+            string json = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                pid = Environment.ProcessId,
+                job,
+                media,
+                startedUtc = DateTimeOffset.UtcNow
+            });
+            DurableFile.WriteAllText(LockHolderPath, json);
+        }
+        catch { }
+    }
+
+    private static void ClearLockHolder()
+    {
+        try
+        {
+            if (!File.Exists(LockHolderPath)) return;
+            using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(LockHolderPath));
+            if (doc.RootElement.TryGetProperty("pid", out var pidEl) && pidEl.TryGetInt32(out int p) && p == Environment.ProcessId)
+            {
+                File.Delete(LockHolderPath);
+            }
+        }
+        catch { }
+    }
     private readonly SemaphoreSlim _inProcessGate = new(1, 1);
     private readonly ConcurrentDictionary<int, byte> _livePids = new();
     private readonly object _jobsGate = new();
@@ -306,8 +364,20 @@ internal sealed partial class GpuJobCoordinator
             await _inProcessGate.WaitAsync(item.LinkedCts.Token).ConfigureAwait(false);
             gateAcquired = true;
 
-            mutexLease = await CrossProcessMutexLease.AcquireAsync(CrossProcessMutexName, item.LinkedCts.Token).ConfigureAwait(false);
+            mutexLease = await CrossProcessMutexLease.AcquireAsync(
+                CrossProcessMutexName,
+                item.LinkedCts.Token,
+                onWaiting: () =>
+                {
+                    string waitStatus = FormatWaitingHolderStatus();
+                    if (!string.Equals(item.Status, waitStatus, StringComparison.Ordinal))
+                    {
+                        item.Status = waitStatus;
+                        NotifyUpdated(item);
+                    }
+                }).ConfigureAwait(false);
 
+            WriteLockHolder(name, detail);
             item.State = "working";
             item.Status = "Starting…";
             NotifyUpdated(item);
@@ -351,6 +421,7 @@ internal sealed partial class GpuJobCoordinator
                 BusyChanged?.Invoke(false);
             }
 
+            ClearLockHolder();
             mutexLease?.Dispose();
             if (gateAcquired)
             {
@@ -369,7 +440,8 @@ internal sealed partial class GpuJobCoordinator
         {
         }
 
-        internal static Task<CrossProcessMutexLease> AcquireAsync(string mutexName, CancellationToken cancellationToken)
+        internal static Task<CrossProcessMutexLease> AcquireAsync(
+            string mutexName, CancellationToken cancellationToken, Action? onWaiting = null)
         {
             TaskCompletionSource<CrossProcessMutexLease> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
             CrossProcessMutexLease lease = new();
@@ -377,6 +449,7 @@ internal sealed partial class GpuJobCoordinator
             {
                 Mutex? mutex = null;
                 bool acquired = false;
+                int waitLoops = 0;
                 try
                 {
                     mutex = new Mutex(false, mutexName);
@@ -394,6 +467,14 @@ internal sealed partial class GpuJobCoordinator
                         catch (AbandonedMutexException)
                         {
                             acquired = true;
+                        }
+                        if (!acquired)
+                        {
+                            waitLoops++;
+                            if (waitLoops == 2 || waitLoops % 10 == 0)
+                            {
+                                try { onWaiting?.Invoke(); } catch { }
+                            }
                         }
                     }
 

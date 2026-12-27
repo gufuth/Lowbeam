@@ -308,7 +308,8 @@ internal static class Program
             ("Option B: VideoRepair diagnosis/speed, unified range markers, Audio/Video split, and SeedVR2 3B checks", OptionBVidRepairMarkersAndSeedVr2Checks),
             ("Unified Master Plan Run 1 (Phases 0-2): Win32 JobObject, MpvEngine AF/NightMode/SplitWipe, Zero-PNG SPAN-ldl pipe, LavaSR 48kHz, DarkIR frame preview, and UI contracts", MasterPlanRun1Phases0To2Checks),
             ("Unified Master Plan Run 2 (Phases 3-5): SeedVR2 512px tuning, packet keyframes, fused Silero VAD, colored waveform, 6+2 translation, chunked chapters, Gemini cost guard, Live Voice Rescue & Blue-vs-Gold UI", MasterPlanRun2Phases3To5Checks),
-            ("Singing removal (Bandit+ DnR default + Unison 2-pass), 3-hour cap, single-flight stem harmony & wrapped layman tooltips", SingingRemovalUnisonThreeHourCapAndWrappedTooltipsChecks)
+            ("Singing removal (Bandit+ DnR default + Unison 2-pass), 3-hour cap, single-flight stem harmony & wrapped layman tooltips", SingingRemovalUnisonThreeHourCapAndWrappedTooltipsChecks),
+            ("SeedVR2 multi-chunk progress, cross-window GPU lock status, RepeatButton frame-step & Trim Studio draggable handles", SeedVr2ProgressRepeatFrameAndTrimStudioChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4200,6 +4201,50 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
             && py.Contains("\"bandit_roformer_unison\"", StringComparison.Ordinal)
             && py.Contains("def _run_chunked_model(", StringComparison.Ordinal),
             "audio_separate.py missing bandit_v2 or bandit_roformer_unison support");
+    }
+
+    private static void SeedVr2ProgressRepeatFrameAndTrimStudioChecks()
+    {
+        // 1. SeedVR2 multi-chunk progress & ETA parser
+        string seedPy = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "python", "seedvr2_rescue.py"));
+        Require(seedPy.Contains("Chunk\\s+(\\d+)/(\\d+)", StringComparison.Ordinal)
+            && seedPy.Contains("def _probe_frame_count(", StringComparison.Ordinal)
+            && seedPy.Contains("def _format_eta(", StringComparison.Ordinal),
+            "seedvr2_rescue.py missing multi-chunk progress & ETA tracking");
+
+        // 2. Cross-window GPU lock holder status
+        string tmpHolder = Path.Combine(Path.GetTempPath(), $"lb_holder_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tmpHolder, "{\"pid\":999999,\"job\":\"SeedVR2 3B\",\"media\":\"Lj2.mp4\"}");
+            string status = GpuJobCoordinator.FormatWaitingHolderStatus(tmpHolder);
+            Require(status.Contains("SeedVR2 3B", StringComparison.Ordinal) && status.Contains("Lj2.mp4", StringComparison.Ordinal),
+                $"Unexpected cross-window waiting status: {status}");
+        }
+        finally
+        {
+            if (File.Exists(tmpHolder)) File.Delete(tmpHolder);
+        }
+
+        // 3. RepeatButton frame-step & Trim Studio draggable handles XAML contract
+        string xaml = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.xaml"));
+        Require(xaml.Contains("<RepeatButton x:Name=\"FrameBackButton\"", StringComparison.Ordinal)
+            && xaml.Contains("<RepeatButton x:Name=\"FrameForwardButton\"", StringComparison.Ordinal),
+            "FrameBackButton and FrameForwardButton must be RepeatButton for press-and-hold stepping");
+        Require(xaml.Contains("<Button x:Name=\"ClipButton\" Style=\"{StaticResource FlatIconKey}\"", StringComparison.Ordinal),
+            "ClipButton (scissors) must be visible on the main transport bar");
+        Require(xaml.Contains("MouseLeftButtonDown=\"ClipInFlag_MouseDown\"", StringComparison.Ordinal)
+            && xaml.Contains("MouseLeftButtonDown=\"ClipOutFlag_MouseDown\"", StringComparison.Ordinal)
+            && xaml.Contains("x:Name=\"ClipDurationText\"", StringComparison.Ordinal)
+            && xaml.Contains("x:Name=\"ClipDimLeft\"", StringComparison.Ordinal),
+            "Trim Studio missing draggable In/Out handles, duration pill, or dim overlay");
+
+        // 4. Lossless copy trim bypasses GPU mutex & uses non-blocking ShowToast
+        string clipCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.Clip.cs"));
+        Require(clipCs.Contains("RunDirectCopyTrimAsync", StringComparison.Ordinal)
+            && clipCs.Contains("ShowToast($\"Trim saved:", StringComparison.Ordinal)
+            && !clipCs.Contains("MessageBox.Show(", StringComparison.Ordinal),
+            "MainWindow.Clip.cs must bypass GPU mutex for lossless copy trim and use non-blocking ShowToast");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)
