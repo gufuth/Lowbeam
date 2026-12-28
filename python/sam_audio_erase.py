@@ -114,10 +114,15 @@ def _install_audio_only_stubs() -> None:
             ave_cfg.TransformerConfig = _DummyTransformerConfig
             ave_tf.BaseModelOutputWithPooling = type("BaseModelOutputWithPooling", (), {})
             ave_tf.Transformer = _DummyVisionEncoder
-            ave_tf.__getattr__ = lambda name: _DummyVisionEncoder
+            def _dummy_getattr(name: str):
+                if name.startswith("__") and name.endswith("__"):
+                    raise AttributeError(name)
+                return _DummyVisionEncoder
+
+            ave_tf.__getattr__ = _dummy_getattr
             ve_pe.VisionTransformer = _DummyVisionEncoder
             ve_pe.CLIP = _DummyVisionEncoder
-            ve_pe.__getattr__ = lambda name: _DummyVisionEncoder
+            ve_pe.__getattr__ = _dummy_getattr
 
     # 3. Optional ranker, vision, & training-logger deps — unused in audio-only inference Lite Mode
     for mod_name, attrs in (
@@ -141,8 +146,9 @@ def _install_audio_only_stubs() -> None:
 def _patch_vision_encoder_lite(sam_audio_mod) -> None:
     """Replace PerceptionEncoder with a zero-parameter stub so Lite Mode never downloads
     or allocates ~2 GB of vision encoder weights during audio-only loading."""
+    import importlib
     import torch
-    import sam_audio.model.model as model_mod
+    model_mod = sys.modules.get("sam_audio.model.model") or importlib.import_module("sam_audio.model.model")
 
     class _ZeroVisionEncoder(torch.nn.Module):
         def __init__(self, cfg):
@@ -346,10 +352,16 @@ def main() -> int:
         try:
             verb = "Erasing" if args.action == "remove" else "Isolating"
             print(f"PROGRESS 38|{verb} \"{prompt}\" with Meta SAM-Audio…", flush=True)
+            wav_np, _wav_sr = sf.read(in_wav, dtype="float32", always_2d=False)
+            wav_tensor = torch.from_numpy(wav_np)
+            if wav_tensor.dim() == 1:
+                wav_tensor = wav_tensor.unsqueeze(0)
+            elif wav_tensor.dim() == 2 and wav_tensor.shape[0] > wav_tensor.shape[1]:
+                wav_tensor = wav_tensor.T
             res = separate_audio(
                 model=model,
                 processor=processor,
-                audio_input=in_wav,
+                audio_input=wav_tensor,
                 description=prompt,
                 device=device,
                 dtype="bfloat16" if device == "cuda" else "float32",
