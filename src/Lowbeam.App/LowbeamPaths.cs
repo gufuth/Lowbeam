@@ -140,6 +140,8 @@ internal static class LowbeamPaths
 
     internal static string LavaSrScript => Path.Combine(PythonScriptsDir, "lavasr_rescue.py");
 
+    internal static string SamAudioEraseScript => Path.Combine(PythonScriptsDir, "sam_audio_erase.py");
+
     internal static string VadSilenceScript => Path.Combine(PythonScriptsDir, "vad_silence.py");
 
     internal static string PmrfFacesScript => Path.Combine(PythonScriptsDir, "pmrf_faces.py");

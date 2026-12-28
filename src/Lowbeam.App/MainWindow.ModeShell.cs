@@ -830,6 +830,188 @@ public partial class MainWindow
         {
             SettingsGeminiKeyStatusText.Text = GeminiApiKeyStore.GetMaskedStatus();
         }
+        RefreshSamAudioUi();
+    }
+
+    private void RefreshSamAudioUi()
+    {
+        bool hasToken = HuggingFaceTokenStore.HasToken();
+        if (SettingsHfTokenStatusText is not null)
+        {
+            SettingsHfTokenStatusText.Text = HuggingFaceTokenStore.GetMaskedStatus();
+        }
+        Visibility setupVis = hasToken ? Visibility.Collapsed : Visibility.Visible;
+        if (WatchSamAudioSetupBanner is not null) WatchSamAudioSetupBanner.Visibility = setupVis;
+        if (SoundSamAudioSetupBanner is not null) SoundSamAudioSetupBanner.Visibility = setupVis;
+    }
+
+    private string SelectedSamAudioSize() =>
+        (SettingsSamAudioSizeCombo?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? "base";
+
+    private void SamAudioPresetChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.Button { Tag: string preset }) return;
+        if (WatchSamAudioPromptBox is not null) WatchSamAudioPromptBox.Text = preset;
+        if (SoundSamAudioPromptBox is not null) SoundSamAudioPromptBox.Text = preset;
+    }
+
+    private void SamAudioSetup_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsRailButton_Click(sender, e);
+        SettingsHfTokenBox?.Focus();
+    }
+
+    private void SettingsSaveHfToken_Click(object sender, RoutedEventArgs e)
+    {
+        string entered = SettingsHfTokenBox?.Password?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(entered))
+        {
+            ShowToast("Paste a Hugging Face Read token first.", null);
+            return;
+        }
+        HuggingFaceTokenStore.Save(entered);
+        if (SettingsHfTokenBox is not null) SettingsHfTokenBox.Password = string.Empty;
+        RefreshSamAudioUi();
+        SettingsStatusText.Text = "Saved Hugging Face token (encrypted locally with Windows DPAPI). Meta SAM-Audio is ready.";
+        ShowToast("Hugging Face token saved — Meta SAM-Audio is ready to use!", null);
+    }
+
+    private void SettingsClearHfToken_Click(object sender, RoutedEventArgs e)
+    {
+        HuggingFaceTokenStore.Clear();
+        if (SettingsHfTokenBox is not null) SettingsHfTokenBox.Password = string.Empty;
+        RefreshSamAudioUi();
+        SettingsStatusText.Text = "Cleared saved Hugging Face token.";
+    }
+
+    private void SettingsOpenMetaSamAudio_Click(object sender, RoutedEventArgs e)
+    {
+        string size = SelectedSamAudioSize();
+        OpenUrlSafe($"https://huggingface.co/facebook/sam-audio-{size}");
+    }
+
+    private void SettingsOpenHfTokens_Click(object sender, RoutedEventArgs e) =>
+        OpenUrlSafe("https://huggingface.co/settings/tokens");
+
+    private void OpenUrlSafe(string url)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Could not open browser: {ex.Message}", null);
+        }
+    }
+
+    private CancellationTokenSource? _samAudioCts;
+
+    private async void SamAudioApplyLive_Click(object sender, RoutedEventArgs e) =>
+        await RunSamAudioFromUiAsync(liveAttach: true);
+
+    private async void SamAudioSaveCopy_Click(object sender, RoutedEventArgs e) =>
+        await RunSamAudioFromUiAsync(liveAttach: false);
+
+    private async Task RunSamAudioFromUiAsync(bool liveAttach)
+    {
+        if (_samAudioCts is not null)
+        {
+            _samAudioCts.Cancel();
+            return;
+        }
+        if (_ownedMediaPath is not { } media || !File.Exists(media))
+        {
+            ShowToast("Open a video or audio file first.", null);
+            return;
+        }
+
+        bool soundMode = _activeMode == AppMode.Sound;
+        string prompt = (soundMode ? SoundSamAudioPromptBox?.Text : WatchSamAudioPromptBox?.Text)?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            ShowToast("Type a sound to erase or isolate (for example: rapping, singing, sirens).", null);
+            return;
+        }
+        if (WatchSamAudioPromptBox is not null) WatchSamAudioPromptBox.Text = prompt;
+        if (SoundSamAudioPromptBox is not null) SoundSamAudioPromptBox.Text = prompt;
+
+        System.Windows.Controls.ComboBox? modeCombo = soundMode ? SoundSamAudioModeCombo : WatchSamAudioModeCombo;
+        bool isolate = string.Equals((modeCombo?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string, "isolate", StringComparison.Ordinal);
+        string size = SelectedSamAudioSize();
+        (double startSec, double durSec) = ResolveScopeRange(_audioEnhanceScope);
+
+        using CancellationTokenSource cts = new();
+        _samAudioCts = cts;
+        if (WatchSamAudioLiveBtn is not null) WatchSamAudioLiveBtn.Content = liveAttach ? "Cancel" : "Apply Live";
+        if (WatchSamAudioSaveBtn is not null) WatchSamAudioSaveBtn.Content = !liveAttach ? "Cancel" : "Save Copy";
+        if (SoundSamAudioLiveBtn is not null) SoundSamAudioLiveBtn.Content = liveAttach ? "Cancel" : "Apply Live";
+        if (SoundSamAudioSaveBtn is not null) SoundSamAudioSaveBtn.Content = !liveAttach ? "Cancel" : "Save Copy";
+        if (WatchSamAudioStatusText is not null)
+        {
+            WatchSamAudioStatusText.Visibility = Visibility.Visible;
+            WatchSamAudioStatusText.Text = $"Starting Meta SAM-Audio ({(isolate ? "isolate" : "erase")} \"{prompt}\")…";
+        }
+        ActionStatusText.Text = $"Meta SAM-Audio: {(isolate ? "isolating" : "erasing")} \"{prompt}\"…";
+
+        try
+        {
+            string outPath = await EnhanceCopyService.RunSamAudioAsync(
+                media, prompt, isolate, size, startSec, durSec, liveAttach,
+                msg => Dispatcher.BeginInvoke(() =>
+                {
+                    if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = msg;
+                    ActionStatusText.Text = msg;
+                }),
+                cts.Token);
+
+            if (liveAttach && _engine is not null && string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                string title = $"SAM-Audio ({(isolate ? "Only" : "No")} {prompt})";
+                _engine.AddAudioTrack(outPath, title);
+                (IReadOnlyList<TrackInfo> tracks, _) = _engine.ReadAudioTracks();
+                TrackInfo? added = tracks.LastOrDefault(t => t.Name.Contains(title, StringComparison.Ordinal));
+                if (added is not null)
+                {
+                    _engine.SetAudioTrack(added.Id);
+                }
+                string okMsg = $"Live SAM-Audio active: {(isolate ? "only" : "erased")} \"{prompt}\". Switch tracks anytime.";
+                if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = okMsg;
+                ActionStatusText.Text = okMsg;
+                ShowToast(okMsg, null);
+            }
+            else
+            {
+                RememberCopy(outPath, $"SAM-Audio ({(isolate ? "Only" : "No")} {prompt})");
+                string okMsg = $"Saved: {Path.GetFileName(outPath)} (original untouched).";
+                if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = okMsg;
+                ActionStatusText.Text = okMsg;
+                ShowToast(okMsg, outPath);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = "SAM-Audio cancelled.";
+            ActionStatusText.Text = "SAM-Audio cancelled.";
+        }
+        catch (Exception ex)
+        {
+            if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = ex.Message;
+            ActionStatusText.Text = ex.Message;
+            ShowToast(ex.Message, null);
+            if (ex.Message.Contains("Hugging Face", StringComparison.OrdinalIgnoreCase))
+            {
+                RefreshSamAudioUi();
+            }
+        }
+        finally
+        {
+            _samAudioCts = null;
+            if (WatchSamAudioLiveBtn is not null) WatchSamAudioLiveBtn.Content = "Apply Live";
+            if (WatchSamAudioSaveBtn is not null) WatchSamAudioSaveBtn.Content = "Save Copy";
+            if (SoundSamAudioLiveBtn is not null) SoundSamAudioLiveBtn.Content = "Apply Live";
+            if (SoundSamAudioSaveBtn is not null) SoundSamAudioSaveBtn.Content = "Save Copy";
+        }
     }
 
     private void SettingsSaveGeminiKey_Click(object sender, RoutedEventArgs e)
@@ -1143,12 +1325,41 @@ public partial class MainWindow
 
     private void LiveUpscaler_Click(object sender, RoutedEventArgs e)
     {
-        if (_engine is null || sender is not Button { Tag: string mode })
+        if (_engine is null || sender is not System.Windows.Controls.Button { Tag: string mode })
         {
             return;
         }
         string? status = _engine.SetUpscaleMode(mode);
-        ActionStatusText.Text = status ?? $"Live upscaler: {mode}";
+        // Sync RTX toggle UI & highlight the active live upscaler button so UI never desyncs.
+        _rtxOn = string.Equals(mode, "rtx", StringComparison.OrdinalIgnoreCase);
+        if (!_rtxOn)
+        {
+            if (PicRtxButton is not null)
+            {
+                PicRtxButton.Content = "Live RTX upscale: off";
+                PicRtxButton.Foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
+            }
+            if (CutRtxQuickBtn is not null)
+            {
+                CutRtxQuickBtn.Content = "Live RTX upscale: off";
+                CutRtxQuickBtn.Foreground = (System.Windows.Media.Brush)FindResource("TextBrush");
+            }
+        }
+        System.Windows.Media.Brush gold = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58));
+        System.Windows.Media.Brush normal = (System.Windows.Media.Brush)FindResource("TextBrush");
+        foreach (System.Windows.Controls.Button? b in new[] { LiveUpscaleOffBtn, LiveUpscaleCrispBtn, LiveUpscaleArtCnnBtn })
+        {
+            if (b is not null)
+            {
+                b.Foreground = string.Equals(b.Tag as string, mode, StringComparison.OrdinalIgnoreCase) ? gold : normal;
+            }
+        }
+        ActionStatusText.Text = status ?? mode switch
+        {
+            "crisp" => "Live upscaler: Crisp Live ON (0 MB extra GPU memory)",
+            "artcnn" => "Live upscaler: ArtCNN ON",
+            _ => "Live upscaler: Off"
+        };
     }
 
     private void FrameZoomBoxToggle_Click(object sender, RoutedEventArgs e)

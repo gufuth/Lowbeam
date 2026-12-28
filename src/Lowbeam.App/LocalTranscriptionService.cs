@@ -765,15 +765,8 @@ internal sealed class LocalTranscriptionService
                 transcribed = await GpuJobCoordinator.Shared.EnqueueAsync(
                     "Parakeet v3 subtitles",
                     Path.GetFileName(fullMediaPath),
-                    async (ctx, jobCt) =>
-                    {
-                        if (!await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
-                            wavePath, workerOutputPath, jobCt, ctx, options))
-                        {
-                            throw new InvalidOperationException("Parakeet v3 did not produce a valid transcript.");
-                        }
-                        return true;
-                    },
+                    async (ctx, jobCt) => await WhisperCppTranscriptionWorker.TryRunParakeetAsync(
+                        wavePath, workerOutputPath, jobCt, ctx, options),
                     cancellationToken);
             }
 

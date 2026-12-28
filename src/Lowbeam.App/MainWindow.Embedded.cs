@@ -253,6 +253,8 @@ public partial class MainWindow
                 ResetLiveVoiceRescueForNewMedia();
                 if (EnhAutoRecommendBanner is not null) EnhAutoRecommendBanner.Visibility = Visibility.Collapsed;
                 if (WatchCompareBar is not null) WatchCompareBar.Visibility = Visibility.Collapsed;
+                if (WatchCompareSplitRow is not null) WatchCompareSplitRow.Visibility = Visibility.Collapsed;
+                if (WatchCompareSplitSlider is not null) WatchCompareSplitSlider.Value = 0.5;
                 if (WatchCompareWipeBtn is not null) WatchCompareWipeBtn.Content = "Split Wipe: OFF";
                 if (_enhCancellation is null)
                 {

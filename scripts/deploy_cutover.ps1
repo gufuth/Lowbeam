@@ -40,7 +40,8 @@ try {
         "python\spandrel_upscale.py", "python\seedvr2_rescue.py", "python\pulse_upscale.py",
         "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\qwen3_asr.py",
         "python\mossformer_rescue.py", "python\pmrf_faces.py", "python\fastdvdnet_denoise.py", "python\raw_decode.py",
-        "python\restormer.py", "python\ddcolor.py", "python\sam2_track.py",
+        "python\restormer.py", "python\ddcolor.py", "python\sam2_track.py", "python\sam_audio_erase.py",
+        "python\audio_separate.py", "python\birefnet_cutout.py", "python\lama_inpaint.py", "python\ced_tagger.py", "python\kandinsky_sr.py",
         "python\ocr_frame.py", "python\diarize_speakers.py", "Shaders\lb_whitebalance.glsl", "Shaders\lb_crisp_live.glsl"
     )) {
         if (-not (Test-Path (Join-Path $StageDir $req))) {

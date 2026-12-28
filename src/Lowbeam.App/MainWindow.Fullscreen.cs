@@ -74,18 +74,22 @@ public partial class MainWindow
 
             _miniPlayer = true;
             WindowState = WindowState.Normal;
-            TitleBar.Visibility = Visibility.Collapsed;
+            // Keep a slim 28px draggable top strip so the user can move the Mini-Player anywhere on screen.
+            TitleBar.Visibility = Visibility.Visible;
+            TitleRow.Height = new GridLength(28);
+            if (GlobalSearchPillButton is not null) GlobalSearchPillButton.Visibility = Visibility.Collapsed;
+            if (ToggleInspectorButton is not null) ToggleInspectorButton.Visibility = Visibility.Collapsed;
             RailBar.Visibility = Visibility.Collapsed;
-            TitleRow.Height = new GridLength(0);
             RailColumn.Width = new GridLength(0);
             SetDrawerOpen(false);
             if (ClipPanel is not null) ClipPanel.Visibility = Visibility.Collapsed;
+            SetMiniPlayerTransportCompact(true);
             CloseScenes();
 
-            MinWidth = 360;
-            MinHeight = 220;
-            double targetW = 520;
-            double targetH = 320;
+            MinWidth = 380;
+            MinHeight = 240;
+            double targetW = 540;
+            double targetH = 340;
             if (hasMonitor)
             {
                 Point workTopLeft = toDips.Transform(new Point(info.WorkArea.Left, info.WorkArea.Top));
@@ -97,16 +101,19 @@ public partial class MainWindow
             Height = targetH;
             Topmost = true;
             if (MiniPlayerButton is not null) MiniPlayerButton.Foreground = (Brush)FindResource("PrimaryBrush");
-            ActionStatusText.Text = "Mini-Player ON (always on top · Esc to restore)";
+            ActionStatusText.Text = "Mini-Player ON (Esc to restore)";
         }
         else
         {
             _miniPlayer = false;
             Topmost = false;
             TitleBar.Visibility = Visibility.Visible;
+            if (GlobalSearchPillButton is not null) GlobalSearchPillButton.Visibility = Visibility.Visible;
+            if (ToggleInspectorButton is not null) ToggleInspectorButton.Visibility = Visibility.Visible;
             RailBar.Visibility = Visibility.Visible;
             TitleRow.Height = new GridLength(48);
             RailColumn.Width = new GridLength(72);
+            SetMiniPlayerTransportCompact(false);
             TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(TransportRowHeight);
             MinWidth = 900;
             MinHeight = 620;
@@ -121,6 +128,18 @@ public partial class MainWindow
         }
 
         EnsureFullscreenTimer();
+    }
+
+    private void SetMiniPlayerTransportCompact(bool compact)
+    {
+        Visibility secondary = compact ? Visibility.Collapsed : Visibility.Visible;
+        if (ActionStatusText is not null) ActionStatusText.Visibility = secondary;
+        if (ClipButton is not null) ClipButton.Visibility = secondary;
+        if (RepeatButton is not null) RepeatButton.Visibility = secondary;
+        if (SpeedButton is not null) SpeedButton.Visibility = secondary;
+        if (ZoomButton is not null) ZoomButton.Visibility = secondary;
+        if (VolumeSlider is not null) VolumeSlider.Visibility = secondary;
+        if (FocusModeButton is not null) FocusModeButton.Visibility = secondary;
     }
 
     private void ToggleFocusMode()
@@ -263,7 +282,7 @@ public partial class MainWindow
             bool miniIdle = (DateTime.UtcNow - _lastMove).TotalSeconds > ControlsHideAfterSeconds
                 && System.Windows.Input.Mouse.Captured is null;
             bool miniPlaying = _lastReport?.Status == ProbeStatus.Ready && _videoPlaying && !AnyScreenOpen && _engine?.Read()?.IsPlaying == true;
-            TransportRow.Height = new GridLength(miniIdle && miniPlaying ? 0 : 72);
+            TransportRow.Height = new GridLength(miniIdle && miniPlaying ? 0 : 88);
             return;
         }
 

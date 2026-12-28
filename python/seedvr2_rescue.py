@@ -188,8 +188,24 @@ def main() -> int:
         return 1
 
     short_side = _probe_short_side(args.input)
-    target_res = args.resolution if args.resolution > 0 else (720 if short_side < 480 else 1080)
+    # Prevent extreme >4.5x single-jump hallucination on micro-res footage (e.g. 160x120 -> 540p, 360p -> 720p, >=480p -> 1080p)
+    if args.resolution > 0:
+        target_res = args.resolution
+    elif short_side <= 240:
+        target_res = 540
+    elif short_side < 480:
+        target_res = 720
+    else:
+        target_res = 1080
+
+    # Prefer FP8 (clean skin & eyes, zero 4-bit mottling/dot-grid) over Q4_K_M whenever installed.
+    fp8_path = os.path.join(models_dir, "seedvr2_ema_3b_fp8_e4m3fn.safetensors")
+    dit_model = "seedvr2_ema_3b_fp8_e4m3fn.safetensors" if os.path.isfile(fp8_path) else "seedvr2_ema_3b-Q4_K_M.gguf"
+    # batch_size=5 keeps 3D VAE decode strictly inside 12 GB VRAM (zero PCIe shared-RAM stall);
+    # 768px tile + 128px overlap prevents checkerboard/tile seams while guarding 1080p frames.
     batch_size = "5"
+    chunk_size = "45"
+    use_vae_tiling = True
 
     # Pre-flight GPU free VRAM check via nvidia-smi (0 MB parent CUDA context!)
     try:
@@ -234,8 +250,10 @@ def main() -> int:
         ]
         subprocess.run(cut_cmd, check=True)
         clip_frames = _probe_frame_count(clip_in)
-        expected_chunks = max(1, (clip_frames + 44) // 45) if clip_frames > 0 else 1
-        print(f"PROGRESS=15|Starting SeedVR2 3B ({expected_chunks} chunk{'s' if expected_chunks != 1 else ''})…", flush=True)
+        chunk_int = int(chunk_size)
+        expected_chunks = max(1, (clip_frames + chunk_int - 1) // chunk_int) if clip_frames > 0 else 1
+        model_label = "SeedVR2 3B FP8" if "fp8" in dit_model.lower() else "SeedVR2 3B"
+        print(f"PROGRESS=15|Starting {model_label} ({expected_chunks} chunk{'s' if expected_chunks != 1 else ''})…", flush=True)
 
         cmd = [
             sys.executable, cli_py, clip_in,
@@ -243,25 +261,29 @@ def main() -> int:
             "--output_format", "mp4",
             "--video_backend", "ffmpeg",
             "--model_dir", models_dir,
-            "--dit_model", "seedvr2_ema_3b-Q4_K_M.gguf",
+            "--dit_model", dit_model,
             "--resolution", str(target_res),
             "--batch_size", batch_size,
             "--uniform_batch_size",
-            "--chunk_size", "45",
-            "--temporal_overlap", "2",
+            "--chunk_size", chunk_size,
+            "--temporal_overlap", "3",
+            "--color_correction", "wavelet",
             "--cache_dit",
             "--cache_vae",
             "--dit_offload_device", "cpu",
             "--vae_offload_device", "cpu",
-            "--blocks_to_swap", "24",
+            "--blocks_to_swap", "20",
             "--swap_io_components",
-            "--vae_encode_tiled",
-            "--vae_encode_tile_size", "512",
-            "--vae_encode_tile_overlap", "64",
-            "--vae_decode_tiled",
-            "--vae_decode_tile_size", "512",
-            "--vae_decode_tile_overlap", "64",
         ]
+        if use_vae_tiling:
+            cmd += [
+                "--vae_encode_tiled",
+                "--vae_encode_tile_size", "768",
+                "--vae_encode_tile_overlap", "128",
+                "--vae_decode_tiled",
+                "--vae_decode_tile_size", "768",
+                "--vae_decode_tile_overlap", "128",
+            ]
         res = _run_with_progress(cmd, repo_dir, env, expected_chunks=expected_chunks)
         if res != 0 or not os.path.isfile(raw_out):
             return res or 1

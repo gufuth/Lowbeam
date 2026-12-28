@@ -265,6 +265,7 @@ public partial class MainWindow
         _clipIn = null;
         _clipOut = null;
         _clipWatch?.Stop();
+        if (ClipLoopToggle is not null) ClipLoopToggle.IsChecked = false;
         if (!string.Equals(_clipKeyframesMedia, _ownedMediaPath, StringComparison.OrdinalIgnoreCase))
         {
             CancellationTokenSource? old = Interlocked.Exchange(ref _clipKeyframeCts, null);
@@ -357,6 +358,7 @@ public partial class MainWindow
                         _seekIssuedAtMs = Environment.TickCount64;
                         _seekGraceUntilMs = _seekIssuedAtMs + 450;
                         _engine.Seek(loopStart);
+                        _engine.Play();
                         _syncingControls = true;
                         try { TimelineSlider.Value = loopStart; }
                         finally { _syncingControls = false; }
@@ -365,6 +367,7 @@ public partial class MainWindow
                     else
                     {
                         await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, loopStart));
+                        await ExecuteControlAsync(new ControlRequest(ControlKind.Play, 2));
                     }
                 }
                 else
@@ -699,6 +702,8 @@ public partial class MainWindow
                 [
                     "-hide_banner", "-loglevel", "error", "-y",
                     "-ss", ssHead, "-i", media, "-t", durHead,
+                    "-map", "0:v:0", "-map", "0:a:0?",
+                    "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                     "-c:v", enc, "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"
                 ];
                 if (timescale > 0)
@@ -711,6 +716,7 @@ public partial class MainWindow
                 [
                     "-hide_banner", "-loglevel", "error", "-y",
                     "-ss", ssBody, "-i", media, "-t", durBody,
+                    "-map", "0:v:0", "-map", "0:a:0?",
                     "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-avoid_negative_ts", "make_zero", bodyPath
                 ];
 

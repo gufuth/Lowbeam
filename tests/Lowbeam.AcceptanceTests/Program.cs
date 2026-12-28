@@ -311,7 +311,8 @@ internal static class Program
             ("Singing removal (Bandit+ DnR default + Unison 2-pass), 3-hour cap, single-flight stem harmony & wrapped layman tooltips", SingingRemovalUnisonThreeHourCapAndWrappedTooltipsChecks),
             ("SeedVR2 multi-chunk progress, cross-window GPU lock status, RepeatButton frame-step & Trim Studio draggable handles", SeedVr2ProgressRepeatFrameAndTrimStudioChecks),
             ("Wave 1 adversarial audit fixes: streaming 48kHz stem separation, LavaSR non-MP4, feathered Spandrel, seek latch, Gemini guard & non-overlapping Trim Studio", Wave1AdversarialAuditHardeningChecks),
-            ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks)
+            ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks),
+            ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4058,13 +4059,13 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
 
     private static void MasterPlanRun2Phases3To5Checks()
     {
-        // 1. SeedVR2 512px encode+decode tile tuning & VRAM ceiling flags
+        // 1. SeedVR2 768/128 encode+decode tile tuning & VRAM ceiling flags
         string seedSrc = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "python", "seedvr2_rescue.py"));
         foreach (string flag in new[]
         {
-            "--vae_encode_tile_size", "--vae_decode_tile_size", "512",
-            "--vae_encode_tile_overlap", "--vae_decode_tile_overlap", "64",
-            "--blocks_to_swap", "24", "--swap_io_components", "PREFLIGHT_VRAM_FREE_MB"
+            "--vae_encode_tile_size", "--vae_decode_tile_size", "768",
+            "--vae_encode_tile_overlap", "--vae_decode_tile_overlap", "128",
+            "--blocks_to_swap", "20", "--swap_io_components", "PREFLIGHT_VRAM_FREE_MB"
         })
         {
             Require(seedSrc.Contains(flag, StringComparison.Ordinal), $"seedvr2_rescue.py missing {flag}");
@@ -4382,6 +4383,59 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         string maskXaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "VideoMaskWindow.xaml"));
         Require(maskXaml.Contains("x:Name=\"TrackMovingObjectCheck\"", StringComparison.Ordinal),
             "VideoMaskWindow.xaml missing TrackMovingObjectCheck checkbox");
+    }
+
+    private static void SamAudioSeedVr2Fp8AndAuditHardeningChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. HuggingFaceTokenStore DPAPI round-trip
+        string tmpTok = Path.Combine(Path.GetTempPath(), $"lb_hf_tok_{Guid.NewGuid():N}.dpapi");
+        try
+        {
+            HuggingFaceTokenStore.Save("hf_test_roundtrip_123456", tmpTok);
+            Require(HuggingFaceTokenStore.Load(tmpTok) == "hf_test_roundtrip_123456", "HuggingFaceTokenStore DPAPI round-trip failed");
+            Require(HuggingFaceTokenStore.GetMaskedStatus(tmpTok).Contains("hf_t", StringComparison.Ordinal), "HuggingFaceTokenStore masked status missing");
+            HuggingFaceTokenStore.Clear(tmpTok);
+            Require(!File.Exists(tmpTok), "HuggingFaceTokenStore Clear did not delete file");
+        }
+        finally
+        {
+            if (File.Exists(tmpTok)) File.Delete(tmpTok);
+        }
+
+        // 2. Meta SAM-Audio Lite-Mode self-test passes in .venv-audio
+        Require(File.Exists(LowbeamPaths.SamAudioEraseScript), "python/sam_audio_erase.py must exist");
+        string selfOut = RunProcessChecked(LowbeamPaths.AudioPython, LowbeamPaths.PythonScriptsDir, LowbeamPaths.SamAudioEraseScript, "--self-test");
+        Require(selfOut.Contains("SAM_AUDIO_SELF_TEST_OK", StringComparison.Ordinal), $"Unexpected SAM-Audio self-test output: {selfOut}");
+
+        // 3. SeedVR2 3B FP8 face-quality upgrade: prefers FP8, uses wavelet color correction, skips FastDVDnet pre-blur
+        string seedPy = File.ReadAllText(Path.Combine(repo, "python", "seedvr2_rescue.py"));
+        Require(seedPy.Contains("seedvr2_ema_3b_fp8_e4m3fn.safetensors", StringComparison.Ordinal)
+            && seedPy.Contains("\"--color_correction\", \"wavelet\"", StringComparison.Ordinal)
+            && seedPy.Contains("target_res = 540", StringComparison.Ordinal),
+            "seedvr2_rescue.py missing FP8 preference, wavelet color correction, or 540p micro-res guard");
+        List<string> seedOrder = EnhanceCopyService.OrderPipelineTools(["denoise", "seedvr2", "voices"]);
+        Require(!seedOrder.Contains("denoise") && seedOrder.SequenceEqual(["seedvr2", "voices"]),
+            $"SeedVR2 pipeline must drop FastDVDnet pre-blur, got {string.Join(" -> ", seedOrder)}");
+
+        // 4. Split Wipe uses live glsl-shader-opts //!PARAM SPLIT_X (zero disk rewrites)
+        string splitGlsl = MpvEngine.BuildSplitWipeGlsl(0.5);
+        Require(splitGlsl.Contains("//!PARAM SPLIT_X", StringComparison.Ordinal),
+            "BuildSplitWipeGlsl must declare //!PARAM SPLIT_X for 60fps glsl-shader-opts updates");
+
+        // 5. Meta SAM-Audio UI cards in Watch, Sound, and Settings
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[]
+        {
+            "x:Name=\"WatchSamAudioPromptBox\"",
+            "x:Name=\"SoundSamAudioPromptBox\"",
+            "x:Name=\"SettingsHfTokenBox\"",
+            "x:Name=\"LiveUpscaleCrispBtn\""
+        })
+        {
+            Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing SAM-Audio or LiveUpscaler control: {needle}");
+        }
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

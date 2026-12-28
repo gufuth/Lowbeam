@@ -204,6 +204,7 @@ public partial class MainWindow
         {
             if (EnhSharperCheck is not null) EnhSharperCheck.IsChecked = false;
             if (EnhFastSharperCheck is not null) EnhFastSharperCheck.IsChecked = false;
+            if (EnhDenoiseCheck is not null) EnhDenoiseCheck.IsChecked = false;
         }
         else if (sender == EnhSharperCheck && EnhSharperCheck.IsChecked == true)
         {
@@ -219,7 +220,7 @@ public partial class MainWindow
         if (_enhCancellation is null && EnhStatus is not null)
         {
             EnhStatus.Text = EnhSeedVr2Check?.IsChecked == true
-                ? "Potato Rescue is very slow (minutes of waiting per second of video) and is limited to 2 minutes. Try a 10s preview first."
+                ? "Potato Rescue (SeedVR2 FP8) cleans grain natively without pre-blurring faces. Max 2 min — test a 10s preview first."
                 : "One GPU job at a time.";
         }
         UpdateEnhStackButtonUi();
@@ -694,8 +695,16 @@ public partial class MainWindow
         }
     }
 
+    private CancellationTokenSource? _propainterCts;
+
     private async void EnhProPainter_Click(object sender, RoutedEventArgs e)
     {
+        if (_propainterCts is not null)
+        {
+            _propainterCts.Cancel();
+            EnhStatus.Text = "Cancelling ProPainter…";
+            return;
+        }
         if (_propainterResult is { } ppReady && File.Exists(ppReady))
         {
             _propainterResult = null;
@@ -737,7 +746,11 @@ public partial class MainWindow
         }
 
         var (startSec, ppDuration) = ResolveScopeRange(_videoEnhanceScope);
-        ppDuration = Math.Clamp(ppDuration, 1.0, EnhanceCopyService.MaxVideoSeconds);
+        if (ppDuration > 60.0)
+        {
+            EnhStatus.Text = "Object eraser processes up to 60 seconds per clip — using the first 60s.";
+        }
+        ppDuration = Math.Clamp(ppDuration, 1.0, 60.0);
         string framePath = Path.Combine(Path.GetTempPath(), $"lowbeam_pp_frame_{Guid.NewGuid():N}.png");
         string? maskPath = null;
         try
@@ -792,13 +805,18 @@ public partial class MainWindow
                 outPath = Path.Combine(dir, $"{stem} (erased {n}).mp4");
             }
 
-            EnhProPainterButton.IsEnabled = false;
+            using CancellationTokenSource ppCts = new();
+            _propainterCts = ppCts;
+            EnhProPainterButton.Content = "Cancel Erase";
+            EnhProPainterButton.IsEnabled = true;
             EnhProgress.IsIndeterminate = true;
             EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             EnhStatus.Text = useCloud
                 ? "Uploading clip + mask to Colab Cloud GPU (0 MB local VRAM)…"
-                : "ProPainter erasing object on GPU…";
+                : trackMoving
+                    ? "SAM 2.1 tracking moving object + ProPainter erasing on GPU…"
+                    : "ProPainter erasing object on GPU…";
 
             if (useCloud)
             {
@@ -812,7 +830,7 @@ public partial class MainWindow
                     maskPath,
                     ffmpeg,
                     text => Dispatcher.BeginInvoke(() => EnhStatus.Text = text),
-                    CancellationToken.None);
+                    ppCts.Token);
             }
             else
             {
@@ -855,13 +873,24 @@ public partial class MainWindow
                             throw new InvalidOperationException("Could not start ProPainter worker.");
                         }
                         ctx.TrackProcess(proc);
+                        using CancellationTokenRegistration reg = ct.Register(() =>
+                        {
+                            try { if (!proc.HasExited) proc.Kill(true); } catch { }
+                        });
                         Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
                         while (await proc.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
                         {
-                            if (line.StartsWith("PROGRESS ", StringComparison.Ordinal) &&
-                                double.TryParse(line.AsSpan(9).Trim(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pct))
+                            if (line.StartsWith("PROGRESS ", StringComparison.Ordinal))
                             {
-                                ctx.ReportProgress(pct, "ProPainter inpainting…");
+                                string rest = line[9..].Trim();
+                                int sp = rest.IndexOf(' ');
+                                string numPart = sp > 0 ? rest[..sp] : rest;
+                                string detail = sp > 0 ? rest[(sp + 1)..].Trim() : "ProPainter inpainting…";
+                                if (double.TryParse(numPart, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pct))
+                                {
+                                    ctx.ReportProgress(pct, detail);
+                                    _ = Dispatcher.BeginInvoke(() => EnhStatus.Text = $"{Math.Round(pct):0}% · {detail}");
+                                }
                             }
                         }
                         await proc.WaitForExitAsync(ct).ConfigureAwait(false);
@@ -873,7 +902,8 @@ public partial class MainWindow
                         }
                         ctx.ReportProgress(100, "Done");
                         return outPath;
-                    });
+                    },
+                    ppCts.Token);
             }
 
             RememberCopy(outPath, "Erased object (ProPainter)");
@@ -885,14 +915,17 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            EnhProPainterButton.Content = new TextBlock { Text = "Erase Object in Video", TextTrimming = TextTrimming.CharacterEllipsis };
             EnhStatus.Text = "ProPainter cancelled.";
         }
         catch (Exception ex)
         {
+            EnhProPainterButton.Content = new TextBlock { Text = "Erase Object in Video", TextTrimming = TextTrimming.CharacterEllipsis };
             EnhStatus.Text = $"ProPainter failed: {ex.Message}";
         }
         finally
         {
+            _propainterCts = null;
             EnhProPainterButton.IsEnabled = true;
             EnhProgress.Visibility = Visibility.Collapsed;
             try { if (File.Exists(framePath)) File.Delete(framePath); } catch (IOException) { }

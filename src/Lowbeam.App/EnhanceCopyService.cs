@@ -103,9 +103,11 @@ internal static class EnhanceCopyService
     internal static string? FindSeedVr2Model()
     {
         string modelsDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SeedVR2", "models", "SEEDVR2");
-        string dit = Path.Combine(modelsDir, "seedvr2_ema_3b-Q4_K_M.gguf");
+        string fp8 = Path.Combine(modelsDir, "seedvr2_ema_3b_fp8_e4m3fn.safetensors");
+        string q4 = Path.Combine(modelsDir, "seedvr2_ema_3b-Q4_K_M.gguf");
         string vae = Path.Combine(modelsDir, "ema_vae_fp16.safetensors");
-        return File.Exists(dit) && File.Exists(vae) ? dit : null;
+        if (!File.Exists(vae)) return null;
+        return File.Exists(fp8) ? fp8 : (File.Exists(q4) ? q4 : null);
     }
 
     internal static string? FindFastDvdNetModel()
@@ -1531,6 +1533,186 @@ internal static class EnhanceCopyService
     }
 
     /// <summary>2-pass FFmpeg vidstab video stabilization (0% AI GPU VRAM): analyzes camera shake then smooths it.</summary>
+    internal static string SamAudioLiveCachePath(string mediaPath, string prompt, bool isolate, string modelSize)
+    {
+        FileInfo fi = new(mediaPath);
+        string stamp = fi.Exists ? $"{fi.Length}_{fi.LastWriteTimeUtc.Ticks}" : "0";
+        string key = $"{mediaPath}|{stamp}|{prompt.Trim().ToLowerInvariant()}|{(isolate ? "iso" : "rem")}|{modelSize}";
+        byte[] hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key));
+        string hex = Convert.ToHexString(hash)[..14].ToLowerInvariant();
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "SamAudioCache");
+        Directory.CreateDirectory(dir);
+        return Path.Combine(dir, $"samaudio_{hex}.wav");
+    }
+
+    internal static async Task<string> RunSamAudioAsync(
+        string media, string prompt, bool isolate, string modelSize,
+        double startSeconds, double durationSeconds, bool liveWav,
+        Action<string> status, CancellationToken cancellation)
+    {
+        string cleanPrompt = (prompt ?? string.Empty).Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(cleanPrompt))
+        {
+            throw new ArgumentException("Type the sound to erase or isolate (for example: rapping, singing, sirens).");
+        }
+        if (!File.Exists(LowbeamPaths.AudioPython) || !File.Exists(LowbeamPaths.SamAudioEraseScript))
+        {
+            throw new InvalidOperationException("Meta SAM-Audio runtime is not installed in .venv-audio.");
+        }
+
+        string hfToken = HuggingFaceTokenStore.Load();
+        string modelDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SAM-Audio", $"facebook__sam-audio-{modelSize}");
+        bool alreadyCached = File.Exists(Path.Combine(modelDir, "checkpoint.pt"));
+        if (string.IsNullOrWhiteSpace(hfToken) && !alreadyCached)
+        {
+            throw new InvalidOperationException("Meta SAM-Audio needs a free Hugging Face license acceptance and token in Settings (takes 30 seconds).");
+        }
+
+        if (liveWav)
+        {
+            string cachedWav = SamAudioLiveCachePath(media, cleanPrompt, isolate, modelSize);
+            if (File.Exists(cachedWav) && new FileInfo(cachedWav).Length > 4096)
+            {
+                return cachedWav;
+            }
+        }
+
+        string action = isolate ? "isolate" : "remove";
+        string verb = isolate ? "Isolating" : "Erasing";
+        string safeSlug = new string(cleanPrompt.Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Trim();
+        if (safeSlug.Length > 28) safeSlug = safeSlug[..28].Trim();
+        if (string.IsNullOrWhiteSpace(safeSlug)) safeSlug = "sound";
+        string suffix = isolate ? $"only {safeSlug}" : $"no {safeSlug}";
+
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            $"SAM-Audio ({(isolate ? "Keep" : "Erase")} {cleanPrompt})",
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string target;
+                if (liveWav)
+                {
+                    target = SamAudioLiveCachePath(media, cleanPrompt, isolate, modelSize);
+                }
+                else
+                {
+                    bool audioOnly = MediaRegistry.IsAudio(media);
+                    string ext = audioOnly ? ".wav" : ".mp4";
+                    string dir = Path.GetDirectoryName(media)!;
+                    string baseName = Path.GetFileNameWithoutExtension(media);
+                    target = Path.Combine(dir, $"{baseName} ({suffix}){ext}");
+                    for (int n = 2; File.Exists(target); n++)
+                    {
+                        target = Path.Combine(dir, $"{baseName} ({suffix} {n}){ext}");
+                    }
+                }
+
+                List<string> args =
+                [
+                    LowbeamPaths.SamAudioEraseScript,
+                    "--input", media,
+                    "--output", target,
+                    "--prompt", cleanPrompt,
+                    "--action", action,
+                    "--model-size", modelSize
+                ];
+                if (liveWav)
+                {
+                    args.Add("--live-wav");
+                }
+                else
+                {
+                    if (startSeconds > 0.01)
+                    {
+                        args.AddRange(["--start", startSeconds.ToString("0.###", CultureInfo.InvariantCulture)]);
+                    }
+                    double capped = Math.Clamp(durationSeconds, 1, MaxAudioSeconds);
+                    args.AddRange(["--duration", capped.ToString("0.###", CultureInfo.InvariantCulture)]);
+                }
+
+                ctx.ReportProgress(5, $"{verb} \"{cleanPrompt}\" (Meta SAM-Audio)…");
+                status($"{verb} \"{cleanPrompt}\" with Meta SAM-Audio…");
+
+                ProcessStartInfo psi = new()
+                {
+                    FileName = LowbeamPaths.AudioPython,
+                    WorkingDirectory = LowbeamPaths.PythonScriptsDir,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                if (!string.IsNullOrWhiteSpace(hfToken))
+                {
+                    psi.Environment["HF_TOKEN"] = hfToken;
+                }
+                foreach (string a in args) psi.ArgumentList.Add(a);
+
+                using Process proc = new() { StartInfo = psi };
+                if (!proc.Start())
+                {
+                    throw new InvalidOperationException("Could not start Meta SAM-Audio worker.");
+                }
+                ctx.TrackProcess(proc);
+                using CancellationTokenRegistration reg = jobToken.Register(() =>
+                {
+                    try { if (!proc.HasExited) proc.Kill(true); } catch { }
+                });
+                Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+                while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
+                {
+                    if (line.StartsWith("PROGRESS ", StringComparison.Ordinal))
+                    {
+                        string payload = line[9..].Trim();
+                        int bar = payload.IndexOf('|');
+                        string pctStr = bar >= 0 ? payload[..bar].Trim() : payload;
+                        string msg = bar >= 0 ? payload[(bar + 1)..].Trim() : $"{verb} \"{cleanPrompt}\"…";
+                        if (double.TryParse(pctStr, NumberStyles.Float, CultureInfo.InvariantCulture, out double pct))
+                        {
+                            ctx.ReportProgress(pct, msg);
+                            status(msg);
+                        }
+                    }
+                }
+                await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
+                string err = await errTask.ConfigureAwait(false);
+                ctx.UntrackProcess(proc);
+                if (proc.ExitCode != 0 || !File.Exists(target) || new FileInfo(target).Length < 1024)
+                {
+                    string cleanErr = ExtractFriendlyWorkerError(err, "Meta SAM-Audio could not finish.");
+                    throw new InvalidOperationException(cleanErr);
+                }
+                ctx.ReportProgress(100, "Done");
+                return target;
+            },
+            cancellation,
+            p => p);
+    }
+
+    private static string ExtractFriendlyWorkerError(string stderr, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(stderr)) return fallback;
+        string[] lines = stderr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        for (int i = lines.Length - 1; i >= 0; i--)
+        {
+            string trimmed = lines[i].Trim();
+            if (trimmed.StartsWith("RuntimeError:", StringComparison.Ordinal))
+            {
+                return trimmed["RuntimeError:".Length..].Trim();
+            }
+            if (trimmed.StartsWith("ValueError:", StringComparison.Ordinal))
+            {
+                return trimmed["ValueError:".Length..].Trim();
+            }
+            if (trimmed.Contains("Meta SAM-Audio", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+        }
+        string tail = lines.Length > 0 ? lines[^1].Trim() : fallback;
+        return tail.Length > 200 ? tail[^200..] : tail;
+    }
+
     internal static async Task<string> CreateStabilizeAsync(
         EnhanceTool tool, string media, double startSeconds, double seconds,
         FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
@@ -1630,6 +1812,8 @@ internal static class EnhanceCopyService
         {
             set.Remove("sharper");
             set.Remove("fast_sharper");
+            // Never pre-blur faces with FastDVDnet before SeedVR2 diffusion — SeedVR2 denoises natively from raw frames.
+            set.Remove("denoise");
         }
         else if (set.Contains("sharper") && set.Contains("fast_sharper"))
         {

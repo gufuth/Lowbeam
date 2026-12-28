@@ -2004,9 +2004,9 @@
                                             
                                         </StackPanel>
                                         <UniformGrid Rows="1" Columns="3" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Click="LiveUpscaler_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="2,0,2,0" Tag="crisp" Content="Crisp Live" Click="LiveUpscaler_Click" ToolTip="Sharpens soft edges and fine detail live while playing — works on any graphics card with 0 extra GPU memory." />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
+                                            <Button x:Name="LiveUpscaleOffBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Foreground="#EDBF58" Click="LiveUpscaler_Click" />
+                                            <Button x:Name="LiveUpscaleCrispBtn" Style="{StaticResource SoftButton}" Height="28" Margin="2,0,2,0" Tag="crisp" Content="Crisp Live" Click="LiveUpscaler_Click" ToolTip="Sharpens soft edges and fine detail live while playing — works on any graphics card with 0 extra GPU memory." />
+                                            <Button x:Name="LiveUpscaleArtCnnBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
                                         </UniformGrid>
                                         <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses your NVIDIA graphics card to sharpen blurry or low-res video live as it plays — no waiting and no new file saved.">RTX sharper picture: off</Button>
                                         <TextBlock x:Name="PicRtxStatus" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Text="Needs Super Resolution switched on in the NVIDIA app." />
@@ -2216,6 +2216,44 @@
                                             </StackPanel>
                                         </Expander>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- META SAM-AUDIO: Text-Prompted Sound Eraser & Isolator (Watch Mode) -->
+                                <Border Background="#181B20" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="#5EA8DC" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="ERASE ANY SOUND BY NAME (SAM-AUDIO)" Foreground="#5EA8DC" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <Border Style="{StaticResource InfoBadge}" ToolTip="Powered by Meta SAM-Audio (Lite Mode, ~5 GB GPU memory, 0 MB idle):&#x0a;Type any sound in plain words (like 'rapping', 'singing', 'sirens', 'dog barking', or 'crowd cheering') to erase just that sound — or keep ONLY that sound.&#x0a;• Apply Live: plays cleaned audio right inside this video (no extra file).&#x0a;• Save Copy: saves a new copy using your Whole / Marked / 10s range below.">
+                                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBox x:Name="WatchSamAudioPromptBox" Height="30" Padding="8,5" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Short plain description of the sound to remove or isolate (e.g. rapping, singing, background music, sirens, coughing)." />
+                                        <WrapPanel Margin="0,6,0,6">
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="rapping" Content="Rapping" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="singing" Content="Singing" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="background music" Content="Music" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="crowd cheering" Content="Crowd" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="sirens" Content="Sirens" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,0,4" FontSize="10.5" Tag="dog barking" Content="Barking" Click="SamAudioPresetChip_Click" />
+                                        </WrapPanel>
+                                        <ComboBox x:Name="WatchSamAudioModeCombo" Height="28" Margin="0,0,0,8" FontSize="11" SelectedIndex="0" ToolTip="Choose whether to erase the described sound or keep ONLY that sound.">
+                                            <ComboBoxItem Content="Erase this sound (keep everything else)" Tag="remove" IsSelected="True" />
+                                            <ComboBoxItem Content="Keep ONLY this sound (isolate)" Tag="isolate" />
+                                        </ComboBox>
+                                        <UniformGrid Rows="1" Columns="2">
+                                            <Button x:Name="WatchSamAudioLiveBtn" Style="{StaticResource SoftButton}" BorderBrush="#3B6E94" Height="30" Margin="0,0,3,0" Content="Apply Live" Click="SamAudioApplyLive_Click" ToolTip="Runs SAM-Audio and switches this playing video to the cleaned sound track live — no extra file saved." />
+                                            <Button x:Name="WatchSamAudioSaveBtn" Style="{StaticResource GoldCtaButton}" Height="30" Margin="3,0,0,0" Content="Save Copy" Click="SamAudioSaveCopy_Click" ToolTip="Saves a new video/audio copy with that sound erased (or isolated) next to your original." />
+                                        </UniformGrid>
+                                        <Border x:Name="WatchSamAudioSetupBanner" Visibility="Collapsed" Background="#12161D" BorderBrush="#34465C" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="One-time setup: accept Meta's free license &amp; paste HF token." Foreground="#9CB7D1" FontSize="10.5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" FontSize="10.5" Content="Setup (30s)…" Click="SamAudioSetup_Click" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock x:Name="WatchSamAudioStatusText" Text="" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                                     </StackPanel>
                                 </Border>
 
@@ -3052,6 +3090,39 @@
                                             </StackPanel>
                                         </Expander>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- META SAM-AUDIO (Sound Mode parity) -->
+                                <Border Background="#181B20" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="#5EA8DC" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="ERASE ANY SOUND BY NAME (SAM-AUDIO)" Foreground="#5EA8DC" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBox x:Name="SoundSamAudioPromptBox" Height="30" Padding="8,5" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Type any sound to erase or isolate (e.g. rapping, singing, sirens, barking)." />
+                                        <WrapPanel Margin="0,6,0,6">
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="rapping" Content="Rapping" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="singing" Content="Singing" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="background music" Content="Music" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="crowd cheering" Content="Crowd" Click="SamAudioPresetChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,0,4" FontSize="10.5" Tag="sirens" Content="Sirens" Click="SamAudioPresetChip_Click" />
+                                        </WrapPanel>
+                                        <ComboBox x:Name="SoundSamAudioModeCombo" Height="28" Margin="0,0,0,8" FontSize="11" SelectedIndex="0">
+                                            <ComboBoxItem Content="Erase this sound (keep everything else)" Tag="remove" IsSelected="True" />
+                                            <ComboBoxItem Content="Keep ONLY this sound (isolate)" Tag="isolate" />
+                                        </ComboBox>
+                                        <UniformGrid Rows="1" Columns="2">
+                                            <Button x:Name="SoundSamAudioLiveBtn" Style="{StaticResource SoftButton}" BorderBrush="#3B6E94" Height="30" Margin="0,0,3,0" Content="Apply Live" Click="SamAudioApplyLive_Click" />
+                                            <Button x:Name="SoundSamAudioSaveBtn" Style="{StaticResource GoldCtaButton}" Height="30" Margin="3,0,0,0" Content="Save Copy" Click="SamAudioSaveCopy_Click" />
+                                        </UniformGrid>
+                                        <Border x:Name="SoundSamAudioSetupBanner" Visibility="Collapsed" Background="#12161D" BorderBrush="#34465C" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="One-time setup: accept Meta's free license &amp; paste HF token." Foreground="#9CB7D1" FontSize="10.5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                                <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" FontSize="10.5" Content="Setup (30s)…" Click="SamAudioSetup_Click" />
+                                            </Grid>
+                                        </Border>
                                     </StackPanel>
                                 </Border>
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
@@ -4254,6 +4325,42 @@
                                         <Button x:Name="SettingsSaveGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save Key" Click="SettingsSaveGeminiKey_Click" />
                                         <Button x:Name="SettingsClearGeminiKeyButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Clear" Click="SettingsClearGeminiKey_Click" />
                                         <Button x:Name="SettingsOpenAiStudioButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Open AI Studio…" Click="SettingsOpenAiStudio_Click" />
+                                    </WrapPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Margin="0,18,0,0" Padding="20" Background="#181B20" BorderBrush="#2A3E52" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="AI SOUND ERASER (META SAM-AUDIO · LOCAL GPU)" Foreground="#5EA8DC" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Runs 100% locally on your graphics card (~4-5 GB in Lite Mode, 0 MB when idle). Meta hosts the weights behind a free license check on Hugging Face, so paste a free Read token once below.">
+                                        <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="Meta SAM-Audio — Erase Any Sound by Name" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SettingsHfTokenStatusText" Margin="0,8,0,10" Text="Not set yet — accept Meta's free license, then paste a Hugging Face Read token below." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                                    <TextBlock Text="Model size" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <ComboBox x:Name="SettingsSamAudioSizeCombo" Width="260" Height="30" SelectedIndex="0" ToolTip="Base (~5 GB VRAM) is the sweet spot for a 12 GB graphics card. Small (~4 GB) is faster; Large (~7 GB) gives max precision.">
+                                        <ComboBoxItem Content="Base (~5 GB VRAM · Recommended)" Tag="base" IsSelected="True" />
+                                        <ComboBoxItem Content="Small (~4 GB VRAM · Faster)" Tag="small" />
+                                        <ComboBoxItem Content="Large (~7 GB VRAM · Highest Precision)" Tag="large" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel HorizontalAlignment="Stretch">
+                                    <PasswordBox x:Name="SettingsHfTokenBox" MaxWidth="420" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" ToolTip="Encrypted locally with Windows DPAPI. Only used to download Meta SAM-Audio weights directly to your PC." />
+                                    <WrapPanel Margin="0,8,0,0">
+                                        <Button x:Name="SettingsOpenMetaSamAudioBtn" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="1. Accept Meta License…" Click="SettingsOpenMetaSamAudio_Click" />
+                                        <Button x:Name="SettingsOpenHfTokensBtn" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="2. Get Free HF Token…" Click="SettingsOpenHfTokens_Click" />
+                                        <Button x:Name="SettingsSaveHfTokenBtn" Style="{StaticResource PrimaryButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save Token" Click="SettingsSaveHfToken_Click" />
+                                        <Button x:Name="SettingsClearHfTokenBtn" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Clear" Click="SettingsClearHfToken_Click" />
                                     </WrapPanel>
                                 </StackPanel>
                             </StackPanel>

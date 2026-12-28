@@ -1355,14 +1355,24 @@ public partial class MainWindow : Window
         }
 
         LocalTranscriptionAdmission? admission = GetTranscriptionAdmission();
-        if (admission?.Ready != true && _subEngine != LocalTranscriptionEngine.GeminiTranscribe1)
+        bool pythonEngineReady = _subEngine switch
+        {
+            LocalTranscriptionEngine.Qwen3Asr => File.Exists(LowbeamPaths.QwenPython) && File.Exists(LowbeamPaths.Qwen3AsrScript),
+            LocalTranscriptionEngine.FasterWhisperLargeV3 => File.Exists(LowbeamPaths.AudioPython) && File.Exists(LowbeamPaths.WhisperBilingualScript),
+            LocalTranscriptionEngine.ParakeetV3 => File.Exists(LowbeamPaths.AudioPython) && File.Exists(LowbeamPaths.ParakeetAsrScript),
+            _ => false
+        };
+        if (admission?.Ready != true && _subEngine != LocalTranscriptionEngine.GeminiTranscribe1 && !pythonEngineReady)
         {
             TranscriptStatusText.Text = admission?.Summary ??
                 "The private local speech model is not installed yet.";
             return;
         }
         LocalTranscriptionWorkerManifest manifest = admission?.Manifest ?? new LocalTranscriptionWorkerManifest(
-            "gemini-transcribe-1", "1", string.Empty, 0, string.Empty, string.Empty, "Gemini Transcribe 1", 0, string.Empty, []);
+            _subEngine == LocalTranscriptionEngine.GeminiTranscribe1 ? "gemini-transcribe-1" : "python-local-asr",
+            "1", string.Empty, 0, string.Empty, string.Empty,
+            _subEngine == LocalTranscriptionEngine.GeminiTranscribe1 ? "Gemini Transcribe 1" : _subEngine.ToString(),
+            0, string.Empty, []);
 
         CancellationTokenSource transcriptionCts = new();
         _transcriptionCancellation = transcriptionCts;

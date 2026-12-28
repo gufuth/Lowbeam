@@ -479,6 +479,8 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private string _upscaleMode = "off";
 
+    public string UpscaleMode => _upscaleMode;
+
     public string? SetRtx(bool on) => SetUpscaleMode(on ? "rtx" : "off");
 
     internal string? SetUpscaleMode(string mode)
@@ -554,10 +556,30 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         Set("glsl-shaders", string.Join(';', paths));
+        ApplyPictureShaderOpts();
+    }
+
+    private void ApplyPictureShaderOpts()
+    {
+        bool anyLook = _look.Shadows > 0 || _look.Grain > 0 || _look.Sharp > 0 || _look.Clarity > 0
+            || Math.Abs(_look.Temp) > 0.01 || Math.Abs(_look.Tint) > 0.01;
+        List<string> opts = [];
         if (anyLook)
         {
-            Set("glsl-shader-opts",
-                $"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)},KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)},CAS_STR={F(Math.Sqrt(_look.Sharp / 100))},LB_CLARITY={F(_look.Clarity / 100)},WB_TEMP={F(_look.Temp / 100)},WB_TINT={F(_look.Tint / 100)}");
+            opts.Add($"LB_LIFT={F(Math.Pow(_look.Shadows / 100, 0.9) * 0.8)}");
+            opts.Add($"KNL_STR={F(Math.Sqrt(_look.Grain / 100) * 0.2)}");
+            opts.Add($"CAS_STR={F(Math.Sqrt(_look.Sharp / 100))}");
+            opts.Add($"LB_CLARITY={F(_look.Clarity / 100)}");
+            opts.Add($"WB_TEMP={F(_look.Temp / 100)}");
+            opts.Add($"WB_TINT={F(_look.Tint / 100)}");
+        }
+        if (_compareSplitActive)
+        {
+            opts.Add($"SPLIT_X={F(Math.Clamp(_compareSplitX, 0.02, 0.98))}");
+        }
+        if (opts.Count > 0)
+        {
+            Set("glsl-shader-opts", string.Join(',', opts));
         }
     }
 
@@ -745,9 +767,14 @@ internal sealed class MpvEngine : IPlaybackEngine
             "//!BIND HOOKED\n" +
             "//!WIDTH HOOKED.w 2 /\n" +
             "//!HEIGHT HOOKED.h\n" +
+            "//!PARAM SPLIT_X\n" +
+            "//!TYPE float\n" +
+            "//!MINIMUM 0.02\n" +
+            "//!MAXIMUM 0.98\n" +
+            $"{sx}\n\n" +
             "vec4 hook() {\n" +
             "    float x = HOOKED_pos.x;\n" +
-            $"    float sx = {sx};\n" +
+            "    float sx = SPLIT_X;\n" +
             "    if (abs(x - sx) < 0.002) {\n" +
             "        return vec4(0.902, 0.737, 0.416, 1.0);\n" +
             "    }\n" +
@@ -836,10 +863,10 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     public void UpdateCompareSplitPosition(double splitX)
     {
-        if (!_compareSplitActive || string.IsNullOrEmpty(_compareSplitShaderPath)) return;
+        if (!_compareSplitActive) return;
         _compareSplitX = Math.Clamp(splitX, 0.02, 0.98);
-        System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
-        ApplyPictureShaders();
+        // Live uniform update via glsl-shader-opts — 60fps smooth with zero disk writes or shader recompiles.
+        ApplyPictureShaderOpts();
     }
 
     public void ClearCompareVideo()

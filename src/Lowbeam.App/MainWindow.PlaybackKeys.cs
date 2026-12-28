@@ -170,9 +170,7 @@ public partial class MainWindow
                 break;
             case 0xDB:
             case 0xDD:
-                _playbackRate = Math.Clamp(_playbackRate + (key == 0xDD ? 0.25 : -0.25), 0.25, 4.0);
-                await ExecuteControlAsync(new ControlRequest(ControlKind.Speed, (long)Math.Round(_playbackRate * 100)));
-                ActionStatusText.Text = $"Speed {_playbackRate:0.##}x";
+                await SetSpeedAsync(Math.Clamp(_playbackRate + (key == 0xDD ? 0.25 : -0.25), 0.25, 4.0));
                 break;
             case 0x5A:
             case 0xBB:
@@ -225,8 +223,7 @@ public partial class MainWindow
                 await StepFrameSmoothAsync(forward: key == 0xBE);
                 break;
             case 0x08:
-                _playbackRate = 1.0;
-                await ExecuteControlAsync(new ControlRequest(ControlKind.Speed, 100));
+                await SetSpeedAsync(1.0);
                 ActionStatusText.Text = "Normal speed";
                 break;
         }
