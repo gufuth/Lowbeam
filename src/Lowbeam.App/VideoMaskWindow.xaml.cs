@@ -16,11 +16,23 @@ public partial class VideoMaskWindow : Window
     internal string? MaskOutputPath { get; private set; }
     internal bool TrackMovingObject => TrackMovingObjectCheck?.IsChecked == true;
 
-    public VideoMaskWindow(string frameImagePath, bool sam2Available = true)
+    public VideoMaskWindow(
+        string frameImagePath,
+        bool sam2Available = true,
+        string? windowTitle = null,
+        string? heading = null,
+        string? subheading = null,
+        string? applyLabel = null,
+        bool showTrackToggle = true)
     {
         InitializeComponent();
+        if (!string.IsNullOrWhiteSpace(windowTitle)) Title = windowTitle;
+        if (!string.IsNullOrWhiteSpace(heading) && HeadingText is not null) HeadingText.Text = heading;
+        if (!string.IsNullOrWhiteSpace(subheading) && SubheadingText is not null) SubheadingText.Text = subheading;
+        if (!string.IsNullOrWhiteSpace(applyLabel) && ApplyButton is not null) ApplyButton.Content = applyLabel;
         if (TrackMovingObjectCheck is not null)
         {
+            TrackMovingObjectCheck.Visibility = showTrackToggle ? Visibility.Visible : Visibility.Collapsed;
             TrackMovingObjectCheck.IsChecked = sam2Available;
             TrackMovingObjectCheck.IsEnabled = sam2Available;
             if (!sam2Available)

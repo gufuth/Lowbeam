@@ -142,6 +142,18 @@ internal static class LowbeamPaths
 
     internal static string SamAudioEraseScript => Path.Combine(PythonScriptsDir, "sam_audio_erase.py");
 
+    internal static string CodeFormerVideoScript => Path.Combine(PythonScriptsDir, "codeformer_video.py");
+
+    internal static string Sam2FxScript => Path.Combine(PythonScriptsDir, "sam2_fx.py");
+
+    internal static string MatAnyoneCutoutScript => Path.Combine(PythonScriptsDir, "matanyone_cutout.py");
+
+    internal static string DepthBokehScript => Path.Combine(PythonScriptsDir, "depth_bokeh.py");
+
+    internal static string VoiceDubSwapScript => Path.Combine(PythonScriptsDir, "voice_dub_swap.py");
+
+    internal static string PhotoPromptEditScript => Path.Combine(PythonScriptsDir, "photo_prompt_edit.py");
+
     internal static string VadSilenceScript => Path.Combine(PythonScriptsDir, "vad_silence.py");
 
     internal static string PmrfFacesScript => Path.Combine(PythonScriptsDir, "pmrf_faces.py");

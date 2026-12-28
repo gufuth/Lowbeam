@@ -312,7 +312,8 @@ internal static class Program
             ("SeedVR2 multi-chunk progress, cross-window GPU lock status, RepeatButton frame-step & Trim Studio draggable handles", SeedVr2ProgressRepeatFrameAndTrimStudioChecks),
             ("Wave 1 adversarial audit fixes: streaming 48kHz stem separation, LavaSR non-MP4, feathered Spandrel, seek latch, Gemini guard & non-overlapping Trim Studio", Wave1AdversarialAuditHardeningChecks),
             ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks),
-            ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks)
+            ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks),
+            ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4435,6 +4436,91 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         })
         {
             Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing SAM-Audio or LiveUpscaler control: {needle}");
+        }
+    }
+
+    private static void StudioSuperpowersAndUiOverhaulChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. All 7 new Python worker files exist on disk
+        foreach (string script in new[]
+        {
+            LowbeamPaths.CodeFormerVideoScript,
+            Path.Combine(LowbeamPaths.PythonScriptsDir, "_codeformer_arch.py"),
+            LowbeamPaths.Sam2FxScript,
+            LowbeamPaths.MatAnyoneCutoutScript,
+            LowbeamPaths.DepthBokehScript,
+            LowbeamPaths.VoiceDubSwapScript,
+            LowbeamPaths.PhotoPromptEditScript
+        })
+        {
+            Require(File.Exists(script), $"Missing Studio Python worker: {script}");
+        }
+
+        // 2. CodeFormer & Depth Bokeh registered, ready, and ordered properly in CanonicalPipelineOrder
+        EnhanceTool? cf = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "codeformer");
+        EnhanceTool? db = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "depth_bokeh");
+        Require(cf is not null && EnhanceCopyService.WhyNot(cf) is null, "CodeFormer video face refiner must be registered and ready");
+        Require(db is not null && EnhanceCopyService.WhyNot(db) is null, "Depth-Anything-V2 portrait blur must be registered and ready");
+        List<string> ordered = EnhanceCopyService.OrderPipelineTools(["smoother", "codeformer", "seedvr2", "depth_bokeh"]);
+        Require(ordered.SequenceEqual(["seedvr2", "codeformer", "depth_bokeh", "smoother"]),
+            $"Expected seedvr2 -> codeformer -> depth_bokeh -> smoother, got {string.Join(" -> ", ordered)}");
+
+        // 3. Model directories verified on disk
+        Require(EnhanceCopyService.FindCodeFormerModel() is not null, "CodeFormer weights missing");
+        Require(EnhanceCopyService.FindDepthV2ModelDir() is not null, "Depth-Anything-V2-Small model dir missing");
+        Require(EnhanceCopyService.FindMatAnyone2Dir() is not null, "MatAnyone 2 model/repo dir missing");
+        Require(EnhanceCopyService.FindQwenTtsModelDir() is not null, "Qwen3-TTS 0.6B-Base model dir missing");
+        Require(EnhanceCopyService.FindOmniGenModelDir() is not null, "OmniGen-v1 model dir missing");
+
+        // 4. Live self-tests: Qwen3-TTS + Qwen3-ASR coexistence in .venv-qwen, and OmniGen in .venv-vision
+        string ttsSelf = RunProcessChecked(LowbeamPaths.QwenPython, LowbeamPaths.PythonScriptsDir, LowbeamPaths.VoiceDubSwapScript, "--self-test");
+        Require(ttsSelf.Contains("QWEN3_TTS_SELF_TEST_OK", StringComparison.Ordinal), $"Unexpected Qwen3-TTS self-test: {ttsSelf}");
+        string qwenCoexist = RunProcessChecked(LowbeamPaths.QwenPython, LowbeamPaths.PythonScriptsDir, "-c", "import qwen_tts, qwen_asr; print('QWEN_COEXIST_OK')");
+        Require(qwenCoexist.Contains("QWEN_COEXIST_OK", StringComparison.Ordinal), $"Qwen3-ASR / Qwen3-TTS coexistence check failed: {qwenCoexist}");
+        string omniSelf = RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir, LowbeamPaths.PhotoPromptEditScript, "--self-test");
+        Require(omniSelf.Contains("OMNIGEN_SELF_TEST_OK", StringComparison.Ordinal), $"Unexpected OmniGen self-test: {omniSelf}");
+
+        // 5. Live FFmpeg 9.1 HDR -> SDR tone-mapping export test
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg runtime must be ready for HDR -> SDR check");
+        string sample = Path.Combine(repo, "artifacts", "foundation-8s.mp4");
+        string hdrOut = Path.Combine(Path.GetTempPath(), $"lb_hdr_test_{Guid.NewGuid():N}.mp4");
+        try
+        {
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-t", "1", "-i", sample,
+                "-vf", EnhanceCopyService.HdrToSdrFilter + ",scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p", "-an", hdrOut);
+            Require(File.Exists(hdrOut) && new FileInfo(hdrOut).Length > 2048, "Live HDR -> SDR zscale+hable export failed");
+        }
+        finally
+        {
+            if (File.Exists(hdrOut)) File.Delete(hdrOut);
+        }
+
+        // 6. Studio UI/UX overhaul XAML contracts
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[]
+        {
+            "x:Name=\"AudioSubTabLive\"",
+            "x:Name=\"AudioSubTabDub\"",
+            "x:Name=\"WatchAutoDubBtn\"",
+            "x:Name=\"WatchVoiceSwapBtn\"",
+            "x:Name=\"SoundAutoDubBtn\"",
+            "x:Name=\"SoundVoiceSwapBtn\"",
+            "x:Name=\"EnhTabFx\"",
+            "x:Name=\"EnhCodeFormerCheck\"",
+            "x:Name=\"EnhSam2BlurBtn\"",
+            "x:Name=\"EnhMatAnyoneBtn\"",
+            "x:Name=\"EnhDepthBokehBtn\"",
+            "x:Name=\"EnhSam2ReframeBtn\"",
+            "x:Name=\"WatchHdrToSdrBtn\"",
+            "x:Name=\"PicturePromptEditBox\"",
+            "x:Name=\"PicturePromptEditRunBtn\""
+        })
+        {
+            Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing Studio UI control: {needle}");
         }
     }
 

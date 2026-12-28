@@ -1898,7 +1898,7 @@
                             <RadioButton x:Name="InspectorTabLook" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Look" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabAudioSubs" GroupName="WatchInspectorTabs" IsChecked="True" Style="{StaticResource InspectorTabButton}" Content="Audio" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabText" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Text" Checked="WatchInspectorTab_Changed" />
-                            <RadioButton x:Name="InspectorTabCutAi" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Cut" Checked="WatchInspectorTab_Changed" />
+                            <RadioButton x:Name="InspectorTabCutAi" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Studio" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabFrame" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Frame" Checked="WatchInspectorTab_Changed" />
                         </UniformGrid>
                     </Border>
@@ -1962,10 +1962,11 @@
                                                 <TextBlock x:Name="PicHueValue" Grid.Column="1" Text="0" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" /></Grid>
                                             <Slider x:Name="PicHue" Margin="0,2,0,0" Minimum="-180" Maximum="180" Value="0" Style="{StaticResource StudioSlider}" ValueChanged="PicSlider_Changed" />
                                         </StackPanel>
-                                        <UniformGrid Rows="1" Columns="2">
+                                        <UniformGrid Rows="1" Columns="2" Margin="0,0,0,6">
                                             <Button x:Name="WatchAutoColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Auto Fix Color Cast" Click="WatchAutoColorFix_Click" ToolTip="Detects pink, green, or warm/cool color casts and balances them automatically." />
                                             <Button x:Name="WatchExportColorFixBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Export Color-Fixed" Click="WatchExportColorFix_Click" ToolTip="Saves a new color-corrected MP4 copy beside the original." />
                                         </UniformGrid>
+                                        <Button x:Name="WatchHdrToSdrBtn" Style="{StaticResource SoftButton}" Height="28" HorizontalAlignment="Stretch" Content="Fix Washed-Out HDR (SDR Export)" Click="WatchHdrToSdr_Click" ToolTip="Converts washed-out grey HDR10/BT.2020 video into natural, vivid SDR colors using FFmpeg 9.1 Hable tone-mapping and saves a new MP4 copy." />
                                     </StackPanel>
                                 </Border>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
@@ -2014,8 +2015,13 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- TAB 2: AUDIO & SUBS (Default active tab matching Watch Mode v3 mockup) -->
+                            <!-- TAB 2: AUDIO & SUBS (Segmented cleanly: Live & Subs | Dub & Clean) -->
                             <StackPanel x:Name="AudioSubsTabContent" Visibility="Visible">
+                                <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
+                                    <RadioButton x:Name="AudioSubTabLive" GroupName="WatchAudioSubTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="28" Margin="0,0,3,0" Content="Live &amp; Subs" Checked="AudioSubTab_Changed" ToolTip="Subtitles, live voice/music controls, and Meta SAM-Audio sound eraser." />
+                                    <RadioButton x:Name="AudioSubTabDub" GroupName="WatchAudioSubTabs" Style="{StaticResource EnhTabStyle}" Height="28" Margin="3,0,0,0" Content="Dub &amp; Voice AI" Checked="AudioSubTab_Changed" ToolTip="Voice-cloned video dubbing, custom voice swap, and saved audio rescue exports." />
+                                </UniformGrid>
+                                <StackPanel x:Name="AudioLivePanel" Visibility="Visible">
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,10">
@@ -2244,7 +2250,7 @@
                                         </ComboBox>
                                         <UniformGrid Rows="1" Columns="2">
                                             <Button x:Name="WatchSamAudioLiveBtn" Style="{StaticResource SoftButton}" BorderBrush="#3B6E94" Height="30" Margin="0,0,3,0" Content="Apply Live" Click="SamAudioApplyLive_Click" ToolTip="Runs SAM-Audio and switches this playing video to the cleaned sound track live — no extra file saved." />
-                                            <Button x:Name="WatchSamAudioSaveBtn" Style="{StaticResource GoldCtaButton}" Height="30" Margin="3,0,0,0" Content="Save Copy" Click="SamAudioSaveCopy_Click" ToolTip="Saves a new video/audio copy with that sound erased (or isolated) next to your original." />
+                                            <Button x:Name="WatchSamAudioSaveBtn" Style="{StaticResource GoldCtaButton}" Height="30" Margin="3,0,0,0" Content="Save Copy" Click="SamAudioSaveCopy_Click" ToolTip="Saves a new video/audio copy with that sound erased (or isolated) using the Whole / Marked / 10s range picked in Dub &amp; Voice AI." />
                                         </UniformGrid>
                                         <Border x:Name="WatchSamAudioSetupBanner" Visibility="Collapsed" Background="#12161D" BorderBrush="#34465C" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
                                             <Grid>
@@ -2254,6 +2260,41 @@
                                             </Grid>
                                         </Border>
                                         <TextBlock x:Name="WatchSamAudioStatusText" Text="" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
+                                    </StackPanel>
+                                </Border>
+                                </StackPanel>
+
+                                <StackPanel x:Name="AudioDubPanel" Visibility="Collapsed">
+                                <!-- VOICE DUB & CUSTOM VOICE SWAP (Qwen3-TTS · 100% Local) -->
+                                <Border Background="#181B20" BorderBrush="#4A3E24" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="VOICE DUB &amp; VOICE SWAP (QWEN3-TTS)" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <Border Style="{StaticResource InfoBadge}" ToolTip="100% local voice cloning (~2.2 GB VRAM, 0 MB idle):&#x0a;• Auto-Dub (Original Voice): Translates foreign speech to English and speaks it in the original speaker's own voice while keeping background music &amp; sound effects.&#x0a;• Swap Voice: Upload any short voice recording (WAV, MP3, M4A, or MP4) to re-voice the spoken lines in that voice.&#x0a;Uses your Whole / Marked / 10s range below. Original file is never changed.">
+                                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Keep original music &amp; sound effects" Foreground="{StaticResource TextBrush}" FontSize="11.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <CheckBox x:Name="WatchDubKeepBgToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="DubKeepBgToggle_Click" ToolTip="Preserves background music and ambient sound effects underneath the dubbed/swapped voice." />
+                                        </Grid>
+                                        <Button x:Name="WatchAutoDubBtn" Style="{StaticResource GoldCtaButton}" Height="34" HorizontalAlignment="Stretch" Margin="0,0,0,10" Content="Auto-Dub to English (Original Voice)" Click="VoiceAutoDub_Click" ToolTip="Auto-transcribes &amp; translates foreign dialogue if needed, clones the original speaker's voice, and saves a dubbed copy." />
+                                        <Border Height="1" Background="#262B33" Margin="0,0,0,10" />
+                                        <TextBlock Text="SWAP VOICE TO UPLOADED SAMPLE" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Button x:Name="WatchVoiceRefPickBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" FontSize="11" Content="Choose Voice File…" Click="VoiceRefPick_Click" ToolTip="Pick a 5–30 second WAV, MP3, M4A, or MP4 clip of the voice you want to swap into." />
+                                            <TextBlock x:Name="WatchVoiceRefNameText" Grid.Column="1" Text="No voice file chosen" Foreground="{StaticResource DimTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Also translate speech to English" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <CheckBox x:Name="WatchVoiceSwapTranslateToggle" Grid.Column="1" IsChecked="False" Style="{StaticResource AiToggleSwitch}" Click="VoiceSwapTranslateToggle_Click" ToolTip="ON translates foreign speech to English before speaking it in the uploaded voice; OFF keeps the original language." />
+                                        </Grid>
+                                        <Button x:Name="WatchVoiceSwapBtn" Style="{StaticResource ToolRow}" BorderBrush="#4A3E24" Height="34" HorizontalAlignment="Stretch" Content="Swap Voice to Chosen File" Click="VoiceSwap_Click" ToolTip="Re-voices spoken lines in your uploaded voice sample and saves a new copy beside the original." />
+                                        <TextBlock x:Name="WatchVoiceDubStatusText" Text="" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                                     </StackPanel>
                                 </Border>
 
@@ -2308,9 +2349,10 @@
                                         <TextBlock x:Name="AudioEnhStatus" Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="Saves a cleaned copy beside the original." />
                                     </StackPanel>
                                 </Border>
+                                </StackPanel>
                             </StackPanel>
 
-                            <!-- TAB 3: CUT & AI -->
+                            <!-- TAB 3: STUDIO (Cut + Restore + Mask & FX + This Frame) -->
                             <StackPanel x:Name="CutAiTabContent" Visibility="Collapsed">
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
@@ -2353,9 +2395,10 @@
                                             <Button x:Name="PicLen60" Tag="60" Click="PicLen_Click">60s</Button>
                                         </UniformGrid>
                                         <CheckBox x:Name="WatchCloudGpuToggle" Visibility="Collapsed" Content="Use Cloud GPU (Colab) for heavy video" Margin="0,0,0,8" Foreground="{StaticResource TextBrush}" FontSize="11" AutomationProperties.Name="Use Cloud GPU for heavy video jobs" Click="WatchCloudGpuToggle_Click" ToolTip="Configure Colab Cloud GPU inside Settings." />
-                                        <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <RadioButton x:Name="EnhTabClip" GroupName="EnhTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,3,0" Checked="EnhTab_Changed">Video</RadioButton>
-                                            <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="3,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
+                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,8">
+                                            <RadioButton x:Name="EnhTabClip" GroupName="EnhTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,2,0" Checked="EnhTab_Changed">Restore</RadioButton>
+                                            <RadioButton x:Name="EnhTabFx" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,2,0" Checked="EnhTab_Changed">Mask &amp; FX</RadioButton>
+                                            <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
                                         </UniformGrid>
                                         <StackPanel x:Name="EnhClipPanel">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
@@ -2413,6 +2456,22 @@
                                                     <TextBlock Text="Slow, best quality, max 2 min (SeedVR2 3B)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
+                                            <CheckBox x:Name="EnhCodeFormerCheck" Tag="codeformer" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Refines blurry or splotchy faces frame-by-frame while preserving real identity (~700 MB VRAM). Pair with Rescue blurry video or run standalone.">
+                                                <StackPanel>
+                                                    <TextBlock Text="Fix blurry faces (CodeFormer)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Keeps real identity, fixes face splotches" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </CheckBox>
+                                            <Border x:Name="EnhCodeFormerFidelityBox" Visibility="Collapsed" Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,-2,0,6">
+                                                <StackPanel>
+                                                    <Grid Margin="0,0,0,2">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <TextBlock Text="Face fidelity (Detail ↔ Natural)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                                        <TextBlock x:Name="EnhCodeFormerFidelityText" Grid.Column="1" Text="0.65 · Natural" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                                    </Grid>
+                                                    <Slider x:Name="EnhCodeFormerFidelitySlider" Minimum="0.35" Maximum="0.85" Value="0.65" TickFrequency="0.05" IsSnapToTickEnabled="True" Style="{StaticResource StudioSlider}" ValueChanged="EnhCodeFormerFidelity_Changed" ToolTip="Higher (0.65–0.85) hugs the real person's face closer; lower (0.35–0.55) restores heavier blur." />
+                                                </StackPanel>
+                                            </Border>
                                             <CheckBox x:Name="EnhSmootherCheck" Tag="smoother" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Doubles the video's frame rate (for example 30 fps to 60 fps) so jerky motion looks smooth.">
                                                 <StackPanel>
                                                     <TextBlock Text="Smoother motion" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
@@ -2431,10 +2490,56 @@
                                             <Button x:Name="EnhRunStackButton" Style="{StaticResource GoldCtaButton}" Height="38" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhRunStack_Click" Margin="0,0,0,4">
                                                 <TextBlock x:Name="EnhRunStackButtonText" Text="Pick 1 or more fixes above" TextTrimming="CharacterEllipsis" />
                                             </Button>
-                                            <TextBlock Text="Runs automatically in optimal order (Denoise → Brighten → Upscale → Smooth → Audio) into ONE copy." Foreground="{StaticResource DimTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <TextBlock Text="Runs automatically in optimal order (Denoise → Brighten → Upscale → Faces → Smooth → Audio) into ONE copy." Foreground="{StaticResource DimTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,0,0,8" />
                                             <Border Height="1" Background="#262B33" Margin="0,0,0,8" />
-                                            <Grid Margin="0,0,0,6"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over a logo, watermark, or unwanted object in one spot to erase it across the clip."><TextBlock Text="Erase Object in Video" TextTrimming="CharacterEllipsis" /></Button></Grid>
-                                            <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix freezes, broken audio, wrong playback speed, or unplayable MP4/MOV files."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix freezes, broken audio, wrong playback speed, or unplayable MP4/MOV files."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                        </StackPanel>
+                                        <StackPanel x:Name="EnhFxPanel" Visibility="Collapsed">
+                                            <TextBlock Text="Interactive moving-object tracking &amp; cinematic video FX. Uses your 10s / Marked / Whole range above." Foreground="{StaticResource DimTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,8" />
+                                            <Grid Margin="0,0,0,8"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" BorderBrush="#4A3E24" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over a logo, watermark, or moving person/object to erase it cleanly across the clip (SAM 2.1 + ProPainter)."><TextBlock Text="Erase Moving Object (ProPainter)" TextTrimming="CharacterEllipsis" /></Button></Grid>
+
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="PRIVACY BLUR / PIXELATE (SAM 2.1)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                    <ComboBox x:Name="EnhSam2BlurModeCombo" Height="26" FontSize="11" Margin="0,0,0,6" SelectedIndex="0">
+                                                        <ComboBoxItem Content="Smooth Blur (moving face / plate)" Tag="blur" IsSelected="True" />
+                                                        <ComboBoxItem Content="Mosaic Pixelate (moving face / plate)" Tag="pixelate" />
+                                                    </ComboBox>
+                                                    <Grid Margin="0,0,0,2">
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <TextBlock Text="Strength" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                                        <TextBlock x:Name="EnhSam2BlurStrengthText" Grid.Column="1" Text="28" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" />
+                                                    </Grid>
+                                                    <Slider x:Name="EnhSam2BlurStrengthSlider" Minimum="12" Maximum="56" Value="28" TickFrequency="4" IsSnapToTickEnabled="True" Style="{StaticResource StudioSlider}" ValueChanged="EnhSam2BlurStrength_Changed" Margin="0,0,0,6" />
+                                                    <Button x:Name="EnhSam2BlurBtn" Style="{StaticResource ToolRow}" Height="32" HorizontalAlignment="Stretch" Content="Paint &amp; Blur / Pixelate Object" Click="EnhSam2Blur_Click" ToolTip="Paint over a face, license plate, or object on frame 1 — SAM 2.1 tracks and blurs/pixelates it automatically across the clip." />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="HAIR-ACCURATE CUTOUT (MATANYONE 2)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                    <ComboBox x:Name="EnhMatAnyoneBgCombo" Height="26" FontSize="11" Margin="0,0,0,6" SelectedIndex="0">
+                                                        <ComboBoxItem Content="Green Screen (.mp4)" Tag="green" IsSelected="True" />
+                                                        <ComboBoxItem Content="Blurred Background (.mp4)" Tag="blur" />
+                                                        <ComboBoxItem Content="Transparent Alpha (.webm)" Tag="alpha" />
+                                                    </ComboBox>
+                                                    <Button x:Name="EnhMatAnyoneBtn" Style="{StaticResource ToolRow}" Height="32" HorizontalAlignment="Stretch" Content="Paint Person &amp; Cut Out" Click="EnhMatAnyone_Click" ToolTip="Paint over a person on frame 1 — MatAnyone 2 cuts out fine hair strands cleanly across the video (~470 MB VRAM)." />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="CINEMATIC PORTRAIT BLUR (DEPTH V2)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                    <ComboBox x:Name="EnhDepthStrengthCombo" Height="26" FontSize="11" Margin="0,0,0,6" SelectedIndex="1">
+                                                        <ComboBoxItem Content="Light DSLR Bokeh" Tag="light" />
+                                                        <ComboBoxItem Content="Medium DSLR Bokeh" Tag="medium" IsSelected="True" />
+                                                        <ComboBoxItem Content="Strong Cinema Bokeh" Tag="strong" />
+                                                    </ComboBox>
+                                                    <Button x:Name="EnhDepthBokehBtn" Style="{StaticResource ToolRow}" Height="32" HorizontalAlignment="Stretch" Content="Add Portrait Background Blur" Click="EnhDepthBokeh_Click" ToolTip="Estimates depth frame-by-frame (~105 MB VRAM) and softly blurs the background while keeping the foreground sharp." />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Grid Margin="0,0,0,4"><Button x:Name="EnhSam2ReframeBtn" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="EnhSam2Reframe_Click" ToolTip="Paint the main subject — SAM 2.1 smoothly tracks and pans a 9:16 vertical crop for Shorts/Reels/TikTok."><TextBlock Text="Smart 9:16 Vertical Auto-Reframe" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFramePanel" Visibility="Collapsed">
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhCleanButton" Tag="clean" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Clean grain &amp; noise</Button></Grid>
@@ -2819,6 +2924,32 @@
                                         <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue (Kandinsky 2.0)" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds lost detail right on your PC (~20–30s). Your original photo is never changed." />
                                     </StackPanel>
                                 </Border>
+                                <!-- EDIT PHOTO BY PROMPT (Local AI · OmniGen-v1) -->
+                                <Border Background="#181B20" BorderBrush="#4A3E24" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="EDIT PHOTO BY PROMPT (LOCAL AI)" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <Border Style="{StaticResource InfoBadge}" ToolTip="Powered by OmniGen-v1 (100% local, ~8 GB VRAM, 0 MB idle):&#x0a;Describe any edit in plain English — like 'remove harsh glare', 'warm golden sunset lighting', or 'clean up background clutter'.&#x0a;Opens right inside the Before / After compare slider so you can blend or save.">
+                                                <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBox x:Name="PicturePromptEditBox" Height="32" Padding="8,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="Remove harsh glare and balance lighting" ToolTip="Type what to change in plain English." />
+                                        <WrapPanel Margin="0,6,0,6">
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="Remove harsh glare and reflections" Content="Remove glare" Click="PicturePromptChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="Make the lighting warm golden sunset" Content="Warm sunset" Click="PicturePromptChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="Remove background clutter and distractions" Content="Clean bg" Click="PicturePromptChip_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,0,4" FontSize="10.5" Tag="Brighten dark shadows with natural daylight" Content="Fix shadows" Click="PicturePromptChip_Click" />
+                                        </WrapPanel>
+                                        <Grid Margin="0,0,0,2">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Stick to original photo" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                            <TextBlock x:Name="PicturePromptFidelityText" Grid.Column="1" Text="1.6 · Balanced" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PicturePromptFidelitySlider" Minimum="1.2" Maximum="2.4" Value="1.6" TickFrequency="0.1" IsSnapToTickEnabled="True" Style="{StaticResource StudioSlider}" ValueChanged="PicturePromptFidelity_Changed" Margin="0,0,0,8" ToolTip="Higher hugs the original photo closer; lower allows bolder edits." />
+                                        <Button x:Name="PicturePromptEditRunBtn" Style="{StaticResource GoldCtaButton}" Height="34" Content="Apply Prompt Edit (OmniGen)" Click="PicturePromptEditRun_Click" ToolTip="Edits this photo locally on your GPU (~20–30s) and shows Before / After compare." />
+                                    </StackPanel>
+                                </Border>
                                 <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Cleans up grainy or noisy low-light photos right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
@@ -3123,6 +3254,33 @@
                                                 <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" FontSize="10.5" Content="Setup (30s)…" Click="SamAudioSetup_Click" />
                                             </Grid>
                                         </Border>
+                                    </StackPanel>
+                                </Border>
+                                <!-- VOICE DUB & VOICE SWAP (Sound Mode parity · Qwen3-TTS) -->
+                                <Border Background="#181B20" BorderBrush="#4A3E24" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                            <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
+                                            <TextBlock Text="VOICE DUB &amp; VOICE SWAP (QWEN3-TTS)" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Keep original music &amp; sound effects" Foreground="{StaticResource TextBrush}" FontSize="11.5" VerticalAlignment="Center" />
+                                            <CheckBox x:Name="SoundDubKeepBgToggle" Grid.Column="1" IsChecked="True" Style="{StaticResource AiToggleSwitch}" Click="DubKeepBgToggle_Click" />
+                                        </Grid>
+                                        <Button x:Name="SoundAutoDubBtn" Style="{StaticResource GoldCtaButton}" Height="34" HorizontalAlignment="Stretch" Margin="0,0,0,8" Content="Auto-Dub to English (Original Voice)" Click="VoiceAutoDub_Click" />
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <Button x:Name="SoundVoiceRefPickBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" FontSize="11" Content="Choose Voice File…" Click="VoiceRefPick_Click" />
+                                            <TextBlock x:Name="SoundVoiceRefNameText" Grid.Column="1" Text="No voice file chosen" Foreground="{StaticResource DimTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Also translate speech to English" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                                            <CheckBox x:Name="SoundVoiceSwapTranslateToggle" Grid.Column="1" IsChecked="False" Style="{StaticResource AiToggleSwitch}" Click="VoiceSwapTranslateToggle_Click" />
+                                        </Grid>
+                                        <Button x:Name="SoundVoiceSwapBtn" Style="{StaticResource ToolRow}" BorderBrush="#4A3E24" Height="34" HorizontalAlignment="Stretch" Content="Swap Voice to Chosen File" Click="VoiceSwap_Click" />
+                                        <TextBlock x:Name="SoundVoiceDubStatusText" Text="" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                                     </StackPanel>
                                 </Border>
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">

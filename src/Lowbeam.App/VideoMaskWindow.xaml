@@ -19,8 +19,8 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock Text="Paint over the object or watermark to erase from this clip" FontSize="15" FontWeight="SemiBold" Foreground="#F3F4F6" />
-                <TextBlock Text="Lowbeam erases the painted object on GPU while keeping your original video and audio untouched." FontSize="12" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                <TextBlock x:Name="HeadingText" Text="Paint over the object or watermark to erase from this clip" FontSize="15" FontWeight="SemiBold" Foreground="#F3F4F6" />
+                <TextBlock x:Name="SubheadingText" Text="Lowbeam erases the painted object on GPU while keeping your original video and audio untouched." FontSize="12" Foreground="#9CA3AF" Margin="0,2,0,0" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="Brush" Foreground="#9CA3AF" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0" />
@@ -52,7 +52,7 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal">
                 <Button Content="Cancel" Height="34" Padding="14,0" Background="#1B1512" Foreground="#F2EAE1" BorderBrush="#30251F" BorderThickness="1" Cursor="Hand" Click="Cancel_Click" />
-                <Button Content="Erase From Clip" Height="34" Padding="18,0" Margin="8,0,0,0" Background="#E6BC6A" Foreground="#120E0C" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Click="Apply_Click" />
+                <Button x:Name="ApplyButton" Content="Erase From Clip" Height="34" Padding="18,0" Margin="8,0,0,0" Background="#E6BC6A" Foreground="#120E0C" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Click="Apply_Click" />
             </StackPanel>
         </Grid>
     </Grid>

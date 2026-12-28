@@ -41,6 +41,8 @@ try {
         "python\parakeet_asr.py", "python\whisper_bilingual.py", "python\gemini_transcribe.py", "python\qwen3_asr.py",
         "python\mossformer_rescue.py", "python\pmrf_faces.py", "python\fastdvdnet_denoise.py", "python\raw_decode.py",
         "python\restormer.py", "python\ddcolor.py", "python\sam2_track.py", "python\sam_audio_erase.py",
+        "python\_codeformer_arch.py", "python\codeformer_video.py", "python\sam2_fx.py", "python\matanyone_cutout.py",
+        "python\depth_bokeh.py", "python\voice_dub_swap.py", "python\photo_prompt_edit.py",
         "python\audio_separate.py", "python\birefnet_cutout.py", "python\lama_inpaint.py", "python\ced_tagger.py", "python\kandinsky_sr.py",
         "python\ocr_frame.py", "python\diarize_speakers.py", "Shaders\lb_whitebalance.glsl", "Shaders\lb_crisp_live.glsl"
     )) {

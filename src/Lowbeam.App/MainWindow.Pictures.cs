@@ -1185,6 +1185,8 @@ public partial class MainWindow
         int kandinskyCreativity = (int)Math.Round(PictureKandinskyCreativitySlider?.Value ?? 2);
         string kandinskyModelDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "KandinskySR");
         string kandinskyWeights = Path.Combine(kandinskyModelDir, "Kandinsky-ImageSR-2.0-x1-Q8_0.gguf");
+        string promptEditText = (PicturePromptEditBox?.Text ?? string.Empty).Trim();
+        double promptGuidance = Math.Round(PicturePromptFidelitySlider?.Value ?? 1.6, 1);
 
         (string label, string suffix, string scriptPath, string[] extraArgs) = tag switch
         {
@@ -1192,6 +1194,7 @@ public partial class MainWindow
             "upscale" when useFastPulse => ("Fast 4× Upscale (PULSE)", "upscaled 4x", LowbeamPaths.PulseUpscaleScript, ["--variant", "m"]),
             "upscale" => ("Make Bigger & Sharper", "upscaled", LowbeamPaths.SpandrelUpscaleScript, upscaleModel is not null ? ["--model", upscaleModel] : Array.Empty<string>()),
             "kandinsky" => ($"Kandinsky {kandinskyScale}× Rescue (C{kandinskyCreativity})", $"kandinsky {kandinskyScale}x", LowbeamPaths.KandinskySrScript, ["--scale", kandinskyScale.ToString(System.Globalization.CultureInfo.InvariantCulture), "--creativity", kandinskyCreativity.ToString(System.Globalization.CultureInfo.InvariantCulture), "--model-dir", kandinskyModelDir]),
+            "prompt_edit" => ("Edit Photo by Prompt (OmniGen)", "ai edit", LowbeamPaths.PhotoPromptEditScript, ["--prompt", promptEditText, "--img-guidance", promptGuidance.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), "--steps", "20"]),
             "erase" => ("Erase Object (LaMa)", "erased", LowbeamPaths.LamaInpaintScript, ["--mask", maskPath ?? ""]),
             "faces" => ("Fix Blurry Faces", "faces", LowbeamPaths.PmrfFacesScript, Array.Empty<string>()),
             "clean" => ("Clean Grain & Blur (Restormer)", "clean", LowbeamPaths.RestormerScript, ["--task", "Real_Denoising"]),
@@ -1203,6 +1206,11 @@ public partial class MainWindow
         if (!useRealEsrganFallback && !File.Exists(scriptPath))
         {
             ShowToast($"Missing script: {Path.GetFileName(scriptPath)}", null);
+            return;
+        }
+        if (tag == "prompt_edit" && EnhanceCopyService.FindOmniGenModelDir() is null)
+        {
+            ShowToast("OmniGen local photo editor weights are not installed in Components\\Models\\OmniGen.", null);
             return;
         }
         if (tag == "kandinsky" && !File.Exists(kandinskyWeights))
@@ -1293,15 +1301,29 @@ public partial class MainWindow
                     {
                         while (await p.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
                         {
-                            if (line.StartsWith("PROGRESS=", StringComparison.Ordinal))
+                            string? rest = null;
+                            if (line.StartsWith("PROGRESS=", StringComparison.Ordinal)) rest = line["PROGRESS=".Length..];
+                            else if (line.StartsWith("PROGRESS ", StringComparison.Ordinal)) rest = line["PROGRESS ".Length..];
+                            if (rest is not null)
                             {
-                                string rest = line["PROGRESS=".Length..];
                                 int bar = rest.IndexOf('|');
-                                string numPart = bar >= 0 ? rest[..bar] : rest;
-                                string detail = bar >= 0 ? rest[(bar + 1)..] : "Running on GPU…";
+                                string numPart = (bar >= 0 ? rest[..bar] : rest).Trim();
+                                string detail = bar >= 0 ? rest[(bar + 1)..].Trim() : "Running on GPU…";
                                 if (double.TryParse(numPart, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double pct))
                                 {
                                     ctx.ReportProgress(pct, detail);
+                                    _ = Dispatcher.BeginInvoke(() =>
+                                    {
+                                        if (PictureAiProgressBar is not null)
+                                        {
+                                            PictureAiProgressBar.IsIndeterminate = false;
+                                            PictureAiProgressBar.Value = Math.Clamp(pct, 0, 100);
+                                        }
+                                        if (PictureAiProgressText is not null)
+                                        {
+                                            PictureAiProgressText.Text = $"{Math.Round(pct):0}% · {detail}";
+                                        }
+                                    });
                                 }
                             }
                         }
@@ -1327,6 +1349,7 @@ public partial class MainWindow
                 _activeEnhancedLabel = tag switch
                 {
                     "kandinsky" => $"Kandinsky {kandinskyScale}× (C{kandinskyCreativity})",
+                    "prompt_edit" => "OmniGen Prompt Edit",
                     "faces" => "PMRF Faces",
                     "upscale" when useFastPulse => "PULSE 4×",
                     "upscale" => "NomosUni 2×",
@@ -1380,6 +1403,7 @@ public partial class MainWindow
             SetPictureAiButtonsEnabled(true);
             if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Collapsed;
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
+            try { if (File.Exists(outPath + ".part.png")) File.Delete(outPath + ".part.png"); } catch (IOException) { }
         }
     }
 
@@ -1400,7 +1424,7 @@ public partial class MainWindow
             for (int i = 0; i < count; i++)
             {
                 DependencyObject child = VisualTreeHelper.GetChild(root, i);
-                if (child is Button btn && btn != PictureAiCancelBtn && (btn.Tag is string || btn == PictureCopyTextBtn))
+                if (child is Button btn && btn != PictureAiCancelBtn && (btn.Tag is string || btn == PictureCopyTextBtn || btn == PicturePromptEditRunBtn))
                 {
                     btn.IsEnabled = enabled;
                 }
@@ -1467,5 +1491,41 @@ public partial class MainWindow
                 ? new SolidColorBrush(Color.FromRgb(0xF2, 0xB8, 0x9B))
                 : (Brush)FindResource("MutedTextBrush");
         }
+    }
+
+    private void PicturePromptChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string chip } && PicturePromptEditBox is not null)
+        {
+            PicturePromptEditBox.Text = chip;
+            PicturePromptEditBox.Focus();
+            PicturePromptEditBox.CaretIndex = chip.Length;
+        }
+    }
+
+    private void PicturePromptFidelity_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        double val = Math.Round(e.NewValue, 1);
+        if (PicturePromptFidelityText is not null)
+        {
+            string tag = val >= 2.0 ? "Strict" : (val >= 1.5 ? "Balanced" : "Creative");
+            PicturePromptFidelityText.Text = $"{val:0.0} · {tag}";
+        }
+    }
+
+    private async void PicturePromptEditRun_Click(object sender, RoutedEventArgs e)
+    {
+        if (_currentPicturePath is not { } path || _originalPictureBitmap is null)
+        {
+            ShowToast("Open a picture first.", null);
+            return;
+        }
+        string prompt = (PicturePromptEditBox?.Text ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            ShowToast("Type what you want to change in the photo first.", null);
+            return;
+        }
+        await RunPictureAiPythonToolAsync("prompt_edit", path, null);
     }
 }

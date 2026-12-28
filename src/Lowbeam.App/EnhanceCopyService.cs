@@ -31,6 +31,8 @@ internal static class EnhanceCopyService
         new("fast_sharper", "Quick Clean & Sharpen (SPAN-ldl)", "Ultra-fast 2× live-action cleaner & sharpener (SPAN-ldl + temporal denoise). Seconds, not minutes.", "quick sharp", "", "", "spandrel_upscale.py"),
         new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
         new("seedvr2", "Potato Video Rescue (SeedVR2 3B)", "ByteDance SeedVR2 3B diffusion restorer for rescuing blurry or compressed footage without ghosting (slow).", "seedvr2", "", "", "seedvr2_rescue.py"),
+        new("codeformer", "Fix blurry faces (CodeFormer)", "Refines blurry or splotchy faces across the video while keeping the real person's identity.", "faces fixed", "", "", "codeformer_video.py"),
+        new("depth_bokeh", "Cinematic Portrait Blur (Depth)", "Adds smooth DSLR background blur while keeping foreground subjects sharp.", "portrait blur", "", "", "depth_bokeh.py"),
         new("smoother", "Smoother motion", "Doubles the frames so pans and fast action flow (RIFE v4.26).", "smoother", "rife", "rife-ncnn-vulkan.exe"),
         new("denoise", "Clean grain (FastDVDnet)", "Removes heavy film grain & noise across 5 frames cleanly without ghosting.", "clean grain", "", "", "fastdvdnet_denoise.py"),
         // Sound: strips hiss, hum and room noise from the voices, keeps the picture as it is.
@@ -53,6 +55,8 @@ internal static class EnhanceCopyService
     internal static double ResembleMix { get; set; } = 0.45;
     internal static bool ResembleChainMossFormer { get; set; }
     internal static string StemEngine { get; set; } = "bandit_v2";
+    internal static double CodeFormerFidelity { get; set; } = 0.65;
+    internal static string DepthBokehStrength { get; set; } = "medium";
 
     // Single-flight deduplication with ref-counted cancellation so Live "Remove music & singing" and Subtitles
     // "Clean loud music first" share one GPU run; cancelling one caller never aborts another active waiter.
@@ -115,9 +119,40 @@ internal static class EnhanceCopyService
         string path = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Denoise", "fastdvdnet.pth");
         return File.Exists(path) ? path : null;
     }
+
+    internal static string? FindCodeFormerModel()
+    {
+        string path = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "EnhanceWeights", "codeformer.pth");
+        return File.Exists(path) ? path : null;
+    }
+
+    internal static string? FindDepthV2ModelDir()
+    {
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "DepthV2", "small");
+        return Directory.Exists(dir) && File.Exists(Path.Combine(dir, "config.json")) ? dir : null;
+    }
+
+    internal static string? FindMatAnyone2Dir()
+    {
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "MatAnyone2");
+        return Directory.Exists(Path.Combine(dir, "weights")) && Directory.Exists(Path.Combine(dir, "repo")) ? dir : null;
+    }
+
+    internal static string? FindQwenTtsModelDir()
+    {
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "Qwen3TTS", "0.6B-Base");
+        return Directory.Exists(dir) && File.Exists(Path.Combine(dir, "config.json")) ? dir : null;
+    }
+
+    internal static string? FindOmniGenModelDir()
+    {
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "OmniGen");
+        return Directory.Exists(dir) && File.Exists(Path.Combine(dir, "model_index.json")) ? dir : null;
+    }
+
     private static string VenvPythonFor(EnhanceTool tool)
     {
-        if (tool.Id is "fast_sharper" or "sharper" or "smoother" or "denoise" or "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
+        if (tool.Id is "fast_sharper" or "sharper" or "codeformer" or "depth_bokeh" or "smoother" or "denoise" or "clean" or "deblur" or "faces" or "colour" or "cutout" && File.Exists(LowbeamPaths.VisionPython))
         {
             return LowbeamPaths.VisionPython;
         }
@@ -272,6 +307,22 @@ internal static class EnhanceCopyService
                 : null;
         }
 
+        if (tool.Id == "codeformer")
+        {
+            return FindCodeFormerModel() is not null &&
+                   File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.CodeFormerVideoScript)
+                ? LowbeamPaths.PythonScriptsDir
+                : null;
+        }
+
+        if (tool.Id == "depth_bokeh")
+        {
+            return FindDepthV2ModelDir() is not null &&
+                   File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.DepthBokehScript)
+                ? LowbeamPaths.PythonScriptsDir
+                : null;
+        }
+
         if (tool.Script is not null)
         {
             string scriptPath = tool.Id switch
@@ -371,7 +422,7 @@ internal static class EnhanceCopyService
             return await CreateSeedVr2Async(tool, media, startSeconds, seconds, status, cancellation);
         }
 
-        if (tool.Script is not null && tool.Id is not ("denoise" or "fast_sharper"))
+        if (tool.Script is not null && tool.Id is not ("denoise" or "fast_sharper" or "codeformer" or "depth_bokeh"))
         {
             return await CreateStillAsync(tool, media, startSeconds, ffmpeg, status, cancellation);
         }
@@ -458,6 +509,32 @@ internal static class EnhanceCopyService
                             "--start", ss, "--seconds", len,
                             "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath,
                             "--model", denoiseModel, "--sigma", "22"
+                        ];
+                    }
+                    else if (tool.Id == "codeformer" && FindCodeFormerModel() is not null &&
+                        File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.CodeFormerVideoScript))
+                    {
+                        pipeScript = LowbeamPaths.CodeFormerVideoScript;
+                        pipeArgs =
+                        [
+                            pipeScript,
+                            "--input", media, "--output", target,
+                            "--start", ss, "--seconds", len,
+                            "--fidelity", Math.Clamp(CodeFormerFidelity, 0.25, 0.90).ToString("0.00", CultureInfo.InvariantCulture)
+                        ];
+                    }
+                    else if (tool.Id == "depth_bokeh" && FindDepthV2ModelDir() is { } depthDir &&
+                        File.Exists(LowbeamPaths.VisionPython) && File.Exists(LowbeamPaths.DepthBokehScript))
+                    {
+                        pipeScript = LowbeamPaths.DepthBokehScript;
+                        pipeArgs =
+                        [
+                            pipeScript,
+                            "--video-in", media, "--video-out", target,
+                            "--start", ss, "--seconds", len,
+                            "--strength", string.IsNullOrWhiteSpace(DepthBokehStrength) ? "medium" : DepthBokehStrength,
+                            "--model-dir", depthDir,
+                            "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath
                         ];
                     }
 
@@ -1363,17 +1440,31 @@ internal static class EnhanceCopyService
         {
             ReadOnlySpan<char> rest = span["PROGRESS=".Length..];
             int bar = rest.IndexOf('|');
-            ReadOnlySpan<char> num = bar >= 0 ? rest[..bar].Trim() : rest.Trim();
             if (bar >= 0)
             {
                 string d = rest[(bar + 1)..].Trim().ToString();
                 if (!string.IsNullOrEmpty(d)) detail = d;
+                return double.TryParse(rest[..bar].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
             }
-            return double.TryParse(num, NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+            int stageIdx = rest.IndexOf("STAGE=", StringComparison.Ordinal);
+            if (stageIdx >= 0)
+            {
+                string d = rest[(stageIdx + "STAGE=".Length)..].Trim().ToString();
+                if (!string.IsNullOrEmpty(d)) detail = d;
+                return double.TryParse(rest[..stageIdx].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+            }
+            return double.TryParse(rest.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
         }
         if (span.StartsWith("PROGRESS ", StringComparison.Ordinal))
         {
             ReadOnlySpan<char> rest = span["PROGRESS ".Length..].Trim();
+            int bar = rest.IndexOf('|');
+            if (bar >= 0)
+            {
+                string d = rest[(bar + 1)..].Trim().ToString();
+                if (!string.IsNullOrEmpty(d)) detail = d;
+                return double.TryParse(rest[..bar].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
+            }
             return double.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out pct);
         }
         return false;
@@ -1803,7 +1894,344 @@ internal static class EnhanceCopyService
     }
 
     internal static readonly string[] CanonicalPipelineOrder =
-        ["stabilize", "denoise", "darkir", "fast_sharper", "sharper", "seedvr2", "smoother", "voices", "lavasr", "mossformer"];
+        ["stabilize", "denoise", "darkir", "fast_sharper", "sharper", "seedvr2", "codeformer", "depth_bokeh", "smoother", "voices", "lavasr", "mossformer"];
+
+    internal const string HdrToSdrFilter =
+        "zscale=pin=bt2020:min=bt2020nc:tin=smpte2084:p=bt709:m=bt709:t=linear:npl=100,format=gbrpf32le,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p";
+
+    internal static async Task<string> ExportHdrToSdrAsync(
+        string media, double totalSeconds, FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
+    {
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            "HDR → SDR Tone-Map",
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string dir = Path.GetDirectoryName(media)!;
+                string stem = Path.GetFileNameWithoutExtension(media);
+                string target = Path.Combine(dir, $"{stem} (SDR tone-mapped).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{stem} (SDR tone-mapped {n}).mp4");
+                }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+                try
+                {
+                    double dur = totalSeconds > 0.5 ? totalSeconds : 60;
+                    string vf = HdrToSdrFilter + ",scale=trunc(iw/2)*2:trunc(ih/2)*2";
+                    status("Tone-mapping HDR video to natural SDR colors…");
+                    string[] nvencArgs =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                        "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                        "-vf", vf,
+                        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "17", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    ];
+                    int rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, nvencArgs, dur, "Tone-mapping HDR → SDR (NVENC)…", jobToken);
+                    if (rc != 0 && !jobToken.IsCancellationRequested)
+                    {
+                        TryDelete(temp);
+                        string[] cpuArgs =
+                        [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-i", media, "-map", "0:v:0", "-map", "0:a:0?",
+                            "-vf", vf,
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                        ];
+                        rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpeg.FfmpegPath, cpuArgs, dur, "Tone-mapping HDR → SDR (CPU)…", jobToken);
+                    }
+                    if (rc != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("HDR → SDR tone-map export failed or was empty.");
+                    }
+                    File.Move(temp, target, overwrite: false);
+                    ctx.ReportProgress(100, "Done");
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(temp);
+                }
+            },
+            cancellation,
+            p => p);
+    }
+
+    internal static async Task<string> RunSam2FxAsync(
+        string media, string maskPng, string mode, int strength,
+        double startSeconds, double durationSeconds, Action<string> status, CancellationToken cancellation)
+    {
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.Sam2FxScript))
+        {
+            throw new InvalidOperationException("SAM 2.1 FX runtime is not installed in .venv-vision.");
+        }
+        string suffix = mode switch
+        {
+            "pixelate" => "pixelated",
+            "reframe" => "vertical 9x16",
+            _ => "blurred"
+        };
+        string label = mode switch
+        {
+            "pixelate" => "Pixelate Moving Object (SAM 2.1)",
+            "reframe" => "Smart 9:16 Vertical Auto-Reframe",
+            _ => "Blur Moving Face / Object (SAM 2.1)"
+        };
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string dir = Path.GetDirectoryName(media)!;
+                string stem = Path.GetFileNameWithoutExtension(media);
+                string target = Path.Combine(dir, $"{stem} ({suffix}).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{stem} ({suffix} {n}).mp4");
+                }
+                double clipSec = Math.Clamp(durationSeconds, 1, 120);
+                if (durationSeconds > 120)
+                {
+                    status($"{label} processes up to 2 minutes per clip — using the first 2m.");
+                }
+                List<string> args =
+                [
+                    LowbeamPaths.Sam2FxScript,
+                    "--input", media,
+                    "--mask", maskPng,
+                    "--output", target,
+                    "--mode", mode,
+                    "--strength", Math.Clamp(strength, 8, 64).ToString(CultureInfo.InvariantCulture),
+                    "--start", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
+                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                ];
+                ctx.ReportProgress(5, $"{label}…");
+                status($"{label}: tracking subject on GPU…");
+                try
+                {
+                    await RunStreamingAsync(
+                        LowbeamPaths.VisionPython,
+                        LowbeamPaths.PythonScriptsDir,
+                        jobToken,
+                        line => ReportDirectPipeProgress(ctx, status, label, line),
+                        ctx,
+                        args.ToArray());
+                    if (!File.Exists(target) || new FileInfo(target).Length < 1024)
+                    {
+                        throw new InvalidDataException($"{label} produced no output video.");
+                    }
+                    ctx.ReportProgress(100, "Done");
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(target + ".part.mp4");
+                }
+            },
+            cancellation,
+            p => p);
+    }
+
+    internal static async Task<string> RunMatAnyoneCutoutAsync(
+        string media, string maskPng, string bgMode,
+        double startSeconds, double durationSeconds, Action<string> status, CancellationToken cancellation)
+    {
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.MatAnyoneCutoutScript) || FindMatAnyone2Dir() is null)
+        {
+            throw new InvalidOperationException("MatAnyone 2 cutout model is not installed in .venv-vision.");
+        }
+        bool isAlpha = string.Equals(bgMode, "alpha", StringComparison.OrdinalIgnoreCase);
+        string ext = isAlpha ? ".webm" : ".mp4";
+        string suffix = bgMode switch
+        {
+            "blur" => "blurred bg",
+            "alpha" => "transparent cutout",
+            _ => "green screen"
+        };
+        string label = $"MatAnyone 2 Cutout ({suffix})";
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                string dir = Path.GetDirectoryName(media)!;
+                string stem = Path.GetFileNameWithoutExtension(media);
+                string target = Path.Combine(dir, $"{stem} ({suffix}){ext}");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{stem} ({suffix} {n}){ext}");
+                }
+                double clipSec = Math.Clamp(durationSeconds, 1, 60);
+                if (durationSeconds > 60)
+                {
+                    status("MatAnyone 2 cutout processes up to 60 seconds per clip — using the first 60s.");
+                }
+                List<string> args =
+                [
+                    LowbeamPaths.MatAnyoneCutoutScript,
+                    "--input", media,
+                    "--mask", maskPng,
+                    "--output", target,
+                    "--bg-mode", bgMode,
+                    "--start", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
+                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                ];
+                ctx.ReportProgress(5, "Starting hair-accurate cutout (MatAnyone 2)…");
+                status("Running hair-accurate person cutout (MatAnyone 2)…");
+                try
+                {
+                    await RunStreamingAsync(
+                        LowbeamPaths.VisionPython,
+                        LowbeamPaths.PythonScriptsDir,
+                        jobToken,
+                        line => ReportDirectPipeProgress(ctx, status, "MatAnyone 2 Cutout", line),
+                        ctx,
+                        args.ToArray());
+                    if (!File.Exists(target) || new FileInfo(target).Length < 1024)
+                    {
+                        throw new InvalidDataException("MatAnyone 2 cutout produced no output video.");
+                    }
+                    ctx.ReportProgress(100, "Done");
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(target + ".part.mp4");
+                    TryDelete(target + ".part.webm");
+                }
+            },
+            cancellation,
+            p => p);
+    }
+
+    internal static async Task<string> RunVoiceDubOrSwapAsync(
+        string media,
+        string srtPath,
+        string? uploadedVoiceRefPath,
+        string targetLanguage,
+        bool keepOriginalBackgroundFx,
+        double startSeconds,
+        double durationSeconds,
+        double fullMediaSeconds,
+        Action<string> status,
+        CancellationToken cancellation)
+    {
+        if (!File.Exists(LowbeamPaths.QwenPython) || !File.Exists(LowbeamPaths.VoiceDubSwapScript) || FindQwenTtsModelDir() is null)
+        {
+            throw new InvalidOperationException("Qwen3-TTS voice cloner is not installed in .venv-qwen.");
+        }
+        if (string.IsNullOrWhiteSpace(srtPath) || !File.Exists(srtPath))
+        {
+            throw new InvalidOperationException("Subtitles are required before dubbing or swapping voices.");
+        }
+
+        // Step 1 (OUTSIDE the Qwen3-TTS GPU slot so single-GPU queue never deadlocks):
+        // Separate clean vocal stem + background music/FX via Bandit v2 when needed.
+        string? autoRefStem = null;
+        string? bgAudioPath = null;
+        bool needSplit = keepOriginalBackgroundFx || string.IsNullOrWhiteSpace(uploadedVoiceRefPath);
+        if (needSplit && fullMediaSeconds >= 1 && fullMediaSeconds <= SubtitleVoiceMaxSeconds)
+        {
+            status("Separating speech from background music & effects (Bandit v2)…");
+            string cacheFolder = MusicOffCacheFolder(media, "bandit_v2");
+            string? voiceStem = MusicOffCachedVoice(media, "bandit_v2")
+                ?? await SeparateVoiceForSubtitlesAsync(media, fullMediaSeconds, cacheFolder, cancellation, forAsr: false, engine: "bandit_v2").ConfigureAwait(false);
+            string musicStem = MusicOffMusicPath(media, "bandit_v2");
+            if (!string.IsNullOrWhiteSpace(voiceStem) && File.Exists(voiceStem))
+            {
+                autoRefStem = voiceStem;
+            }
+            if (keepOriginalBackgroundFx && File.Exists(musicStem) && new FileInfo(musicStem).Length > 4096)
+            {
+                bgAudioPath = musicStem;
+            }
+        }
+
+        bool isCustomSwap = !string.IsNullOrWhiteSpace(uploadedVoiceRefPath) && File.Exists(uploadedVoiceRefPath);
+        string lang = string.IsNullOrWhiteSpace(targetLanguage) ? "English" : targetLanguage;
+        string label = isCustomSwap
+            ? $"Swap Voice ({Path.GetFileNameWithoutExtension(uploadedVoiceRefPath)})"
+            : $"Auto-Dub to {lang} (Original Voice)";
+        string suffix = isCustomSwap
+            ? $"voice swapped {Path.GetFileNameWithoutExtension(uploadedVoiceRefPath)}"
+            : $"dubbed {lang}";
+
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                bool audioOnly = MediaRegistry.IsAudio(media);
+                string ext = audioOnly ? ".wav" : ".mp4";
+                string dir = Path.GetDirectoryName(media)!;
+                string stem = Path.GetFileNameWithoutExtension(media);
+                string target = Path.Combine(dir, $"{stem} ({suffix}){ext}");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{stem} ({suffix} {n}){ext}");
+                }
+
+                List<string> args =
+                [
+                    LowbeamPaths.VoiceDubSwapScript,
+                    "--input", media,
+                    "--srt", srtPath,
+                    "--output", target,
+                    "--language", lang
+                ];
+                if (isCustomSwap)
+                {
+                    args.AddRange(["--voice-ref", uploadedVoiceRefPath!]);
+                }
+                else if (!string.IsNullOrWhiteSpace(autoRefStem))
+                {
+                    args.AddRange(["--auto-ref-from", autoRefStem]);
+                }
+                if (!string.IsNullOrWhiteSpace(bgAudioPath))
+                {
+                    args.AddRange(["--bg-audio", bgAudioPath]);
+                }
+                if (startSeconds > 0.01)
+                {
+                    args.AddRange(["--start", startSeconds.ToString("0.###", CultureInfo.InvariantCulture)]);
+                }
+                if (durationSeconds > 0.5)
+                {
+                    double capped = Math.Clamp(durationSeconds, 1, MaxAudioSeconds);
+                    args.AddRange(["--duration", capped.ToString("0.###", CultureInfo.InvariantCulture)]);
+                }
+
+                ctx.ReportProgress(8, $"{label} (Qwen3-TTS)…");
+                status($"{label}: cloning & synthesizing speech locally…");
+                try
+                {
+                    await RunStreamingAsync(
+                        LowbeamPaths.QwenPython,
+                        LowbeamPaths.PythonScriptsDir,
+                        jobToken,
+                        line => ReportDirectPipeProgress(ctx, status, label, line),
+                        ctx,
+                        args.ToArray());
+                    if (!File.Exists(target) || new FileInfo(target).Length < 1024)
+                    {
+                        throw new InvalidDataException($"{label} produced no output file.");
+                    }
+                    ctx.ReportProgress(100, "Done");
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(target + ".part.mp4");
+                    TryDelete(target + ".part.wav");
+                }
+            },
+            cancellation,
+            p => p);
+    }
 
     internal static List<string> OrderPipelineTools(IEnumerable<string> selectedToolIds)
     {

@@ -282,6 +282,69 @@ public partial class MainWindow
         }
     }
 
+    private CancellationTokenSource? _hdrExportCts;
+
+    private async void WatchHdrToSdr_Click(object sender, RoutedEventArgs e)
+    {
+        if (_hdrExportCts is not null)
+        {
+            _hdrExportCts.Cancel();
+            ActionStatusText.Text = "Cancelling HDR → SDR tone-map…";
+            return;
+        }
+        if (_ownedMediaPath is not { } media || !File.Exists(media) || MediaRegistry.IsAudio(media))
+        {
+            ShowToast("Open a video first.", null);
+            return;
+        }
+        if (GpuJobCoordinator.Shared.IsBusy)
+        {
+            ShowToast("Another GPU job is already running. Wait for it or cancel it first.", null);
+            return;
+        }
+
+        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+        if (!ffmpeg.Ready)
+        {
+            ShowToast("FFmpeg is not ready on this PC.", null);
+            return;
+        }
+
+        long rawDurMs = _engine?.Read()?.LengthMilliseconds ?? 0;
+        long durMs = rawDurMs > 0 ? rawDurMs : (long)Math.Max(0, TimelineSlider.Maximum);
+        double totalSec = Math.Max(1.0, durMs / 1000.0);
+        using CancellationTokenSource cts = new();
+        _hdrExportCts = cts;
+        WatchHdrToSdrBtn.Content = "Cancel HDR → SDR";
+        ActionStatusText.Text = "Tone-mapping washed-out HDR video to SDR…";
+        try
+        {
+            string outPath = await EnhanceCopyService.ExportHdrToSdrAsync(
+                media,
+                totalSec,
+                ffmpeg,
+                msg => Dispatcher.BeginInvoke(() => ActionStatusText.Text = msg),
+                cts.Token);
+            RememberCopy(outPath, "HDR → SDR tone-mapped");
+            RefreshRecentCopies();
+            ActionStatusText.Text = $"Saved {Path.GetFileName(outPath)}";
+            ShowToast($"Saved SDR tone-mapped copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (OperationCanceledException)
+        {
+            ActionStatusText.Text = "HDR → SDR export cancelled.";
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"HDR → SDR export failed: {ex.Message}", null);
+        }
+        finally
+        {
+            _hdrExportCts = null;
+            WatchHdrToSdrBtn.Content = "Fix Washed-Out HDR (SDR Export)";
+        }
+    }
+
     private void UpdateRtxSettingsRows()
     {
         RtxConfigurationText.Text = _rtxOn ? "REQUESTED" : "OFF";
