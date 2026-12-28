@@ -52,6 +52,7 @@ public partial class MainWindow
             return;
         }
 
+        _pictureAiCts?.Cancel();
         _engine?.Pause();
         _currentPicturePath = Path.GetFullPath(imagePath);
         _currentEnhancedPicturePath = null;
@@ -1233,10 +1234,22 @@ public partial class MainWindow
         }
 
         string tempIn = Path.Combine(Path.GetTempPath(), $"lowbeam_pic_in_{Guid.NewGuid():N}.png");
-        if (_pictureAiCts is not null || GpuJobCoordinator.Shared.IsBusy)
+        string? busyReason = null;
+        if (_pictureAiCts is not null || !TryBeginGpuWorkflow(label, out busyReason))
         {
-            ShowToast("Another GPU job is already running. One graphics-card job at a time.", null);
+            ShowToast(busyReason ?? "Another GPU job is already running. One graphics-card job at a time.", null);
             return;
+        }
+        // Close Erase brush canvas cleanly if user launches another AI tool (like OmniGen Prompt Edit).
+        if (tag != "erase")
+        {
+            _eraseStrokeHistory.Clear();
+            if (EraseMaskCanvas is not null)
+            {
+                EraseMaskCanvas.Children.Clear();
+                EraseMaskCanvas.Visibility = Visibility.Collapsed;
+            }
+            if (EraseToolbar is not null) EraseToolbar.Visibility = Visibility.Collapsed;
         }
         using CancellationTokenSource picCts = new();
         _pictureAiCts = picCts;
@@ -1342,9 +1355,13 @@ public partial class MainWindow
                 picCts.Token,
                 p => p);
 
-            _currentEnhancedPicturePath = outPath;
-            _enhancedPictureBitmap = LoadBitmapWithFfmpegFallback(outPath, maxWidth: 0);
-            if (_enhancedPictureBitmap is not null && _originalPictureBitmap is not null)
+            bool stillSamePhoto = string.Equals(_currentPicturePath, Path.GetFullPath(inputPath), StringComparison.OrdinalIgnoreCase);
+            if (stillSamePhoto)
+            {
+                _currentEnhancedPicturePath = outPath;
+                _enhancedPictureBitmap = LoadBitmapWithFfmpegFallback(outPath, maxWidth: 0);
+            }
+            if (stillSamePhoto && _enhancedPictureBitmap is not null && _originalPictureBitmap is not null)
             {
                 _activeEnhancedLabel = tag switch
                 {
@@ -1400,6 +1417,7 @@ public partial class MainWindow
         finally
         {
             _pictureAiCts = null;
+            EndGpuWorkflow(label);
             SetPictureAiButtonsEnabled(true);
             if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Collapsed;
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
@@ -1436,6 +1454,11 @@ public partial class MainWindow
         }
         ToggleTree(PictureRestoreTabContent);
         ToggleTree(PictureEditTabContent);
+        if (PicturePrevBtn is not null) PicturePrevBtn.IsEnabled = enabled && _pictureSequence.Count > 1;
+        if (PictureNextBtn is not null) PictureNextBtn.IsEnabled = enabled && _pictureSequence.Count > 1;
+        if (PicturesFilmstrip is not null) PicturesFilmstrip.IsEnabled = enabled;
+        if (PictureCommitRestoreBtn is not null) PictureCommitRestoreBtn.IsEnabled = enabled;
+        if (enabled) RefreshPictureNavButtons();
     }
 
     private void RefreshPictureFilmstripAfterOutput(string currentPath, string createdPath)

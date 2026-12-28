@@ -59,7 +59,8 @@ public partial class MainWindow
 
     private string FormatScopeSummary(EnhanceScopeMode scope)
     {
-        double totalSec = Math.Max(0.0, TimelineSlider?.Maximum ?? 0) / 1000.0;
+        long rawMs = _engine?.Read()?.LengthMilliseconds ?? 0;
+        double totalSec = (rawMs > 0 ? rawMs : Math.Max(0.0, TimelineSlider?.Maximum ?? 0)) / 1000.0;
         bool hasMarkers = _clipIn is not null || _clipOut is not null;
         if (scope == EnhanceScopeMode.MarkedRange && hasMarkers)
         {
@@ -70,7 +71,7 @@ public partial class MainWindow
         }
         if (scope == EnhanceScopeMode.WholeVideo)
         {
-            return totalSec > 0
+            return totalSec >= 1.0
                 ? (totalSec > EnhanceCopyService.MaxVideoSeconds
                     ? $"Whole video ({ClipTime((long)(totalSec * 1000.0))}) — first {EnhanceCopyService.MaxVideoSeconds / 60:0} min only"
                     : $"Whole video ({ClipTime((long)(totalSec * 1000.0))})")
@@ -264,7 +265,8 @@ public partial class MainWindow
             EnhDenoiseCheck?.IsChecked == true ||
             EnhDarkIrCheck?.IsChecked == true ||
             EnhFastSharperCheck?.IsChecked == true ||
-            EnhSharperCheck?.IsChecked == true;
+            EnhSharperCheck?.IsChecked == true ||
+            EnhCodeFormerCheck?.IsChecked == true;
         if (EnhPreviewFrameBtn is not null)
         {
             EnhPreviewFrameBtn.IsEnabled = _enhCancellation is null && hasFastPreviewTool;
@@ -302,14 +304,15 @@ public partial class MainWindow
 
     private async void EnhPreviewFrame_Click(object sender, RoutedEventArgs e)
     {
-        if (_enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running.";
-            return;
-        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        string? prevBusy = null;
+        if (_enhCancellation is not null || !TryBeginGpuWorkflow("Preview 1 Frame", out prevBusy))
+        {
+            EnhStatus.Text = prevBusy ?? "Another GPU job is already running.";
             return;
         }
 
@@ -360,6 +363,7 @@ public partial class MainWindow
         finally
         {
             _enhCancellation = null;
+            EndGpuWorkflow("Preview 1 Frame");
             EnhProgress.Visibility = Visibility.Collapsed;
             ResetEnhButtons();
             if (!string.IsNullOrWhiteSpace(previewDir) && Directory.Exists(previewDir))
@@ -410,13 +414,6 @@ public partial class MainWindow
             ActionStatusText.Text = "Play a video first.";
             return;
         }
-        if (GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
-            ActionStatusText.Text = EnhStatus.Text;
-            return;
-        }
-
         bool useCloud = CloudGpuService.IsCloudEnabledAndReady() && selected.Any(id => id is "sharper" or "smoother" or "darkir");
         foreach (string id in selected)
         {
@@ -438,6 +435,12 @@ public partial class MainWindow
                     return;
                 }
             }
+        }
+        if (!TryBeginGpuWorkflow("Studio AI Pipeline", out string? busyReason))
+        {
+            EnhStatus.Text = busyReason!;
+            ActionStatusText.Text = EnhStatus.Text;
+            return;
         }
 
         (double start, double durationSec) = ResolveScopeRange(_videoEnhanceScope);
@@ -473,7 +476,10 @@ public partial class MainWindow
             _enhStackResult = result;
             RememberCopy(result, selected.Count == 1 ? selected[0] : $"{selected.Count}× Tandem AI");
             EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";
-            OfferWatchCompare(result, isWholeVideo);
+            if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(result, isWholeVideo);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -489,9 +495,9 @@ public partial class MainWindow
         finally
         {
             _enhCancellation = null;
+            EndGpuWorkflow("Studio AI Pipeline");
             EnhProgress.Visibility = Visibility.Collapsed;
             ResetEnhButtons();
-            foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks) cb.IsEnabled = true;
             UpdateEnhStackButtonUi();
         }
     }
@@ -587,7 +593,21 @@ public partial class MainWindow
         }
         foreach (System.Windows.Controls.CheckBox cb in EnhStackChecks)
         {
-            cb.IsEnabled = true;
+            if (cb is null) continue;
+            string? tag = cb.Tag as string;
+            if (tag == "darkir")
+            {
+                cb.IsEnabled = true;
+                continue;
+            }
+            EnhanceTool? stackTool = tag is not null ? EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == tag) : null;
+            string? missing = stackTool is not null ? EnhanceCopyService.WhyNot(stackTool) : null;
+            cb.IsEnabled = missing is null;
+            if (missing is not null)
+            {
+                cb.IsChecked = false;
+                cb.ToolTip = missing;
+            }
         }
         UpdateEnhStackButtonUi();
     }
@@ -632,6 +652,11 @@ public partial class MainWindow
             EnhStatus.Text = missing; _musicOffAuto = false; ActionStatusText.Text = missing;
             return;
         }
+        if (!TryBeginGpuWorkflow(tool.Label, out string? busyReason))
+        {
+            EnhStatus.Text = busyReason!; _musicOffAuto = false; ActionStatusText.Text = busyReason!;
+            return;
+        }
 
         bool isAudioTool = tool.Id is "voices" or "lavasr" or "resemble" or "mossformer" or "stems";
         (double start, double durationSec) = ResolveScopeRange(isAudioTool ? _audioEnhanceScope : _videoEnhanceScope);
@@ -665,19 +690,16 @@ public partial class MainWindow
         EnhStatus.Text = "Starting…";
         if (AudioEnhStatus is not null && isAudioTool) AudioEnhStatus.Text = "Starting…";
 
-        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
-        if (!ffmpeg.Ready)
-        {
-            EnhStatus.Text = "The video tools (ffmpeg) are not set up on this PC yet."; _musicOffAuto = false; ActionStatusText.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
-            _enhCancellation = null; _enhActiveTool = null;
-            EnhProgress.Visibility = Visibility.Collapsed;
-            if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
-            ResetEnhButtons();
-            return;
-        }
         string? readyButtonLabel = null;
         try
         {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                EnhStatus.Text = "The video tools (ffmpeg) are not set up on this PC yet."; _musicOffAuto = false; ActionStatusText.Text = "The video tools (ffmpeg) are not set up on this PC yet.";
+                _enhActiveTool = null;
+                return;
+            }
             // Run on a worker thread so folder cleanup and process waits never freeze the window.
             string result = await Task.Run(() => EnhanceCopyService.CreateAsync(
                 tool, media, start, durationSec, ffmpeg,
@@ -719,6 +741,7 @@ public partial class MainWindow
         finally
         {
             _enhCancellation = null;
+            EndGpuWorkflow(tool.Label);
             EnhProgress.Visibility = Visibility.Collapsed;
             if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
             ResetEnhButtons();
@@ -751,9 +774,10 @@ public partial class MainWindow
             EnhStatus.Text = "Play a video first.";
             return;
         }
-        if (_enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
+        string? ppBusy = null;
+        if (_enhCancellation is not null || !TryBeginGpuWorkflow("ProPainter Erase", out ppBusy))
         {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
+            EnhStatus.Text = ppBusy ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
 
@@ -765,6 +789,7 @@ public partial class MainWindow
             if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.ProPainterScript) ||
                 (!File.Exists(compProPainter) && !File.Exists(legacyProPainter)))
             {
+                EndGpuWorkflow("ProPainter Erase");
                 string msg = "ProPainter local erasure weights/environment are not installed on this PC (enable Cloud GPU in Settings or install tools/propainter).";
                 EnhStatus.Text = msg;
                 ShowToast(msg, null);
@@ -775,6 +800,7 @@ public partial class MainWindow
         FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
         if (!ffmpeg.Ready)
         {
+            EndGpuWorkflow("ProPainter Erase");
             EnhStatus.Text = "FFmpeg is not ready on this PC.";
             return;
         }
@@ -960,6 +986,7 @@ public partial class MainWindow
         finally
         {
             _propainterCts = null;
+            EndGpuWorkflow("ProPainter Erase");
             EnhProPainterButton.IsEnabled = true;
             EnhProgress.Visibility = Visibility.Collapsed;
             try { if (File.Exists(framePath)) File.Delete(framePath); } catch (IOException) { }
@@ -1054,14 +1081,21 @@ public partial class MainWindow
             EnhStatus.Text = "Cancelling tracking blur…";
             return;
         }
-        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
-            return;
-        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.Sam2FxScript) || EnhanceCopyService.FindSam2ModelDir() is null)
+        {
+            EnhStatus.Text = "SAM 2.1 tracking model is not installed in Components\\Models\\SAM2.";
+            ShowToast(EnhStatus.Text, null);
+            return;
+        }
+        string? busyReason = null;
+        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || !TryBeginGpuWorkflow("SAM 2.1 Blur / Pixelate", out busyReason))
+        {
+            EnhStatus.Text = busyReason ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
         _studioFxPreparing = true;
@@ -1073,6 +1107,7 @@ public partial class MainWindow
             if (!ffmpeg.Ready) { EnhStatus.Text = "FFmpeg is not ready on this PC."; return; }
 
             var (startSec, durSec) = ResolveScopeRange(_videoEnhanceScope);
+            bool isWhole = _videoEnhanceScope == EnhanceScopeMode.WholeVideo;
             string mode = (EnhSam2BlurModeCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "blur";
             int strength = (int)Math.Round(EnhSam2BlurStrengthSlider?.Value ?? 28);
             maskPath = await GrabFrameAndPaintMaskAsync(
@@ -1089,6 +1124,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             EnhSam2BlurBtn.Content = "Cancel Blur / Pixelate";
             EnhProgress.IsIndeterminate = true;
+            EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             string outPath = await EnhanceCopyService.RunSam2FxAsync(
                 media, maskPath, mode, strength, startSec, durSec,
@@ -1096,6 +1132,10 @@ public partial class MainWindow
                 cts.Token);
             RememberCopy(outPath, mode == "pixelate" ? "Pixelated object (SAM 2.1)" : "Blurred object (SAM 2.1)");
             RefreshRecentCopies();
+            if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(outPath, isWhole);
+            }
             EnhStatus.Text = $"Ready: {Path.GetFileName(outPath)}. Original untouched.";
             ShowToast($"Saved: {Path.GetFileName(outPath)}", outPath);
         }
@@ -1106,6 +1146,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             _studioFxCts = null;
             _studioFxActiveId = null;
+            EndGpuWorkflow("SAM 2.1 Blur / Pixelate");
             EnhSam2BlurBtn.Content = "Paint & Blur / Pixelate Object";
             SetStudioFxButtonsState(null);
             EnhProgress.Visibility = Visibility.Collapsed;
@@ -1121,14 +1162,22 @@ public partial class MainWindow
             EnhStatus.Text = "Cancelling person cutout…";
             return;
         }
-        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
-            return;
-        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.MatAnyoneCutoutScript) ||
+            EnhanceCopyService.FindMatAnyone2Dir() is null || EnhanceCopyService.FindSam2ModelDir() is null)
+        {
+            EnhStatus.Text = "MatAnyone 2 or SAM 2.1 weights are not installed in Components\\Models.";
+            ShowToast(EnhStatus.Text, null);
+            return;
+        }
+        string? busyReason = null;
+        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || !TryBeginGpuWorkflow("MatAnyone 2 Cutout", out busyReason))
+        {
+            EnhStatus.Text = busyReason ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
         _studioFxPreparing = true;
@@ -1140,6 +1189,7 @@ public partial class MainWindow
             if (!ffmpeg.Ready) { EnhStatus.Text = "FFmpeg is not ready on this PC."; return; }
 
             var (startSec, durSec) = ResolveScopeRange(_videoEnhanceScope);
+            bool isWhole = _videoEnhanceScope == EnhanceScopeMode.WholeVideo;
             string bgMode = (EnhMatAnyoneBgCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "green";
             maskPath = await GrabFrameAndPaintMaskAsync(
                 media, startSec, ffmpeg,
@@ -1155,6 +1205,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             EnhMatAnyoneBtn.Content = "Cancel Cutout";
             EnhProgress.IsIndeterminate = true;
+            EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             string outPath = await EnhanceCopyService.RunMatAnyoneCutoutAsync(
                 media, maskPath, bgMode, startSec, durSec,
@@ -1162,6 +1213,10 @@ public partial class MainWindow
                 cts.Token);
             RememberCopy(outPath, "MatAnyone 2 person cutout");
             RefreshRecentCopies();
+            if (bgMode != "alpha" && string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(outPath, isWhole);
+            }
             EnhStatus.Text = $"Ready: {Path.GetFileName(outPath)}. Original untouched.";
             ShowToast($"Saved cutout: {Path.GetFileName(outPath)}", outPath);
         }
@@ -1172,6 +1227,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             _studioFxCts = null;
             _studioFxActiveId = null;
+            EndGpuWorkflow("MatAnyone 2 Cutout");
             EnhMatAnyoneBtn.Content = "Paint Person & Cut Out";
             SetStudioFxButtonsState(null);
             EnhProgress.Visibility = Visibility.Collapsed;
@@ -1187,14 +1243,21 @@ public partial class MainWindow
             EnhStatus.Text = "Cancelling portrait blur…";
             return;
         }
-        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
-            return;
-        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        if (EnhanceCopyService.FindDepthV2ModelDir() is null || !File.Exists(LowbeamPaths.DepthBokehScript))
+        {
+            EnhStatus.Text = "Depth-Anything-V2 model is not installed in Components\\Models\\DepthV2.";
+            ShowToast(EnhStatus.Text, null);
+            return;
+        }
+        string? busyReason = null;
+        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || !TryBeginGpuWorkflow("Cinematic Portrait Blur", out busyReason))
+        {
+            EnhStatus.Text = busyReason ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
         _studioFxPreparing = true;
@@ -1205,6 +1268,7 @@ public partial class MainWindow
             if (!ffmpeg.Ready) { EnhStatus.Text = "FFmpeg is not ready on this PC."; return; }
 
             var (startSec, durSec) = ResolveScopeRange(_videoEnhanceScope);
+            bool isWhole = _videoEnhanceScope == EnhanceScopeMode.WholeVideo;
             EnhanceCopyService.DepthBokehStrength = (EnhDepthStrengthCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "medium";
             EnhanceTool tool = EnhanceCopyService.Tools.First(t => t.Id == "depth_bokeh");
 
@@ -1214,6 +1278,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             EnhDepthBokehBtn.Content = "Cancel Portrait Blur";
             EnhProgress.IsIndeterminate = true;
+            EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             string outPath = await EnhanceCopyService.CreateAsync(
                 tool, media, startSec, durSec, ffmpeg,
@@ -1221,6 +1286,10 @@ public partial class MainWindow
                 cts.Token);
             RememberCopy(outPath, "Cinematic Portrait Blur");
             RefreshRecentCopies();
+            if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(outPath, isWhole);
+            }
             EnhStatus.Text = $"Ready: {Path.GetFileName(outPath)}. Original untouched.";
             ShowToast($"Saved portrait blur: {Path.GetFileName(outPath)}", outPath);
         }
@@ -1231,6 +1300,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             _studioFxCts = null;
             _studioFxActiveId = null;
+            EndGpuWorkflow("Cinematic Portrait Blur");
             EnhDepthBokehBtn.Content = "Add Portrait Background Blur";
             SetStudioFxButtonsState(null);
             EnhProgress.Visibility = Visibility.Collapsed;
@@ -1245,14 +1315,21 @@ public partial class MainWindow
             EnhStatus.Text = "Cancelling 9:16 auto-reframe…";
             return;
         }
-        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || GpuJobCoordinator.Shared.IsBusy)
-        {
-            EnhStatus.Text = "Another GPU job is already running. One graphics-card job at a time.";
-            return;
-        }
         if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
         {
             EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.Sam2FxScript) || EnhanceCopyService.FindSam2ModelDir() is null)
+        {
+            EnhStatus.Text = "SAM 2.1 tracking model is not installed in Components\\Models\\SAM2.";
+            ShowToast(EnhStatus.Text, null);
+            return;
+        }
+        string? busyReason = null;
+        if (_studioFxCts is not null || _studioFxPreparing || _enhCancellation is not null || !TryBeginGpuWorkflow("Smart 9:16 Auto-Reframe", out busyReason))
+        {
+            EnhStatus.Text = busyReason ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
         _studioFxPreparing = true;
@@ -1278,6 +1355,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             EnhSam2ReframeBtn.Content = "Cancel 9:16 Auto-Reframe";
             EnhProgress.IsIndeterminate = true;
+            EnhProgress.Value = 0;
             EnhProgress.Visibility = Visibility.Visible;
             string outPath = await EnhanceCopyService.RunSam2FxAsync(
                 media, maskPath, "reframe", 28, startSec, durSec,
@@ -1295,6 +1373,7 @@ public partial class MainWindow
             _studioFxPreparing = false;
             _studioFxCts = null;
             _studioFxActiveId = null;
+            EndGpuWorkflow("Smart 9:16 Auto-Reframe");
             EnhSam2ReframeBtn.Content = new TextBlock { Text = "Smart 9:16 Vertical Auto-Reframe", TextTrimming = TextTrimming.CharacterEllipsis };
             SetStudioFxButtonsState(null);
             EnhProgress.Visibility = Visibility.Collapsed;

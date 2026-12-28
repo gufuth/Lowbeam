@@ -925,11 +925,17 @@ public partial class MainWindow
             ShowToast("Open a video or audio file first.", null);
             return;
         }
+        if (!TryBeginGpuWorkflow("Meta SAM-Audio", out string? busyReason))
+        {
+            ShowToast(busyReason!, null);
+            return;
+        }
 
         bool soundMode = _activeMode == AppMode.Sound;
         string prompt = (soundMode ? SoundSamAudioPromptBox?.Text : WatchSamAudioPromptBox?.Text)?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(prompt))
         {
+            EndGpuWorkflow("Meta SAM-Audio");
             ShowToast("Type a sound to erase or isolate (for example: rapping, singing, sirens).", null);
             return;
         }
@@ -941,28 +947,34 @@ public partial class MainWindow
         string size = SelectedSamAudioSize();
         (double startSec, double durSec) = ResolveScopeRange(_audioEnhanceScope);
 
+        void SetSamAudioStatus(string text)
+        {
+            if (WatchSamAudioStatusText is not null)
+            {
+                WatchSamAudioStatusText.Visibility = Visibility.Visible;
+                WatchSamAudioStatusText.Text = text;
+            }
+            if (SoundSamAudioStatusText is not null)
+            {
+                SoundSamAudioStatusText.Visibility = Visibility.Visible;
+                SoundSamAudioStatusText.Text = text;
+            }
+            ActionStatusText.Text = text;
+        }
+
         using CancellationTokenSource cts = new();
         _samAudioCts = cts;
         if (WatchSamAudioLiveBtn is not null) WatchSamAudioLiveBtn.Content = liveAttach ? "Cancel" : "Apply Live";
         if (WatchSamAudioSaveBtn is not null) WatchSamAudioSaveBtn.Content = !liveAttach ? "Cancel" : "Save Copy";
         if (SoundSamAudioLiveBtn is not null) SoundSamAudioLiveBtn.Content = liveAttach ? "Cancel" : "Apply Live";
         if (SoundSamAudioSaveBtn is not null) SoundSamAudioSaveBtn.Content = !liveAttach ? "Cancel" : "Save Copy";
-        if (WatchSamAudioStatusText is not null)
-        {
-            WatchSamAudioStatusText.Visibility = Visibility.Visible;
-            WatchSamAudioStatusText.Text = $"Starting Meta SAM-Audio ({(isolate ? "isolate" : "erase")} \"{prompt}\")…";
-        }
-        ActionStatusText.Text = $"Meta SAM-Audio: {(isolate ? "isolating" : "erasing")} \"{prompt}\"…";
+        SetSamAudioStatus($"Starting Meta SAM-Audio ({(isolate ? "isolate" : "erase")} \"{prompt}\")…");
 
         try
         {
             string outPath = await EnhanceCopyService.RunSamAudioAsync(
                 media, prompt, isolate, size, startSec, durSec, liveAttach,
-                msg => Dispatcher.BeginInvoke(() =>
-                {
-                    if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = msg;
-                    ActionStatusText.Text = msg;
-                }),
+                msg => Dispatcher.BeginInvoke(() => SetSamAudioStatus(msg)),
                 cts.Token);
 
             if (liveAttach && _engine is not null && string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
@@ -976,28 +988,24 @@ public partial class MainWindow
                     _engine.SetAudioTrack(added.Id);
                 }
                 string okMsg = $"Live SAM-Audio active: {(isolate ? "only" : "erased")} \"{prompt}\". Switch tracks anytime.";
-                if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = okMsg;
-                ActionStatusText.Text = okMsg;
+                SetSamAudioStatus(okMsg);
                 ShowToast(okMsg, null);
             }
             else
             {
                 RememberCopy(outPath, $"SAM-Audio ({(isolate ? "Only" : "No")} {prompt})");
                 string okMsg = $"Saved: {Path.GetFileName(outPath)} (original untouched).";
-                if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = okMsg;
-                ActionStatusText.Text = okMsg;
+                SetSamAudioStatus(okMsg);
                 ShowToast(okMsg, outPath);
             }
         }
         catch (OperationCanceledException)
         {
-            if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = "SAM-Audio cancelled.";
-            ActionStatusText.Text = "SAM-Audio cancelled.";
+            SetSamAudioStatus("SAM-Audio cancelled.");
         }
         catch (Exception ex)
         {
-            if (WatchSamAudioStatusText is not null) WatchSamAudioStatusText.Text = ex.Message;
-            ActionStatusText.Text = ex.Message;
+            SetSamAudioStatus(ex.Message);
             ShowToast(ex.Message, null);
             if (ex.Message.Contains("Hugging Face", StringComparison.OrdinalIgnoreCase))
             {
@@ -1007,6 +1015,7 @@ public partial class MainWindow
         finally
         {
             _samAudioCts = null;
+            EndGpuWorkflow("Meta SAM-Audio");
             if (WatchSamAudioLiveBtn is not null) WatchSamAudioLiveBtn.Content = "Apply Live";
             if (WatchSamAudioSaveBtn is not null) WatchSamAudioSaveBtn.Content = "Save Copy";
             if (SoundSamAudioLiveBtn is not null) SoundSamAudioLiveBtn.Content = "Apply Live";

@@ -313,7 +313,8 @@ internal static class Program
             ("Wave 1 adversarial audit fixes: streaming 48kHz stem separation, LavaSR non-MP4, feathered Spandrel, seek latch, Gemini guard & non-overlapping Trim Studio", Wave1AdversarialAuditHardeningChecks),
             ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks),
             ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks),
-            ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks)
+            ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks),
+            ("Final Lock Pass: rotated video pipe, Gemini VoiceDub cost guard, workflow lock, close cleanup, ToolHealth & pinned Studio UI", FinalLockPassAuditHardeningChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4522,6 +4523,70 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         {
             Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing Studio UI control: {needle}");
         }
+    }
+
+    private static void FinalLockPassAuditHardeningChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. ToolHealthService covers .venv-qwen and all 6 new Studio models
+        ToolHealthReport health = ToolHealthService.Inspect();
+        Require(health.AudioPython.Ready && health.AudioPython.Detail.Contains("Qwen=OK", StringComparison.Ordinal),
+            $"ToolHealthService Audio/Qwen check failed: {health.AudioPython.Detail}");
+        foreach (string token in new[] { "CodeFormer=True", "SAM2FX=True", "MatAnyone2=True", "DepthV2=True", "Qwen3TTS=True", "OmniGen=True" })
+        {
+            Require(health.EnhanceBinaries.Detail.Contains(token, StringComparison.Ordinal),
+                $"ToolHealthService missing ready Studio model token {token}: {health.EnhanceBinaries.Detail}");
+        }
+        Require(EnhanceCopyService.FindCodeFormerModel() is not null && EnhanceCopyService.FindSam2ModelDir() is not null,
+            "CodeFormer (3 weights) and SAM 2.1 model checks must pass");
+
+        // 2. Rotated smartphone video probe swaps width & height cleanly
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg must be ready");
+        string sample = Path.Combine(repo, "artifacts", "foundation-8s.mp4");
+        string rotVid = Path.Combine(Path.GetTempPath(), $"lb_rot90_{Guid.NewGuid():N}.mp4");
+        try
+        {
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-display_rotation", "90", "-i", sample, "-t", "1", "-c", "copy", rotVid);
+            string probeOut = RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir, "-c",
+                $"import _video_pipe as vp; w,h,*_ = vp.probe_video(r'{rotVid}'); print(f'{{w}}x{{h}}')");
+            Require(probeOut.Trim() == "360x640", $"Expected rotated probe 360x640, got '{probeOut.Trim()}'");
+        }
+        finally
+        {
+            if (File.Exists(rotVid)) File.Delete(rotVid);
+        }
+
+        // 3. Gemini cost guard, locked subtitle reuse, workflow lock, and window-close cancellation contracts
+        string voiceCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.StudioVoice.cs"));
+        Require(voiceCs.Contains("ConfirmGeminiCloudCallIfNeeded", StringComparison.Ordinal)
+            && voiceCs.Contains("GeminiApiKeyStore.HasKey", StringComparison.Ordinal)
+            && voiceCs.Contains("LockedTranscriptStore.TryGetState", StringComparison.Ordinal)
+            && voiceCs.Contains("TryBeginGpuWorkflow", StringComparison.Ordinal),
+            "MainWindow.StudioVoice.cs missing Gemini cost guard, LockedTranscriptStore reuse, or unified GPU workflow lock");
+
+        string mainCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml.cs"));
+        Require(mainCs.Contains("_voiceDubCts?.Cancel()", StringComparison.Ordinal)
+            && mainCs.Contains("_studioFxCts?.Cancel()", StringComparison.Ordinal)
+            && mainCs.Contains("_pictureAiCts?.Cancel()", StringComparison.Ordinal)
+            && mainCs.Contains("EnhanceCopyService.KillAll()", StringComparison.Ordinal),
+            "MainWindow_Closed must cancel all Studio CTSes and call EnhanceCopyService.KillAll()");
+
+        // 4. Shared AudioScope visible outside AudioDubPanel, SoundSamAudioStatusText exists, EnhProgress pinned above EnhClipPanel, stale Cut & AI gone
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        int scopeIdx = xaml.IndexOf("x:Name=\"AudioScopeWholeBtn\"", StringComparison.Ordinal);
+        int livePanelIdx = xaml.IndexOf("x:Name=\"AudioLivePanel\"", StringComparison.Ordinal);
+        Require(scopeIdx > 0 && livePanelIdx > scopeIdx, "AudioScopeWholeBtn must sit above AudioLivePanel so SAM-Audio Save Copy and Dub & Voice AI both see it");
+        Require(xaml.Contains("x:Name=\"SoundSamAudioStatusText\"", StringComparison.Ordinal), "Sound Mode SAM-Audio card missing SoundSamAudioStatusText");
+        int enhProgIdx = xaml.IndexOf("x:Name=\"EnhProgress\"", StringComparison.Ordinal);
+        int enhClipIdx = xaml.IndexOf("x:Name=\"EnhClipPanel\"", StringComparison.Ordinal);
+        Require(enhProgIdx > 0 && enhClipIdx > enhProgIdx, "EnhProgress must be pinned above EnhClipPanel so progress stays visible without scrolling");
+
+        string cmdCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.CommandPalette.cs"));
+        string drawersCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.Drawers.cs"));
+        Require(!cmdCs.Contains("Cut & AI", StringComparison.Ordinal) && !drawersCs.Contains("Cut & AI", StringComparison.Ordinal),
+            "Stale 'Cut & AI' labels must be updated to 'Studio'");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

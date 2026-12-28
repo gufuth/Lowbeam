@@ -122,8 +122,17 @@ internal static class EnhanceCopyService
 
     internal static string? FindCodeFormerModel()
     {
-        string path = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "EnhanceWeights", "codeformer.pth");
-        return File.Exists(path) ? path : null;
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "EnhanceWeights");
+        string cf = Path.Combine(dir, "codeformer.pth");
+        string det = Path.Combine(dir, "detection_Resnet50_Final.pth");
+        string parse = Path.Combine(dir, "parsing_parsenet.pth");
+        return File.Exists(cf) && File.Exists(det) && File.Exists(parse) ? cf : null;
+    }
+
+    internal static string? FindSam2ModelDir()
+    {
+        string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SAM2", "sam2.1-hiera-tiny");
+        return Directory.Exists(dir) && File.Exists(Path.Combine(dir, "config.json")) ? dir : null;
     }
 
     internal static string? FindDepthV2ModelDir()
@@ -520,7 +529,8 @@ internal static class EnhanceCopyService
                             pipeScript,
                             "--input", media, "--output", target,
                             "--start", ss, "--seconds", len,
-                            "--fidelity", Math.Clamp(CodeFormerFidelity, 0.25, 0.90).ToString("0.00", CultureInfo.InvariantCulture)
+                            "--fidelity", Math.Clamp(CodeFormerFidelity, 0.25, 0.90).ToString("0.00", CultureInfo.InvariantCulture),
+                            "--ffmpeg", ffmpeg.FfmpegPath, "--ffprobe", ffmpeg.FfprobePath
                         ];
                     }
                     else if (tool.Id == "depth_bokeh" && FindDepthV2ModelDir() is { } depthDir &&
@@ -1965,10 +1975,11 @@ internal static class EnhanceCopyService
         string media, string maskPng, string mode, int strength,
         double startSeconds, double durationSeconds, Action<string> status, CancellationToken cancellation)
     {
-        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.Sam2FxScript))
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.Sam2FxScript) || FindSam2ModelDir() is null)
         {
-            throw new InvalidOperationException("SAM 2.1 FX runtime is not installed in .venv-vision.");
+            throw new InvalidOperationException("SAM 2.1 FX runtime/model is not installed in .venv-vision.");
         }
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
         string suffix = mode switch
         {
             "pixelate" => "pixelated",
@@ -2007,7 +2018,8 @@ internal static class EnhanceCopyService
                     "--mode", mode,
                     "--strength", Math.Clamp(strength, 8, 64).ToString(CultureInfo.InvariantCulture),
                     "--start", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
-                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture),
+                    "--ffmpeg", ff.FfmpegPath, "--ffprobe", ff.FfprobePath
                 ];
                 ctx.ReportProgress(5, $"{label}…");
                 status($"{label}: tracking subject on GPU…");
@@ -2040,10 +2052,11 @@ internal static class EnhanceCopyService
         string media, string maskPng, string bgMode,
         double startSeconds, double durationSeconds, Action<string> status, CancellationToken cancellation)
     {
-        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.MatAnyoneCutoutScript) || FindMatAnyone2Dir() is null)
+        if (!File.Exists(LowbeamPaths.VisionPython) || !File.Exists(LowbeamPaths.MatAnyoneCutoutScript) || FindMatAnyone2Dir() is null || FindSam2ModelDir() is null)
         {
-            throw new InvalidOperationException("MatAnyone 2 cutout model is not installed in .venv-vision.");
+            throw new InvalidOperationException("MatAnyone 2 or SAM 2.1 cutout model is not installed in .venv-vision.");
         }
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
         bool isAlpha = string.Equals(bgMode, "alpha", StringComparison.OrdinalIgnoreCase);
         string ext = isAlpha ? ".webm" : ".mp4";
         string suffix = bgMode switch
@@ -2078,7 +2091,8 @@ internal static class EnhanceCopyService
                     "--output", target,
                     "--bg-mode", bgMode,
                     "--start", Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture),
-                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture)
+                    "--duration", clipSec.ToString("0.###", CultureInfo.InvariantCulture),
+                    "--ffmpeg", ff.FfmpegPath, "--ffprobe", ff.FfprobePath
                 ];
                 ctx.ReportProgress(5, "Starting hair-accurate cutout (MatAnyone 2)…");
                 status("Running hair-accurate person cutout (MatAnyone 2)…");
@@ -2124,6 +2138,7 @@ internal static class EnhanceCopyService
         {
             throw new InvalidOperationException("Qwen3-TTS voice cloner is not installed in .venv-qwen.");
         }
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
         if (string.IsNullOrWhiteSpace(srtPath) || !File.Exists(srtPath))
         {
             throw new InvalidOperationException("Subtitles are required before dubbing or swapping voices.");
@@ -2181,7 +2196,9 @@ internal static class EnhanceCopyService
                     "--input", media,
                     "--srt", srtPath,
                     "--output", target,
-                    "--language", lang
+                    "--language", lang,
+                    "--ffmpeg", ff.FfmpegPath,
+                    "--ffprobe", ff.FfprobePath
                 ];
                 if (isCustomSwap)
                 {
@@ -2267,11 +2284,11 @@ internal static class EnhanceCopyService
         CancellationToken cancellation)
     {
         List<string> ordered = OrderPipelineTools(selectedToolIds)
-            .Where(id => id is "denoise" or "darkir" or "fast_sharper" or "sharper")
+            .Where(id => id is "denoise" or "darkir" or "fast_sharper" or "sharper" or "codeformer")
             .ToList();
         if (ordered.Count == 0)
         {
-            throw new InvalidOperationException("1-frame preview works with Grain Clean, DarkIR, Quick Clean & Sharpen, or Bigger & Sharper.");
+            throw new InvalidOperationException("1-frame preview works with Grain Clean, DarkIR, Quick Clean & Sharpen, Bigger & Sharper, or CodeFormer Faces.");
         }
 
         return await GpuJobCoordinator.Shared.EnqueueAsync(
@@ -2343,6 +2360,16 @@ internal static class EnhanceCopyService
                                 LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.SpandrelUpscaleScript), jobToken, null, ctx,
                                 LowbeamPaths.SpandrelUpscaleScript, "--input", curPng, "--output", nextPng, "--model", modelPath);
                             applied.Add(label);
+                        }
+                        else if (id == "codeformer" && FindCodeFormerModel() is not null && File.Exists(LowbeamPaths.CodeFormerVideoScript))
+                        {
+                            ctx.ReportProgress(pct, "Preview: CodeFormer face refiner…");
+                            status("Preview: refining faces (CodeFormer)…");
+                            await RunStreamingAsync(
+                                LowbeamPaths.VisionPython, Path.GetDirectoryName(LowbeamPaths.CodeFormerVideoScript), jobToken, null, ctx,
+                                LowbeamPaths.CodeFormerVideoScript, "--image-in", curPng, "--image-out", nextPng,
+                                "--fidelity", Math.Clamp(CodeFormerFidelity, 0.25, 0.90).ToString("0.00", CultureInfo.InvariantCulture));
+                            applied.Add("CodeFormer Faces");
                         }
                         if (File.Exists(nextPng))
                         {

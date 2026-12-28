@@ -7,6 +7,34 @@ namespace Lowbeam.App;
 
 public partial class MainWindow
 {
+    private string? _activeGpuWorkflow;
+
+    /// <summary>
+    /// Unified single-GPU workflow gate spanning multi-step pipelines (such as Auto-Dub: Transcribe -> Translate -> Bandit v2 -> Qwen3-TTS)
+    /// so no Watch, Sound, or Pictures GPU action can interleave between sub-steps.
+    /// </summary>
+    private bool TryBeginGpuWorkflow(string workflowName, out string? busyReason)
+    {
+        if (GpuJobCoordinator.Shared.IsBusy)
+        {
+            busyReason = "Another GPU job is already running. One graphics-card job at a time.";
+            return false;
+        }
+        string? existing = Interlocked.CompareExchange(ref _activeGpuWorkflow, workflowName, null);
+        if (existing is not null)
+        {
+            busyReason = $"{existing} is already running. Wait for it or cancel it first.";
+            return false;
+        }
+        busyReason = null;
+        return true;
+    }
+
+    private void EndGpuWorkflow(string workflowName)
+    {
+        Interlocked.CompareExchange(ref _activeGpuWorkflow, null, workflowName);
+    }
+
     private bool _voiceDubKeepBg = true;
     private bool _voiceSwapTranslate;
     private string? _uploadedVoiceRefPath;
@@ -65,7 +93,7 @@ public partial class MainWindow
         }
     }
 
-    private void SetVoiceDubStatus(string? text)
+    private void SetVoiceDubStatus(string? text, double? progressPct = null)
     {
         bool show = !string.IsNullOrWhiteSpace(text);
         if (WatchVoiceDubStatusText is not null)
@@ -77,6 +105,33 @@ public partial class MainWindow
         {
             SoundVoiceDubStatusText.Text = text ?? string.Empty;
             SoundVoiceDubStatusText.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (AudioEnhProgress is not null)
+        {
+            if (progressPct is { } pct)
+            {
+                AudioEnhProgress.Visibility = Visibility.Visible;
+                AudioEnhProgress.IsIndeterminate = pct < 0;
+                if (pct >= 0) AudioEnhProgress.Value = Math.Clamp(pct, 0, 100);
+            }
+            else if (!show)
+            {
+                AudioEnhProgress.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (SoundEnhanceProgressPanel is not null && SoundEnhanceProgressBar is not null && SoundEnhanceProgressText is not null)
+        {
+            if (progressPct is { } pct)
+            {
+                SoundEnhanceProgressPanel.Visibility = Visibility.Visible;
+                SoundEnhanceProgressBar.IsIndeterminate = pct < 0;
+                if (pct >= 0) SoundEnhanceProgressBar.Value = Math.Clamp(pct, 0, 100);
+                if (show) SoundEnhanceProgressText.Text = text!;
+            }
+            else if (!show)
+            {
+                SoundEnhanceProgressPanel.Visibility = Visibility.Collapsed;
+            }
         }
         if (show)
         {
@@ -136,11 +191,19 @@ public partial class MainWindow
             ShowToast("Click 'Choose Voice File…' first to pick a short voice recording.", null);
             return;
         }
-        if (GpuJobCoordinator.Shared.IsBusy)
+        string workflowLabel = customSwap ? "Voice Swap (Qwen3-TTS)" : "Auto-Dub (Qwen3-TTS)";
+        if (!TryBeginGpuWorkflow(workflowLabel, out string? busyReason))
         {
-            ShowToast("Another GPU job is already running. Wait for it or cancel it first.", null);
+            ShowToast(busyReason!, null);
             return;
         }
+
+        // Capture range & duration BEFORE any async awaits so a media switch can never mix Video B's duration onto Video A.
+        (double startSec, double durSec) = ResolveScopeRange(_audioEnhanceScope);
+        bool isWhole = _audioEnhanceScope == EnhanceScopeMode.WholeVideo;
+        long rawDurMs = _engine?.Read()?.LengthMilliseconds ?? 0;
+        long durMs = rawDurMs > 0 ? rawDurMs : (long)Math.Max(0, TimelineSlider.Maximum);
+        double fullSec = Math.Max(1.0, durMs / 1000.0);
 
         using CancellationTokenSource cts = new();
         _voiceDubCts = cts;
@@ -148,11 +211,32 @@ public partial class MainWindow
         string? tempSrt = null;
         try
         {
-            // Step 1: Ensure we have a timed transcript (generate automatically if none loaded yet)
+            // Step 1: Reuse locked subtitles if enabled; otherwise auto-transcribe (with mandatory Gemini cost guard!)
             TimedTextDocument? sourceDoc = _nativeTranscriptDoc ?? _transcriptDocument;
+            if (sourceDoc is not { Cues.Count: > 0 } &&
+                LockedTranscriptStore.TryGetState(media) is { Exists: true, UseLocked: true } locked &&
+                !string.IsNullOrWhiteSpace(locked.SrtPath) &&
+                File.Exists(locked.SrtPath))
+            {
+                sourceDoc = TimedTextService.Load(locked.SrtPath);
+            }
+
             if (sourceDoc is not { Cues.Count: > 0 })
             {
-                SetVoiceDubStatus("Step 1/3: Transcribing speech so timings match the speaker…");
+                if (_subEngine == LocalTranscriptionEngine.GeminiTranscribe1)
+                {
+                    if (!GeminiApiKeyStore.HasKey())
+                    {
+                        throw new InvalidOperationException("Gemini Transcribe 1 is selected, but no Gemini API key is saved in Settings. Switch to a local engine (Whisper Large-v3 or Qwen3-ASR) or add a key.");
+                    }
+                    if (!ConfirmGeminiCloudCallIfNeeded(media))
+                    {
+                        SetVoiceDubStatus("Cancelled before sending audio to Gemini Cloud.");
+                        return;
+                    }
+                }
+
+                SetVoiceDubStatus("Step 1/3: Transcribing speech so timings match the speaker…", -1);
                 FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate(), cts.Token);
                 if (!ffmpeg.Ready)
                 {
@@ -177,7 +261,7 @@ public partial class MainWindow
                 {
                     if (!cts.IsCancellationRequested && !string.IsNullOrWhiteSpace(u.Detail))
                     {
-                        SetVoiceDubStatus($"Step 1/3: {u.Detail}");
+                        SetVoiceDubStatus($"Step 1/3: {u.Detail}", Math.Clamp(u.Fraction * 33.0, 2, 33));
                     }
                 });
                 LocalTranscriptionResult res = await service.GenerateAsync(
@@ -192,6 +276,7 @@ public partial class MainWindow
                         Engine: _subEngine),
                     prog,
                     cts.Token);
+                cts.Token.ThrowIfCancellationRequested();
                 string generatedPath = res.Document.SourcePath;
                 if (!string.IsNullOrWhiteSpace(generatedPath) && File.Exists(generatedPath))
                 {
@@ -223,13 +308,14 @@ public partial class MainWindow
                 }
                 else
                 {
-                    SetVoiceDubStatus("Step 2/3: Translating dialogue to natural English (Gemma 4 local)…");
+                    SetVoiceDubStatus("Step 2/3: Translating dialogue to natural English (Gemma 4 local)…", 35);
                     string rawSrt = BuildPlainSrtFromDocument(sourceDoc);
                     string translated = await LocalLlmTranslationService.TranslateSrtAsync(
                         rawSrt,
                         Path.GetFileName(media),
-                        (_, msg) => Dispatcher.BeginInvoke(() => SetVoiceDubStatus($"Step 2/3: {msg}")),
+                        (pct, msg) => Dispatcher.BeginInvoke(() => SetVoiceDubStatus($"Step 2/3: {msg}", 35 + pct * 0.25)),
                         cts.Token);
+                    cts.Token.ThrowIfCancellationRequested();
                     if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
                     {
                         _translatedSrtCacheText = translated;
@@ -250,11 +336,7 @@ public partial class MainWindow
 
             // Step 3: Clone voice & render dubbed/swapped copy (with optional Bandit v2 FX/music preservation)
             string ttsLang = (!customSwap || wantEnglish) ? "English" : MapTranscriptionLangToQwenTts(_transcriptionLanguage);
-            var (startSec, durSec) = ResolveScopeRange(_audioEnhanceScope);
-            long rawDurMs = _engine?.Read()?.LengthMilliseconds ?? 0;
-            long durMs = rawDurMs > 0 ? rawDurMs : (long)Math.Max(0, TimelineSlider.Maximum);
-            double fullSec = Math.Max(1.0, durMs / 1000.0);
-            bool isWhole = _audioEnhanceScope == EnhanceScopeMode.WholeVideo;
+            SetVoiceDubStatus("Step 3/3: Cloning & voicing speech locally (Qwen3-TTS)…", 62);
             string outPath = await EnhanceCopyService.RunVoiceDubOrSwapAsync(
                 media,
                 tempSrt,
@@ -264,12 +346,12 @@ public partial class MainWindow
                 isWhole ? 0.0 : startSec,
                 isWhole ? 0.0 : durSec,
                 fullSec,
-                msg => Dispatcher.BeginInvoke(() => SetVoiceDubStatus(msg)),
+                msg => Dispatcher.BeginInvoke(() => SetVoiceDubStatus(msg, 75)),
                 cts.Token);
 
             RememberCopy(outPath, customSwap ? "Voice swapped (Qwen3-TTS)" : "Auto-dubbed (Original voice)");
             RefreshRecentCopies();
-            SetVoiceDubStatus($"Ready: {Path.GetFileName(outPath)} (original untouched).");
+            SetVoiceDubStatus($"Ready: {Path.GetFileName(outPath)} (original untouched).", 100);
             ShowToast($"Ready: {Path.GetFileName(outPath)}", outPath);
         }
         catch (OperationCanceledException)
@@ -284,7 +366,10 @@ public partial class MainWindow
         finally
         {
             _voiceDubCts = null;
+            EndGpuWorkflow(workflowLabel);
             SetVoiceDubButtonsState(running: false, customSwap: false);
+            if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
+            if (SoundEnhanceProgressPanel is not null) SoundEnhanceProgressPanel.Visibility = Visibility.Collapsed;
             if (tempSrt is not null)
             {
                 try { if (File.Exists(tempSrt)) File.Delete(tempSrt); } catch (IOException) { }

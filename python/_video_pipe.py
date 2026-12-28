@@ -17,17 +17,42 @@ FFPROBE_DEFAULT = r"C:\ffmpeg\bin\ffprobe.exe"
 
 
 def resolve_bin(preferred: str, fallback: str) -> str:
-    if os.path.isfile(preferred):
+    if preferred and os.path.isfile(preferred):
         return preferred
     found = shutil.which(fallback)
     return found or preferred
+
+
+_NVENC_PROBE_CACHE: dict[str, bool] = {}
+
+
+def probe_nvenc_available(ffmpeg: str | None = None) -> bool:
+    """1-frame upfront probe so heavy neural workers never discard GPU inference on NVENC fallback."""
+    ff = ffmpeg or resolve_bin(FFMPEG_DEFAULT, "ffmpeg")
+    if ff in _NVENC_PROBE_CACHE:
+        return _NVENC_PROBE_CACHE[ff]
+    try:
+        r = subprocess.run(
+            [
+                ff, "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "nullsrc=s=256x256:d=0.04",
+                "-frames:v", "1", "-c:v", "h264_nvenc", "-f", "null", "-",
+            ],
+            capture_output=True,
+            timeout=10,
+        )
+        ok = r.returncode == 0
+    except Exception:
+        ok = False
+    _NVENC_PROBE_CACHE[ff] = ok
+    return ok
 
 
 def probe_video(path: str, ffprobe: str | None = None) -> tuple[int, int, float, str, float, int, bool]:
     ffprobe_bin = ffprobe or resolve_bin(FFPROBE_DEFAULT, "ffprobe")
     cmd = [
         ffprobe_bin, "-v", "error",
-        "-show_entries", "stream=codec_type,width,height,r_frame_rate,avg_frame_rate,nb_frames:format=duration",
+        "-show_entries", "stream=codec_type,width,height,r_frame_rate,avg_frame_rate,nb_frames:stream_side_data=rotation:stream_tags=rotate:format=duration",
         "-of", "json", path,
     ]
     r = subprocess.run(cmd, capture_output=True, text=True, check=True)
@@ -38,6 +63,23 @@ def probe_video(path: str, ffprobe: str | None = None) -> tuple[int, int, float,
         raise RuntimeError("No video stream found.")
     has_audio = any(s.get("codec_type") == "audio" for s in streams)
     w, h = int(v_stream["width"]), int(v_stream["height"])
+    rot = 0
+    for sd in v_stream.get("side_data_list") or []:
+        if "rotation" in sd:
+            try:
+                rot = int(round(float(sd["rotation"])))
+                break
+            except Exception:
+                pass
+    if rot == 0:
+        tag_rot = (v_stream.get("tags") or {}).get("rotate")
+        if tag_rot is not None:
+            try:
+                rot = int(round(float(tag_rot)))
+            except Exception:
+                pass
+    if abs(rot) % 180 == 90:
+        w, h = h, w
     fps_raw = v_stream.get("avg_frame_rate") or v_stream.get("r_frame_rate") or "25/1"
     if fps_raw in ("0/0", "0/1", ""):
         fps_raw = v_stream.get("r_frame_rate") or "25/1"
@@ -263,6 +305,14 @@ def run_piped_video(
                 except OSError:
                     pass
             raise RuntimeError(f"ffmpeg decode rc={dec_rc}: {b''.join(dec_err).decode(errors='replace')}")
+
+        if frames_done == 0:
+            if os.path.exists(part_out):
+                try:
+                    os.remove(part_out)
+                except OSError:
+                    pass
+            raise RuntimeError("No video frames decoded from this section.")
 
         if enc_rc == 0 and os.path.isfile(part_out) and os.path.getsize(part_out) > 1024:
             shutil.move(part_out, out_path)

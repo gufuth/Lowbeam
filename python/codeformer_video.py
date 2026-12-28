@@ -22,18 +22,17 @@ from _video_pipe import read_exact, run_piped_video
 
 def _default_weights_dir() -> str:
     local = os.environ.get("LOCALAPPDATA", "")
-    cand = os.path.join(local, "Lowbeam", "Components", "Models", "EnhanceWeights")
-    if os.path.isdir(cand):
-        return cand
-    return r"C:\Users\ianrl\Desktop\PROJECT ZERO\tools\enhance_weights"
+    return os.path.join(local, "Lowbeam", "Components", "Models", "EnhanceWeights")
 
 
 def _load_models(weights_dir: str, device: torch.device):
     from facexlib.utils.face_restoration_helper import FaceRestoreHelper
 
+    for req_name in ("codeformer.pth", "detection_Resnet50_Final.pth", "parsing_parsenet.pth"):
+        req_path = os.path.join(weights_dir, req_name)
+        if not os.path.isfile(req_path):
+            raise FileNotFoundError(f"CodeFormer required weight missing: {req_path}")
     ckpt_path = os.path.join(weights_dir, "codeformer.pth")
-    if not os.path.isfile(ckpt_path):
-        raise FileNotFoundError(f"CodeFormer weights not found at {ckpt_path}")
 
     net = CodeFormer(
         dim_embd=512,
@@ -77,40 +76,66 @@ def _restore_frame_bgr(
     if not num_det or len(face_helper.all_landmarks_5) == 0:
         return bgr, 0
 
-    face_helper.align_warp_face()
-    for cropped_bgr in face_helper.cropped_faces:
-        rgb = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        t = torch.from_numpy(rgb.transpose(2, 0, 1)).unsqueeze(0).to(device)
-        t = (t - 0.5) / 0.5
-        with torch.no_grad():
-            out_t = net(t, w=fidelity, adain=True)
-        out_rgb = ((out_t.squeeze(0).clamp(-1.0, 1.0) * 0.5 + 0.5).permute(1, 2, 0).cpu().numpy() * 255.0).round().astype(np.uint8)
-        face_helper.add_restored_face(cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR))
+    try:
+        face_helper.align_warp_face()
+        valid_faces = 0
+        for cropped_bgr in face_helper.cropped_faces:
+            if cropped_bgr is None or cropped_bgr.size == 0:
+                continue
+            rgb = cv2.cvtColor(cropped_bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+            t = torch.from_numpy(rgb.transpose(2, 0, 1)).unsqueeze(0).to(device)
+            t = (t - 0.5) / 0.5
+            with torch.inference_mode():
+                out_t = net(t, w=fidelity, adain=True)
+            out_rgb = ((out_t.squeeze(0).clamp(-1.0, 1.0) * 0.5 + 0.5).permute(1, 2, 0).cpu().numpy() * 255.0).round().astype(np.uint8)
+            face_helper.add_restored_face(cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR))
+            valid_faces += 1
 
-    face_helper.get_inverse_affine(None)
-    restored = face_helper.paste_faces_to_input_image()
-    return restored, len(face_helper.cropped_faces)
+        if valid_faces == 0 or any(m is None for m in face_helper.affine_matrices):
+            return bgr, 0
+        face_helper.get_inverse_affine(None)
+        restored = face_helper.paste_faces_to_input_image()
+        return restored, valid_faces
+    except cv2.error:
+        return bgr, 0
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Lowbeam CodeFormer Video Face Refiner")
-    ap.add_argument("--input", required=True)
-    ap.add_argument("--output", required=True)
+    ap.add_argument("--input", default="")
+    ap.add_argument("--output", default="")
+    ap.add_argument("--image-in", default="")
+    ap.add_argument("--image-out", default="")
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--seconds", type=float, default=0.0)
     ap.add_argument("--fidelity", type=float, default=0.65, help="0.35 (stronger restore) .. 0.85 (strict original)")
     ap.add_argument("--weights-dir", default="")
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     args = ap.parse_args()
 
     fidelity = max(0.2, min(0.95, float(args.fidelity)))
     weights_dir = args.weights_dir or _default_weights_dir()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats()
 
     print(f"PROGRESS=1 STAGE=Loading CodeFormer face refiner (fidelity {fidelity:.2f})...", flush=True)
     net, face_helper = _load_models(weights_dir, device)
     faces_total = 0
 
     try:
+        if args.image_in and args.image_out:
+            bgr = cv2.imread(args.image_in, cv2.IMREAD_COLOR)
+            if bgr is None:
+                raise RuntimeError(f"Could not read image: {args.image_in}")
+            restored_bgr, n_faces = _restore_frame_bgr(bgr, net, face_helper, fidelity, device)
+            os.makedirs(os.path.dirname(os.path.abspath(args.image_out)), exist_ok=True)
+            cv2.imwrite(args.image_out, restored_bgr)
+            print(f"CODEFORMER_IMG_OK faces={n_faces}", flush=True)
+            return 0
+        if not args.input or not args.output:
+            raise ValueError("Specify --input and --output (or --image-in and --image-out).")
         def process(dec, enc, w: int, h: int, total_frames: int, t0: float) -> int:
             nonlocal faces_total
             frame_bytes = w * h * 3
@@ -148,6 +173,8 @@ def main() -> int:
             fps_multiplier=1,
             prepass="none",
             process_fn=process,
+            ffmpeg=args.ffmpeg,
+            ffprobe=args.ffprobe,
         )
         vram_mb = int(torch.cuda.max_memory_allocated() / (1024 * 1024)) if torch.cuda.is_available() else 0
         print(f"PROGRESS=100 STAGE=Done ({frames_done} frames, {faces_total} face passes in {elapsed:.1f}s)", flush=True)

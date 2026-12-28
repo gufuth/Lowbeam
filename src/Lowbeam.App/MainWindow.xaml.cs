@@ -482,6 +482,15 @@ public partial class MainWindow : Window
         _autoTranscriptCancellation?.Cancel();
         _transcriptionCancellation?.Cancel();
         _enhCancellation?.Cancel();
+        _voiceDubCts?.Cancel();
+        _studioFxCts?.Cancel();
+        _hdrExportCts?.Cancel();
+        _propainterCts?.Cancel();
+        _pictureAiCts?.Cancel();
+        _samAudioCts?.Cancel();
+        _soundAudioEnhanceCts?.Cancel();
+        _pictureFilmstripCts?.Cancel();
+        EnhanceCopyService.KillAll();
         ShutdownEmbeddedEngine();
         TryPersistSession(force: true);
         if (_persistStartupQueue)

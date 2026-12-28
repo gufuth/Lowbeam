@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import gc
 import os
+import re
 import shutil
 
 import torch
@@ -21,13 +22,6 @@ DEFAULT_MODEL_DIR = os.path.join(
     "Models",
     "OmniGen",
 )
-
-
-def _fit_dims(w: int, h: int, max_side: int = 1024) -> tuple[int, int]:
-    scale = min(1.0, max_side / float(max(w, h)))
-    nw = max(256, int(round((w * scale) / 16.0)) * 16)
-    nh = max(256, int(round((h * scale) / 16.0)) * 16)
-    return nw, nh
 
 
 def main() -> int:
@@ -60,25 +54,38 @@ def main() -> int:
     if not os.path.isdir(args.model_dir):
         raise FileNotFoundError(f"OmniGen model folder missing: {args.model_dir}")
 
-    # Wrap plain-English prompt automatically so user never has to type <img><|image_1|></img> syntax.
-    full_prompt = user_prompt if "<img><|image_1|></img>" in user_prompt else f"{user_prompt} in <img><|image_1|></img>"
+    # Sanitize any raw <|image_N|> tokens from user prompt before wrapping so processor never asserts.
+    clean_prompt = re.sub(r"<img>\s*<\|image_\d+\|>\s*</img>", "", user_prompt)
+    clean_prompt = re.sub(r"<\|image_\d+\|>", "", clean_prompt).strip()
+    if not clean_prompt:
+        raise ValueError("Type what you want to change (for example: remove harsh glare, warm sunset lighting).")
+    full_prompt = f"{clean_prompt} in <img><|image_1|></img>"
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    src = ImageOps.exif_transpose(Image.open(inp)).convert("RGB")
-    nw, nh = _fit_dims(src.width, src.height, max_side=1024)
+    raw_img = ImageOps.exif_transpose(Image.open(inp))
+    if raw_img.mode in ("RGBA", "LA") or (raw_img.mode == "P" and "transparency" in raw_img.info):
+        rgba = raw_img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        src = Image.alpha_composite(bg, rgba).convert("RGB")
+    else:
+        src = raw_img.convert("RGB")
 
     print("PROGRESS 12|Loading OmniGen local photo editor…", flush=True)
     pipe = OmniGenPipeline.from_pretrained(
         args.model_dir,
-        torch_dtype=dtype,
+        dtype=dtype,
         local_files_only=True,
     )
     if device == "cuda":
-        pipe.enable_model_cpu_offload()
+        total_vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+        if total_vram_gb < 10.5:
+            pipe.enable_sequential_cpu_offload()
+        else:
+            pipe.enable_model_cpu_offload()
     else:
         pipe = pipe.to("cpu")
 
@@ -96,12 +103,11 @@ def main() -> int:
             res = pipe(
                 prompt=full_prompt,
                 input_images=[src],
-                height=nh,
-                width=nw,
+                max_input_image_size=1024,
                 num_inference_steps=steps,
                 guidance_scale=float(args.guidance),
                 img_guidance_scale=float(args.img_guidance),
-                use_input_image_size_as_output=False,
+                use_input_image_size_as_output=True,
                 generator=gen,
                 callback_on_step_end=_cb,
             )

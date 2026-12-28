@@ -24,7 +24,8 @@ import numpy as np
 import torch
 from transformers import Sam2VideoModel, Sam2VideoProcessor
 
-FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
+from _video_pipe import FFMPEG_DEFAULT, FFPROBE_DEFAULT, probe_nvenc_available, probe_video, resolve_bin
+
 DEFAULT_MODEL_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", ""),
     "Lowbeam",
@@ -58,9 +59,9 @@ def _track_chunk_masks(
     seed_mask: np.ndarray,
     device: str,
     dtype: torch.dtype,
+    use_mask_prompt: bool = False,
 ) -> list[np.ndarray]:
     h, w = frames_rgb[0].shape[:2]
-    box, pts, labels = _extract_prompt_from_mask(seed_mask)
     masks: list[np.ndarray] = [np.zeros((h, w), dtype=np.uint8) for _ in range(len(frames_rgb))]
     with torch.inference_mode():
         session = processor.init_video_session(
@@ -71,15 +72,28 @@ def _track_chunk_masks(
             video_storage_device="cpu",
             dtype=dtype,
         )
-        processor.add_inputs_to_inference_session(
-            inference_session=session,
-            frame_idx=0,
-            obj_ids=1,
-            input_boxes=[[box]],
-            input_points=[[pts]],
-            input_labels=[[labels]],
-        )
-        _ = model(inference_session=session, frame_idx=0)
+        added = False
+        if use_mask_prompt and np.count_nonzero(seed_mask > 0) >= 16:
+            try:
+                processor.add_inputs_to_inference_session(
+                    inference_session=session,
+                    frame_idx=0,
+                    obj_ids=1,
+                    input_masks=[(seed_mask > 0).astype(np.uint8)],
+                )
+                added = True
+            except Exception:
+                added = False
+        if not added:
+            box, pts, labels = _extract_prompt_from_mask(seed_mask)
+            processor.add_inputs_to_inference_session(
+                inference_session=session,
+                frame_idx=0,
+                obj_ids=1,
+                input_boxes=[[box]],
+                input_points=[[pts]],
+                input_labels=[[labels]],
+            )
         for out in model.propagate_in_video_iterator(session, start_frame_idx=0):
             fidx = int(out.frame_idx)
             post = processor.post_process_masks([out.pred_masks], original_sizes=[(h, w)], binarize=True)[0]
@@ -88,6 +102,14 @@ def _track_chunk_masks(
                 arr = arr[0]
             masks[fidx] = (arr > 0).astype(np.uint8) * 255
     return masks
+
+
+def _pick_carry_seed(masks: list[np.ndarray], fallback: np.ndarray) -> np.ndarray:
+    """Carry forward the latest solid mask (>=16 px) so stray noise or brief end-of-chunk occlusion never loses tracking."""
+    for mk in reversed(masks):
+        if int(np.count_nonzero(mk > 0)) >= 16:
+            return mk
+    return fallback
 
 
 def _apply_blur_or_pixelate(bgr: np.ndarray, mask_u8: np.ndarray, mode: str, strength: int) -> np.ndarray:
@@ -124,7 +146,7 @@ def _smooth_centers(raw_cx: list[float], alpha: float = 0.08) -> list[float]:
 def _encode_pipe(ffmpeg: str, out_mp4: str, src_clip: str, w: int, h: int, fps: float):
     tmp_out = out_mp4 + ".part.mp4"
     codecs = []
-    if w >= 160 and h >= 144:
+    if w >= 160 and h >= 144 and probe_nvenc_available(ffmpeg):
         codecs.append(["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p"])
     codecs.append(["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"])
     for vcodec in codecs:
@@ -150,7 +172,12 @@ def main() -> int:
     ap.add_argument("--duration", type=float, default=30.0)
     ap.add_argument("--model-dir", default=DEFAULT_MODEL_DIR)
     ap.add_argument("--chunk-frames", type=int, default=90)
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     args = ap.parse_args()
+
+    ff = resolve_bin(args.ffmpeg or FFMPEG_DEFAULT, "ffmpeg")
+    ffp = resolve_bin(args.ffprobe or FFPROBE_DEFAULT, "ffprobe")
 
     inp = os.path.abspath(args.input)
     mask_in = os.path.abspath(args.mask)
@@ -167,15 +194,13 @@ def main() -> int:
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    from _video_pipe import probe_video
-
-    _, _, probed_fps, fps_raw, _, _, _ = probe_video(inp)
+    _, _, probed_fps, fps_raw, _, _, _ = probe_video(inp, ffprobe=ffp)
     with tempfile.TemporaryDirectory(prefix="lowbeam_sam2fx_") as tmp:
         clip_mp4 = os.path.join(tmp, "clip.mp4")
         print("PROGRESS 5|Preparing video section…", flush=True)
         subprocess.run(
             [
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                ff, "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{start:.3f}", "-i", inp, "-t", f"{dur:.3f}",
                 "-fps_mode", "cfr",
                 "-vf", f"fps={fps_raw},scale=trunc(iw/2)*2:trunc(ih/2)*2",
@@ -210,16 +235,43 @@ def main() -> int:
         model = Sam2VideoModel.from_pretrained(args.model_dir, local_files_only=True).to(device, dtype=dtype)
         model.eval()
 
-        # Pass 1 (chunked): track moving masks cleanly without blowing CPU RAM.
+        # Pass 1 (chunked): adapt chunk size to frame area so 4K clips never blow CPU RAM.
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        chunk_len = max(30, int(args.chunk_frames))
+        px = w * h
+        auto_cap = 24 if px > 1920 * 1080 else (45 if px > 1280 * 720 else 90)
+        chunk_len = max(16, min(int(args.chunk_frames), auto_cap))
         try:
             if args.mode == "reframe":
+                # Enforce exact 9:16 crop on both landscape AND tall portrait inputs.
+                max_even_w = max(2, w - (w % 2))
+                max_even_h = max(2, h - (h % 2))
+                aspect = w / max(1.0, float(h))
+                if aspect < (9.0 / 16.0) - 0.01:
+                    # Tall portrait (e.g. 1:2) -> keep width, crop height cleanly to 9:16.
+                    out_w = max_even_w
+                    out_h = min(max_even_h, int(round(out_w * 16.0 / 9.0)))
+                    out_h -= out_h % 2
+                else:
+                    out_h = max_even_h
+                    out_w = min(max_even_w, int(round(out_h * 9.0 / 16.0)))
+                    out_w -= out_w % 2
+                out_w = max(2, min(max_even_w, out_w))
+                out_h = max(2, min(max_even_h, out_h))
+
+                if out_w >= max_even_w - 2 and out_h >= max_even_h - 2:
+                    # Already 9:16 — no tracking pan needed; copy prepared CFR clip cleanly.
+                    print("PROGRESS 80|Video is already 9:16 — saving clean vertical copy…", flush=True)
+                    shutil.copy2(clip_mp4, out_path)
+                    print("PEAK_VRAM_MB=0", flush=True)
+                    print("PROGRESS 100|Done", flush=True)
+                    return 0
+
                 # Compute smoothed 9:16 crop center X across chunks, then render single clean pass.
                 raw_centers: list[float] = []
                 last_cx = w / 2.0
                 cap = cv2.VideoCapture(clip_mp4)
                 processed = 0
+                first_chunk = True
                 try:
                     while True:
                         chunk_rgb: list[np.ndarray] = []
@@ -230,14 +282,14 @@ def main() -> int:
                             chunk_rgb.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
                         if not chunk_rgb:
                             break
-                        masks = _track_chunk_masks(model, processor, chunk_rgb, cur_seed_mask, device, dtype)
+                        masks = _track_chunk_masks(model, processor, chunk_rgb, cur_seed_mask, device, dtype, use_mask_prompt=not first_chunk)
+                        first_chunk = False
                         for mk in masks:
                             ys, xs = np.nonzero(mk > 0)
-                            if len(xs) > 16:
+                            if len(xs) >= 16:
                                 last_cx = float(np.median(xs))
                             raw_centers.append(last_cx)
-                        if np.any(masks[-1]):
-                            cur_seed_mask = masks[-1]
+                        cur_seed_mask = _pick_carry_seed(masks, cur_seed_mask)
                         processed += len(chunk_rgb)
                         pct = 15 + int(min(1.0, processed / total_est) * 60)
                         print(f"PROGRESS {pct}|Tracking subject ({processed}/{total_est} frames)…", flush=True)
@@ -245,15 +297,11 @@ def main() -> int:
                     cap.release()
 
                 smooth_cx = _smooth_centers(raw_centers, alpha=0.07)
-                out_h = h - (h % 2)
-                max_even_w = max(2, w - (w % 2))
-                out_w = min(max_even_w, int(round(out_h * 9.0 / 16.0)))
-                out_w -= out_w % 2
-                out_w = min(max_even_w, max(128, out_w))
+                y0 = max(0, (h - out_h) // 2)
 
                 print("PROGRESS 78|Rendering smooth 9:16 vertical crop…", flush=True)
                 rendered = False
-                for cmd, tmp_out in _encode_pipe(FFMPEG, out_path, clip_mp4, out_w, out_h, fps):
+                for cmd, tmp_out in _encode_pipe(ff, out_path, clip_mp4, out_w, out_h, fps):
                     if os.path.isfile(tmp_out):
                         try:
                             os.remove(tmp_out)
@@ -271,7 +319,7 @@ def main() -> int:
                                 break
                             cx = smooth_cx[min(idx, len(smooth_cx) - 1)] if smooth_cx else (w / 2.0)
                             x0 = int(round(max(0.0, min(w - out_w, cx - out_w / 2.0))))
-                            crop = np.ascontiguousarray(bgr[:out_h, x0 : x0 + out_w])
+                            crop = np.ascontiguousarray(bgr[y0 : y0 + out_h, x0 : x0 + out_w])
                             try:
                                 enc.stdin.write(crop.tobytes())
                             except (BrokenPipeError, OSError):
@@ -300,7 +348,7 @@ def main() -> int:
             else:
                 # Blur or pixelate: stream chunked tracking straight into FFmpeg encoder!
                 rendered = False
-                for cmd, tmp_out in _encode_pipe(FFMPEG, out_path, clip_mp4, w, h, fps):
+                for cmd, tmp_out in _encode_pipe(ff, out_path, clip_mp4, w, h, fps):
                     if os.path.isfile(tmp_out):
                         try:
                             os.remove(tmp_out)
@@ -310,6 +358,7 @@ def main() -> int:
                     cap = cv2.VideoCapture(clip_mp4)
                     processed = 0
                     seed = cur_seed_mask.copy()
+                    first_chunk = True
                     pipe_broken = False
                     try:
                         assert enc.stdin is not None
@@ -324,7 +373,8 @@ def main() -> int:
                                 chunk_rgb.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
                             if not chunk_bgr:
                                 break
-                            masks = _track_chunk_masks(model, processor, chunk_rgb, seed, device, dtype)
+                            masks = _track_chunk_masks(model, processor, chunk_rgb, seed, device, dtype, use_mask_prompt=not first_chunk)
+                            first_chunk = False
                             for bgr_f, mk in zip(chunk_bgr, masks):
                                 out_f = _apply_blur_or_pixelate(bgr_f, mk, args.mode, args.strength)
                                 try:
@@ -334,8 +384,7 @@ def main() -> int:
                                     break
                             if pipe_broken:
                                 break
-                            if np.any(masks[-1]):
-                                seed = masks[-1]
+                            seed = _pick_carry_seed(masks, seed)
                             processed += len(chunk_bgr)
                             pct = 15 + int(min(1.0, processed / total_est) * 80)
                             label = "Blurring" if args.mode == "blur" else "Pixelating"

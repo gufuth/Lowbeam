@@ -622,23 +622,26 @@ public partial class MainWindow
             ActionStatusText.Text = "Cancelling audio restoration…";
             return;
         }
-        if (GpuJobCoordinator.Shared.IsBusy)
+        if (!TryBeginGpuWorkflow(idleLabel, out string? busyReason))
         {
-            ShowToast("Another GPU job is already running. One graphics-card job at a time.", null);
+            ShowToast(busyReason!, null);
             return;
         }
         if (_ownedMediaPath is not { } media || !File.Exists(media))
         {
+            EndGpuWorkflow(idleLabel);
             ShowToast("Open an audio or video file first.", null);
             return;
         }
         EnhanceTool? tool = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == toolId);
         if (tool is null)
         {
+            EndGpuWorkflow(idleLabel);
             return;
         }
         if (EnhanceCopyService.WhyNot(tool) is { } reason)
         {
+            EndGpuWorkflow(idleLabel);
             ShowToast(reason, null);
             return;
         }
@@ -692,6 +695,7 @@ public partial class MainWindow
         finally
         {
             _soundAudioEnhanceCts = null;
+            EndGpuWorkflow(idleLabel);
             foreach (Button b in allBtns)
             {
                 if (b is not null) b.IsEnabled = true;
@@ -796,31 +800,32 @@ public partial class MainWindow
             ShowToast("Open an audio or video file first.", null);
             return;
         }
-        if (GpuJobCoordinator.Shared.IsBusy)
+        if (!TryBeginGpuWorkflow("Remove Dead Air", out string? deadAirBusy))
         {
-            ShowToast("Another GPU job is already running. One graphics-card job at a time.", null);
+            ShowToast(deadAirBusy!, null);
             return;
-        }
-        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
-        if (!ffmpeg.Ready)
-        {
-            ShowToast("FFmpeg is not ready on this PC.", null);
-            return;
-        }
-
-        string dir = Path.GetDirectoryName(media) ?? string.Empty;
-        string stem = Path.GetFileNameWithoutExtension(media);
-        string ext = MediaRegistry.IsVideo(media) ? ".mp4" : ".m4a";
-        string output = Path.Combine(dir, $"{stem} (no dead air){ext}");
-        for (int n = 2; File.Exists(output); n++)
-        {
-            output = Path.Combine(dir, $"{stem} (no dead air {n}){ext}");
         }
 
         if (SoundTrimSilenceBtn is not null) SoundTrimSilenceBtn.IsEnabled = false;
         if (CutRemoveDeadAirBtn is not null) CutRemoveDeadAirBtn.IsEnabled = false;
         try
         {
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            if (!ffmpeg.Ready)
+            {
+                ShowToast("FFmpeg is not ready on this PC.", null);
+                return;
+            }
+
+            string dir = Path.GetDirectoryName(media) ?? string.Empty;
+            string stem = Path.GetFileNameWithoutExtension(media);
+            string ext = MediaRegistry.IsVideo(media) ? ".mp4" : ".m4a";
+            string output = Path.Combine(dir, $"{stem} (no dead air){ext}");
+            for (int n = 2; File.Exists(output); n++)
+            {
+                output = Path.Combine(dir, $"{stem} (no dead air {n}){ext}");
+            }
+
             await GpuJobCoordinator.Shared.EnqueueAsync(
                 "Remove Dead Air",
                 Path.GetFileName(media),
@@ -840,6 +845,7 @@ public partial class MainWindow
         }
         finally
         {
+            EndGpuWorkflow("Remove Dead Air");
             if (SoundTrimSilenceBtn is not null) SoundTrimSilenceBtn.IsEnabled = true;
             if (CutRemoveDeadAirBtn is not null) CutRemoveDeadAirBtn.IsEnabled = true;
         }

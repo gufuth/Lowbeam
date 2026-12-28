@@ -1436,25 +1436,16 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="*" />
                                     </Grid.RowDefinitions>
-                                    <Grid Grid.Row="0" Margin="0,0,0,8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <WrapPanel Orientation="Horizontal">
-                                            <Button x:Name="SoundTranscriptOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Original" Click="SoundTranscriptOriginal_Click" />
-                                            <Button x:Name="SoundTranscriptTranslateBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="Translate the transcript into natural English right on your PC (stays offline)." />
-                                            <Button x:Name="SoundTranscriptBothBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show the original words and English translation side by side." />
-                                            <ToggleButton x:Name="SoundSpeakerLabelsToggle" Style="{StaticResource SoftToggleButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Speaker labels" Click="SoundSpeakerLabelsToggle_Click" ToolTip="Automatically label different people talking ([Speaker 1], [Speaker 2]) right on your PC." />
-                                        </WrapPanel>
-                                        <WrapPanel Grid.Column="2" Orientation="Horizontal">
-                                            <Button x:Name="SoundTranscribeNowBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Transcribe Audio" Click="SoundTranscribeNow_Click" />
-                                            <Button x:Name="SoundCopyAllBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy the full transcript text to your clipboard." />
-                                            <Button x:Name="SoundExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save the full transcript to your PC as plain text (.txt), subtitle file (.srt), formatted notes (.md), or data (.json)." />
-                                            <Button x:Name="SoundCutHighlightedBtn" Style="{StaticResource QuickActionRectButton}" Height="28" Padding="10,0" Margin="0,0,0,4" IsEnabled="False" Content="Cut Clip From Highlighted Text" Click="SoundCutHighlighted_Click" ToolTip="Select one or more transcript lines (Shift+click for a range) to save that exact segment as a new clip." />
-                                        </WrapPanel>
-                                    </Grid>
+                                    <WrapPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                                        <Button x:Name="SoundTranscriptOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Original" Click="SoundTranscriptOriginal_Click" />
+                                        <Button x:Name="SoundTranscriptTranslateBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="English" Click="SoundTranscriptTranslate_Click" ToolTip="Translate the transcript into natural English right on your PC (stays offline)." />
+                                        <Button x:Name="SoundTranscriptBothBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Both" Click="SoundTranscriptBoth_Click" ToolTip="Show the original words and English translation side by side." />
+                                        <ToggleButton x:Name="SoundSpeakerLabelsToggle" Style="{StaticResource SoftToggleButton}" Height="28" Padding="10,0" Margin="0,0,12,4" Content="Speaker labels" Click="SoundSpeakerLabelsToggle_Click" ToolTip="Automatically label different people talking ([Speaker 1], [Speaker 2]) right on your PC." />
+                                        <Button x:Name="SoundTranscribeNowBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Transcribe Audio" Click="SoundTranscribeNow_Click" />
+                                        <Button x:Name="SoundCopyAllBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Copy All" Click="WatchTextCopyAll_Click" ToolTip="Copy the full transcript text to your clipboard." />
+                                        <Button x:Name="SoundExportTranscriptBtn" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,4" Content="Export…" Click="ExportTranscript_Click" ToolTip="Save the full transcript to your PC as plain text (.txt), subtitle file (.srt), formatted notes (.md), or data (.json)." />
+                                        <Button x:Name="SoundCutHighlightedBtn" Style="{StaticResource QuickActionRectButton}" Height="28" Padding="10,0" Margin="0,0,0,4" IsEnabled="False" Content="Cut Highlighted" Click="SoundCutHighlighted_Click" ToolTip="Select one or more transcript lines (Shift+click for a range) to save that exact segment as a new clip." />
+                                    </WrapPanel>
                                     <Border Grid.Row="1" Background="#0F1012" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,0,8">
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -1887,7 +1878,7 @@
                     <TextBlock x:Name="SoundStatus" />
                 </StackPanel>
 
-                <!-- WATCH MODE 4-TAB INSPECTOR (Look | Audio & Subs | Cut & AI | Frame) -->
+                <!-- WATCH MODE 5-TAB INSPECTOR (Look | Audio | Text | Studio | Frame) -->
                 <Grid x:Name="WatchInspectorPanel" Grid.Row="0" Visibility="Visible">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -2015,12 +2006,31 @@
                                 </Border>
                             </StackPanel>
 
-                            <!-- TAB 2: AUDIO & SUBS (Segmented cleanly: Live & Subs | Dub & Clean) -->
+                            <!-- TAB 2: AUDIO & SUBS (Segmented cleanly: Live & Subs | Dub & Voice AI) -->
                             <StackPanel x:Name="AudioSubsTabContent" Visibility="Visible">
-                                <UniformGrid Rows="1" Columns="2" Margin="0,0,0,10">
+                                <UniformGrid Rows="1" Columns="2" Margin="0,0,0,8">
                                     <RadioButton x:Name="AudioSubTabLive" GroupName="WatchAudioSubTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="28" Margin="0,0,3,0" Content="Live &amp; Subs" Checked="AudioSubTab_Changed" ToolTip="Subtitles, live voice/music controls, and Meta SAM-Audio sound eraser." />
                                     <RadioButton x:Name="AudioSubTabDub" GroupName="WatchAudioSubTabs" Style="{StaticResource EnhTabStyle}" Height="28" Margin="3,0,0,0" Content="Dub &amp; Voice AI" Checked="AudioSubTab_Changed" ToolTip="Voice-cloned video dubbing, custom voice swap, and saved audio rescue exports." />
                                 </UniformGrid>
+                                <!-- Shared Export Range Bar (applies to SAM-Audio Save Copy, Dub & Voice Swap, and Audio Cleanup exports) -->
+                                <Border Background="#14171C" BorderBrush="#262B33" BorderThickness="1" CornerRadius="7" Padding="9,7" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,5">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="AudioRangeSummaryText" Text="Whole video" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" Margin="0,0,3,0" FontSize="10" Click="CutStart_Click" ToolTip="Mark Start (I)">I</Button>
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" Margin="0,0,3,0" FontSize="10" Click="CutEnd_Click" ToolTip="Mark End (O)">O</Button>
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" FontSize="10" Click="ClipClearEnhance_Click" ToolTip="Clear Start/End markers">Clear</Button>
+                                            </StackPanel>
+                                        </Grid>
+                                        <UniformGrid Rows="1">
+                                            <Button x:Name="AudioScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="24" Margin="0,0,2,0" Padding="2,0" FontSize="10.5" Click="AudioScope_Click">Whole video</Button>
+                                            <Button x:Name="AudioScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="24" Margin="2,0,2,0" Padding="2,0" FontSize="10.5" Click="AudioScope_Click">Marked</Button>
+                                            <Button x:Name="AudioScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="24" Margin="2,0,0,0" Padding="2,0" FontSize="10.5" Click="AudioScope_Click">10s test</Button>
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
                                 <StackPanel x:Name="AudioLivePanel" Visibility="Visible">
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
@@ -2235,7 +2245,7 @@
                                                 <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                         </StackPanel>
-                                        <TextBox x:Name="WatchSamAudioPromptBox" Height="30" Padding="8,5" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Short plain description of the sound to remove or isolate (e.g. rapping, singing, background music, sirens, coughing)." />
+                                        <TextBox x:Name="WatchSamAudioPromptBox" Height="30" Padding="8,0" VerticalContentAlignment="Center" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Short plain description of the sound to remove or isolate (e.g. rapping, singing, background music, sirens, coughing)." />
                                         <WrapPanel Margin="0,6,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="rapping" Content="Rapping" Click="SamAudioPresetChip_Click" />
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="singing" Content="Singing" Click="SamAudioPresetChip_Click" />
@@ -2300,21 +2310,10 @@
 
                                 <Border Background="#181B20" BorderBrush="#4A3E24" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
                                     <StackPanel>
-                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                             <Border Width="6" Height="6" CornerRadius="3" Background="#E6BC6A" VerticalAlignment="Center" Margin="0,0,6,0" />
                                             <TextBlock Text="SAVES A CLEANED COPY" Foreground="#E6BC6A" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
                                         </StackPanel>
-                                        <TextBlock x:Name="AudioRangeSummaryText" Text="Whole video" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
-                                        <UniformGrid Rows="1" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="CutStart_Click" ToolTip="Mark Start (I) at current position">Start (I)</Button>
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="CutEnd_Click" ToolTip="Mark End (O) at current position">End (O)</Button>
-                                            <Button Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="ClipClearEnhance_Click" ToolTip="Clear Start/End markers">Clear</Button>
-                                        </UniformGrid>
-                                        <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <Button x:Name="AudioScopeWholeBtn" Tag="whole" Style="{StaticResource SoftButton}" Height="25" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">Whole video</Button>
-                                            <Button x:Name="AudioScopeMarkedBtn" Tag="marked" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,2,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">Marked</Button>
-                                            <Button x:Name="AudioScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="25" Margin="2,0,0,0" Padding="2,0" FontSize="11" Click="AudioScope_Click">10s test</Button>
-                                        </UniformGrid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Fast cleanup that removes steady hiss, fan noise, and traffic while keeping real voices natural — never invents fake words.">Save noise-free copy</Button></Grid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhLavaSrButton" Tag="lavasr" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Makes muffled, distant, or phone-recorded voices sound crisp and clear in a saved copy — without inventing gibberish."><TextBlock Text="Rescue Muffled Voice (48 kHz)" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Heavy-duty cleanup for hollow room echo, bathroom reverb, or noisy old recordings — keeps real speech intact."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
@@ -2352,36 +2351,19 @@
                                 </StackPanel>
                             </StackPanel>
 
-                            <!-- TAB 3: STUDIO (Cut + Restore + Mask & FX + This Frame) -->
+                            <!-- TAB 3: STUDIO (AI Studio first so Restore / Mask & FX are immediately visible above the fold) -->
                             <StackPanel x:Name="CutAiTabContent" Visibility="Collapsed">
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
-                                        <TextBlock Text="MARK SECTION &amp; CUT" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
-                                        <TextBlock Text="Mark a section here, then pick ‘Marked’ in the AI cards below to work on just that part." Foreground="{StaticResource DimTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,6" />
-                                        <TextBlock x:Name="CutSectionSummaryText" Text="No markers set — press I (start) and O (end) anytime" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap" />
-                                        <UniformGrid Rows="1" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Padding="2,0" Content="Mark Start (I)" Click="CutStart_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Padding="2,0" Content="Mark End (O)" Click="CutEnd_Click" />
-                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Padding="2,0" Content="Clear" Click="ClipClearEnhance_Click" />
-                                        </UniformGrid>
-                                        <UniformGrid Rows="1" Margin="0,0,0,8">
-                                            <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
-                                            <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="4,0,0,0" Content="Save Cut Clip" Click="CutGo_Click" />
-                                        </UniformGrid>
-                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (whole file, saves a copy)" Click="RemoveDeadAir_Click" ToolTip="Cuts out long silent pauses (over 0.6 seconds) across the whole file into a new copy. Ignores Start/End markers; your original stays untouched." />
-                                        <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" Checked="CutExactBox_Changed" Unchecked="CutExactBox_Changed" ToolTip="Re-saves the video so your cut starts on the exact frame you picked instead of jumping to the nearest keyframe." />
-                                        <StackPanel Visibility="Collapsed">
-                                            <Button x:Name="CutStartButton" Click="CutStart_Click" />
-                                            <Button x:Name="CutEndButton" Click="CutEnd_Click" />
-                                            <TextBlock x:Name="CutRangeText" />
-                                            <Button x:Name="CutGoButton" Click="CutGo_Click" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
-                                    <StackPanel>
-                                        <TextBlock Text="AI ENHANCE VIDEO" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="AI STUDIO" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" Margin="0,0,3,0" FontSize="10" Click="CutStart_Click" ToolTip="Mark Start (I)">I</Button>
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" Margin="0,0,3,0" FontSize="10" Click="CutEnd_Click" ToolTip="Mark End (O)">O</Button>
+                                                <Button Style="{StaticResource SoftButton}" Height="21" Padding="6,0" FontSize="10" Click="ClipClearEnhance_Click" ToolTip="Clear Start/End markers">Clear</Button>
+                                            </StackPanel>
+                                        </Grid>
                                         <TextBlock x:Name="VideoRangeSummaryText" Text="Next 10s from current spot" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,6" TextTrimming="CharacterEllipsis" />
                                         <UniformGrid Rows="1" Margin="0,0,0,8">
                                             <Button x:Name="VideoScope10sBtn" Tag="10s" Style="{StaticResource SoftButton}" Height="26" Margin="0,0,2,0" Padding="2,0" FontSize="11" Click="VideoScope_Click">10s preview</Button>
@@ -2395,11 +2377,13 @@
                                             <Button x:Name="PicLen60" Tag="60" Click="PicLen_Click">60s</Button>
                                         </UniformGrid>
                                         <CheckBox x:Name="WatchCloudGpuToggle" Visibility="Collapsed" Content="Use Cloud GPU (Colab) for heavy video" Margin="0,0,0,8" Foreground="{StaticResource TextBrush}" FontSize="11" AutomationProperties.Name="Use Cloud GPU for heavy video jobs" Click="WatchCloudGpuToggle_Click" ToolTip="Configure Colab Cloud GPU inside Settings." />
-                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,8">
+                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,6">
                                             <RadioButton x:Name="EnhTabClip" GroupName="EnhTabs" IsChecked="True" Style="{StaticResource EnhTabStyle}" Height="26" Margin="0,0,2,0" Checked="EnhTab_Changed">Restore</RadioButton>
                                             <RadioButton x:Name="EnhTabFx" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,2,0" Checked="EnhTab_Changed">Mask &amp; FX</RadioButton>
                                             <RadioButton x:Name="EnhTabFrame" GroupName="EnhTabs" Style="{StaticResource EnhTabStyle}" Height="26" Margin="2,0,0,0" Checked="EnhTab_Changed">This frame</RadioButton>
                                         </UniformGrid>
+                                        <ProgressBar x:Name="EnhProgress" Height="3" Minimum="0" Maximum="100" Margin="0,0,0,4" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
+                                        <TextBlock x:Name="EnhStatus" Margin="0,0,0,8" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="One GPU job at a time." />
                                         <StackPanel x:Name="EnhClipPanel">
                                             <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                                                 <Border Width="6" Height="6" CornerRadius="3" Background="#5EA8DC" VerticalAlignment="Center" Margin="0,0,6,0" />
@@ -2548,8 +2532,6 @@
                                             <Grid Margin="0,0,0,6"><Button x:Name="EnhColourButton" Tag="colour" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Colorize this frame</Button></Grid>
                                             <Grid Margin="0,0,0,4"><Button x:Name="EnhCutoutButton" Tag="cutout" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="Enh_Click">Remove background</Button></Grid>
                                         </StackPanel>
-                                        <ProgressBar x:Name="EnhProgress" Height="3" Minimum="0" Maximum="100" Margin="0,6,0,0" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
-                                        <TextBlock x:Name="EnhStatus" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="One GPU job at a time." />
                                         <Border x:Name="WatchCompareBar" Visibility="Collapsed" Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,8,0,0">
                                             <StackPanel>
                                                 <TextBlock x:Name="WatchCompareTitleText" Text="Compare attached · Hold \ to peek original" Foreground="#5EA8DC" FontSize="10.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
@@ -2565,6 +2547,30 @@
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="CUT &amp; TRIM CLIP" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <TextBlock x:Name="CutSectionSummaryText" Text="No markers set — press I (start) and O (end) anytime" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                        <UniformGrid Rows="1" Margin="0,0,0,6">
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Padding="2,0" Content="Mark Start (I)" Click="CutStart_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,3,0" Padding="2,0" Content="Mark End (O)" Click="CutEnd_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Padding="2,0" Content="Clear" Click="ClipClearEnhance_Click" />
+                                        </UniformGrid>
+                                        <UniformGrid Rows="1" Margin="0,0,0,8">
+                                            <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="0,0,4,0" Content="Timeline Trim Bar" Click="ClipButton_Click" />
+                                            <Button Style="{StaticResource QuickActionRectButton}" Height="30" Margin="4,0,0,0" Content="Save Cut Clip" Click="CutGo_Click" />
+                                        </UniformGrid>
+                                        <Button x:Name="CutRemoveDeadAirBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,0,8" Content="Remove Dead Air (Save Copy)" Click="RemoveDeadAir_Click" ToolTip="Cuts out long silent pauses (over 0.6 seconds) across the whole file into a new copy. Ignores Start/End markers; your original stays untouched." />
+                                        <CheckBox x:Name="CutExactBox" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Content="Frame-exact cut (re-encode)" Checked="CutExactBox_Changed" Unchecked="CutExactBox_Changed" ToolTip="Re-saves the video so your cut starts on the exact frame you picked instead of jumping to the nearest keyframe." />
+                                        <StackPanel Visibility="Collapsed">
+                                            <Button x:Name="CutStartButton" Click="CutStart_Click" />
+                                            <Button x:Name="CutEndButton" Click="CutEnd_Click" />
+                                            <TextBlock x:Name="CutRangeText" />
+                                            <Button x:Name="CutGoButton" Click="CutGo_Click" />
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
 
@@ -2934,7 +2940,7 @@
                                                 <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                         </StackPanel>
-                                        <TextBox x:Name="PicturePromptEditBox" Height="32" Padding="8,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="Remove harsh glare and balance lighting" ToolTip="Type what to change in plain English." />
+                                        <TextBox x:Name="PicturePromptEditBox" Height="32" Padding="8,0" VerticalContentAlignment="Center" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="Remove harsh glare and balance lighting" ToolTip="Type what to change in plain English." />
                                         <WrapPanel Margin="0,6,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="Remove harsh glare and reflections" Content="Remove glare" Click="PicturePromptChip_Click" />
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="Make the lighting warm golden sunset" Content="Warm sunset" Click="PicturePromptChip_Click" />
@@ -3231,7 +3237,7 @@
                                             <Border Width="6" Height="6" CornerRadius="3" Background="#5EA8DC" VerticalAlignment="Center" Margin="0,0,6,0" />
                                             <TextBlock Text="ERASE ANY SOUND BY NAME (SAM-AUDIO)" Foreground="#5EA8DC" FontSize="9.5" FontWeight="Bold" VerticalAlignment="Center" />
                                         </StackPanel>
-                                        <TextBox x:Name="SoundSamAudioPromptBox" Height="30" Padding="8,5" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Type any sound to erase or isolate (e.g. rapping, singing, sirens, barking)." />
+                                        <TextBox x:Name="SoundSamAudioPromptBox" Height="30" Padding="8,0" VerticalContentAlignment="Center" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2E3642" BorderThickness="1" FontSize="12" Text="rapping" ToolTip="Type any sound to erase or isolate (e.g. rapping, singing, sirens, barking)." />
                                         <WrapPanel Margin="0,6,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="rapping" Content="Rapping" Click="SamAudioPresetChip_Click" />
                                             <Button Style="{StaticResource SoftButton}" Height="22" Padding="7,0" Margin="0,0,4,4" FontSize="10.5" Tag="singing" Content="Singing" Click="SamAudioPresetChip_Click" />
@@ -3254,6 +3260,7 @@
                                                 <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" FontSize="10.5" Content="Setup (30s)…" Click="SamAudioSetup_Click" />
                                             </Grid>
                                         </Border>
+                                        <TextBlock x:Name="SoundSamAudioStatusText" Text="" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed" />
                                     </StackPanel>
                                 </Border>
                                 <!-- VOICE DUB & VOICE SWAP (Sound Mode parity · Qwen3-TTS) -->

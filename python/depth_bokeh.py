@@ -85,27 +85,26 @@ def main() -> int:
             frame_bytes = w * h * 3
             ema_depth: np.ndarray | None = None
             ema_alpha = 0.72
+            # Scale blur kernel proportionally to frame size so 4K and 480p have matching bokeh strength.
+            scale_ratio = max(0.5, min(2.5, max(w, h) / 1080.0))
+            eff_radius = max(11, int(round(blur_radius * scale_ratio)) | 1)
             count = 0
             with torch.inference_mode():
                 while True:
                     raw = read_exact(dec.stdout, frame_bytes)
                     if not raw or len(raw) < frame_bytes:
                         break
-                    rgb = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3).copy()
+                    rgb = np.frombuffer(raw, dtype=np.uint8).reshape(h, w, 3)
                     inputs = processor(images=Image.fromarray(rgb), return_tensors="pt")
                     inputs = {k: v.to(device=device, dtype=dtype if v.is_floating_point() else v.dtype) for k, v in inputs.items()}
-                    pred = model(**inputs).predicted_depth
-                    depth = torch.nn.functional.interpolate(
-                        pred.unsqueeze(1).float(),
-                        size=(h, w),
-                        mode="bicubic",
-                        align_corners=False,
-                    ).squeeze().cpu().numpy()
-
-                    # Robust percentile normalization prevents single-pixel outliers from pumping focus.
-                    lo = float(np.percentile(depth, 3))
-                    hi = float(np.percentile(depth, 97))
-                    d_norm = np.clip((depth - lo) / max(1e-5, hi - lo), 0.0, 1.0).astype(np.float32)
+                    pred = model(**inputs).predicted_depth.float()
+                    # Normalize on the small native depth map first (avoids 4K 8.3M-float CPU percentile bottleneck).
+                    pred_np = pred.squeeze().cpu().numpy()
+                    lo = float(np.percentile(pred_np, 3))
+                    hi = float(np.percentile(pred_np, 97))
+                    d_small = np.clip((pred_np - lo) / max(1e-5, hi - lo), 0.0, 1.0).astype(np.float32)
+                    d_norm = cv2.resize(d_small, (w, h), interpolation=cv2.INTER_CUBIC)
+                    d_norm = np.clip(d_norm, 0.0, 1.0)
 
                     if ema_depth is None:
                         ema_depth = d_norm
@@ -115,7 +114,7 @@ def main() -> int:
                         a = 0.95 if diff > 0.25 else ema_alpha
                         ema_depth = a * d_norm + (1.0 - a) * ema_depth
 
-                    out_rgb = _apply_bokeh(rgb, ema_depth, focus_cut, blur_radius)
+                    out_rgb = _apply_bokeh(rgb, ema_depth, focus_cut, eff_radius)
                     enc.stdin.write(out_rgb.tobytes())
                     count += 1
                     if count % 8 == 0 or count >= total_frames:

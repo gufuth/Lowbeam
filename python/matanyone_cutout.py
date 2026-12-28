@@ -22,7 +22,8 @@ import cv2
 import numpy as np
 import torch
 
-FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
+from _video_pipe import FFMPEG_DEFAULT, FFPROBE_DEFAULT, probe_nvenc_available, probe_video, resolve_bin
+
 LOCAL_COMP = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components")
 MATANYONE_REPO = os.path.join(LOCAL_COMP, "Models", "MatAnyone2", "repo")
 MATANYONE_WEIGHTS = os.path.join(LOCAL_COMP, "Models", "MatAnyone2", "weights")
@@ -31,11 +32,11 @@ SAM2_MODEL_DIR = os.path.join(LOCAL_COMP, "Models", "SAM2", "sam2.1-hiera-tiny")
 
 def _refine_frame0_mask_with_sam2(frame0_rgb: np.ndarray, painted_bin: np.ndarray, device: str) -> np.ndarray:
     """Use SAM 2.1 Tiny on frame 0 alone to turn a rough brush stroke into a crisp full-person mask."""
-    if not os.path.isdir(SAM2_MODEL_DIR):
-        return painted_bin
     ys, xs = np.nonzero(painted_bin > 0)
     if len(xs) == 0:
-        return painted_bin
+        raise RuntimeError("Painted mask is empty. Paint over the person first.")
+    if not os.path.isdir(SAM2_MODEL_DIR):
+        raise FileNotFoundError(f"SAM 2.1 model directory missing: {SAM2_MODEL_DIR}")
     from transformers import Sam2Model, Sam2Processor
 
     h, w = frame0_rgb.shape[:2]
@@ -56,9 +57,9 @@ def _refine_frame0_mask_with_sam2(frame0_rgb: np.ndarray, painted_bin: np.ndarra
         refined = (arr > 0).astype(np.uint8) * 255
         if refined.shape[:2] != (h, w):
             refined = cv2.resize(refined, (w, h), interpolation=cv2.INTER_NEAREST)
-        return refined if np.any(refined) else painted_bin
-    except Exception:
-        return painted_bin
+        if not np.any(refined):
+            raise RuntimeError("SAM 2.1 could not detect a person under the painted mask. Paint a wider stroke over the subject.")
+        return refined
     finally:
         del mdl
         del proc
@@ -75,11 +76,18 @@ def main() -> int:
     ap.add_argument("--bg-mode", choices=["green", "blur", "alpha"], default="green")
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--duration", type=float, default=15.0)
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     args = ap.parse_args()
+
+    ff = resolve_bin(args.ffmpeg or FFMPEG_DEFAULT, "ffmpeg")
+    ffp = resolve_bin(args.ffprobe or FFPROBE_DEFAULT, "ffprobe")
 
     inp = os.path.abspath(args.input)
     mask_in = os.path.abspath(args.mask)
     out_path = os.path.abspath(args.output)
+    if args.bg_mode == "alpha" and not out_path.lower().endswith(".webm"):
+        raise ValueError("Transparent alpha cutout requires a .webm output path.")
     if not os.path.isfile(inp) or not os.path.isfile(mask_in):
         raise FileNotFoundError("Input video or mask is missing.")
     if not os.path.isdir(MATANYONE_REPO) or not os.path.isdir(MATANYONE_WEIGHTS):
@@ -97,18 +105,18 @@ def main() -> int:
     if device == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    from _video_pipe import probe_video
-
-    _, _, probed_fps, fps_raw, _, _, _ = probe_video(inp)
+    _, _, probed_fps, fps_raw, _, _, _ = probe_video(inp, ffprobe=ffp)
     with tempfile.TemporaryDirectory(prefix="lowbeam_mat2_") as tmp:
         clip_mp4 = os.path.join(tmp, "clip.mp4")
         print("PROGRESS 5|Preparing video section…", flush=True)
+        # Cap longest edge to 1280px (covers both 4K landscape and 4K portrait safely).
+        scale_vf = f"fps={fps_raw},scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))',scale=trunc(iw/2)*2:trunc(ih/2)*2"
         subprocess.run(
             [
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                ff, "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{start:.3f}", "-i", inp, "-t", f"{dur:.3f}",
                 "-fps_mode", "cfr",
-                "-vf", f"fps={fps_raw},scale='min(1280,iw)':-2,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-vf", scale_vf,
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "16", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", clip_mp4,
             ],
@@ -137,13 +145,14 @@ def main() -> int:
         if m.shape[:2] != (h, w):
             m = cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
         _, bin_mask0 = cv2.threshold(m, 32, 255, cv2.THRESH_BINARY)
+        if not np.any(bin_mask0):
+            raise RuntimeError("Painted mask is empty. Paint over the person first.")
 
         print("PROGRESS 12|Snapping mask to person (SAM 2.1)…", flush=True)
         seed_mask = _refine_frame0_mask_with_sam2(cv2.cvtColor(frame0_bgr, cv2.COLOR_BGR2RGB), bin_mask0, device)
 
         print("PROGRESS 20|Loading MatAnyone 2 hair-accurate matting…", flush=True)
         model = MatAnyone2.from_pretrained(MATANYONE_WEIGHTS, local_files_only=True).to(device).eval()
-        processor = InferenceCore(model, cfg=model.cfg, device=device)
 
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         is_alpha = args.bg_mode == "alpha" or out_path.lower().endswith(".webm")
@@ -151,18 +160,18 @@ def main() -> int:
 
         if is_alpha:
             enc_cmds = [[
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                ff, "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", f"{fps:.4f}", "-i", "pipe:0",
                 "-i", clip_mp4,
                 "-map", "0:v:0", "-map", "1:a:0?",
-                "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", "26", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "5",
+                "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", "26", "-b:v", "0", "-deadline", "good", "-cpu-used", "4",
                 "-c:a", "libopus", "-b:a", "128k", "-shortest", tmp_out,
             ]]
         else:
             enc_cmds = []
-            if w >= 160 and h >= 144:
+            if w >= 160 and h >= 144 and probe_nvenc_available(ff):
                 enc_cmds.append([
-                    FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                    ff, "-hide_banner", "-loglevel", "error", "-y",
                     "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", f"{fps:.4f}", "-i", "pipe:0",
                     "-i", clip_mp4,
                     "-map", "0:v:0", "-map", "1:a:0?",
@@ -170,7 +179,7 @@ def main() -> int:
                     "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", tmp_out,
                 ])
             enc_cmds.append([
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                ff, "-hide_banner", "-loglevel", "error", "-y",
                 "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", f"{fps:.4f}", "-i", "pipe:0",
                 "-i", clip_mp4,
                 "-map", "0:v:0", "-map", "1:a:0?",
@@ -180,6 +189,7 @@ def main() -> int:
 
         green_bg = np.array([120.0, 255.0, 155.0], dtype=np.float32).reshape(1, 1, 3)
         n_warmup = 6
+        processor = None
         try:
             rendered = False
             for enc_cmd in enc_cmds:

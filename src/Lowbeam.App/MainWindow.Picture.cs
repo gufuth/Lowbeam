@@ -297,15 +297,16 @@ public partial class MainWindow
             ShowToast("Open a video first.", null);
             return;
         }
-        if (GpuJobCoordinator.Shared.IsBusy)
+        if (!TryBeginGpuWorkflow("HDR → SDR Tone-Map", out string? busyReason))
         {
-            ShowToast("Another GPU job is already running. Wait for it or cancel it first.", null);
+            ShowToast(busyReason!, null);
             return;
         }
 
         FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
         if (!ffmpeg.Ready)
         {
+            EndGpuWorkflow("HDR → SDR Tone-Map");
             ShowToast("FFmpeg is not ready on this PC.", null);
             return;
         }
@@ -327,6 +328,10 @@ public partial class MainWindow
                 cts.Token);
             RememberCopy(outPath, "HDR → SDR tone-mapped");
             RefreshRecentCopies();
+            if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(outPath, isWholeVideo: true);
+            }
             ActionStatusText.Text = $"Saved {Path.GetFileName(outPath)}";
             ShowToast($"Saved SDR tone-mapped copy: {Path.GetFileName(outPath)}", outPath);
         }
@@ -341,6 +346,7 @@ public partial class MainWindow
         finally
         {
             _hdrExportCts = null;
+            EndGpuWorkflow("HDR → SDR Tone-Map");
             WatchHdrToSdrBtn.Content = "Fix Washed-Out HDR (SDR Export)";
         }
     }

@@ -44,10 +44,11 @@ internal static class ToolHealthService
             File.Exists(visionPy) ? visionPy : "Missing .venv-vision");
 
         string audioPy = LowbeamPaths.AudioPython;
+        string qwenPy = LowbeamPaths.QwenPython;
         ToolHealthEntry audio = new(
-            "Audio CUDA Python",
-            File.Exists(audioPy),
-            File.Exists(audioPy) ? audioPy : "Missing .venv-audio");
+            "Audio & Qwen CUDA Python",
+            File.Exists(audioPy) && File.Exists(qwenPy),
+            $"Audio={(File.Exists(audioPy) ? "OK" : "missing")} · Qwen={(File.Exists(qwenPy) ? "OK" : "missing")}");
 
         string whisperDir = LowbeamPaths.WhisperCppDirectory;
         string toolsWhisperDir = Path.Combine(LowbeamPaths.ToolsRoot, "whispercpp");
@@ -113,12 +114,19 @@ internal static class ToolHealthService
         bool hasOcr = File.Exists(LowbeamPaths.OcrFrameScript);
         bool hasDiarize = File.Exists(LowbeamPaths.DiarizeScript);
         bool hasSiglip2 = File.Exists(LowbeamPaths.Siglip2Script);
+        bool hasCodeFormer = EnhanceCopyService.FindCodeFormerModel() is not null && File.Exists(LowbeamPaths.CodeFormerVideoScript);
+        bool hasSam2Fx = EnhanceCopyService.FindSam2ModelDir() is not null && File.Exists(LowbeamPaths.Sam2FxScript);
+        bool hasMatAnyone2 = EnhanceCopyService.FindMatAnyone2Dir() is not null && File.Exists(LowbeamPaths.MatAnyoneCutoutScript);
+        bool hasDepthV2 = EnhanceCopyService.FindDepthV2ModelDir() is not null && File.Exists(LowbeamPaths.DepthBokehScript);
+        bool hasQwenTts = File.Exists(LowbeamPaths.QwenPython) && EnhanceCopyService.FindQwenTtsModelDir() is not null && File.Exists(LowbeamPaths.VoiceDubSwapScript);
+        bool hasOmniGen = EnhanceCopyService.FindOmniGenModelDir() is not null && File.Exists(LowbeamPaths.PhotoPromptEditScript);
 
-        bool enhReady = hasDarkIr && hasBiRefNet && hasLaMa && hasUpscale && hasRife426 && (hasSubRoformer || hasRoformer) && hasResemble;
+        bool enhReady = hasDarkIr && hasBiRefNet && hasLaMa && hasUpscale && hasRife426 && (hasSubRoformer || hasRoformer) && hasResemble
+            && hasCodeFormer && hasSam2Fx && hasMatAnyone2 && hasDepthV2 && hasQwenTts && hasOmniGen;
         ToolHealthEntry enhance = new(
             "2026 Vision & Audio AI",
             enhReady,
-            $"DarkIR={hasDarkIr}, BiRefNet={hasBiRefNet}, LaMa={hasLaMa}, Upscale={hasUpscale}, PULSE={hasPulse}, PMRF={hasPmrf}, RIFE4.26={hasRife426}, SubRoformer={hasSubRoformer}, SC-Former={hasScFormer}, RoFormer={hasRoformer}, Resemble={hasResemble}, MossFormer2={hasMossFormer}, ProPainter={hasProPainter}, SigLIP2={hasSiglip2}, RapidOCR={hasOcr}, Speakers={hasDiarize}");
+            $"DarkIR={hasDarkIr}, BiRefNet={hasBiRefNet}, LaMa={hasLaMa}, Upscale={hasUpscale}, PULSE={hasPulse}, PMRF={hasPmrf}, CodeFormer={hasCodeFormer}, SAM2FX={hasSam2Fx}, MatAnyone2={hasMatAnyone2}, DepthV2={hasDepthV2}, Qwen3TTS={hasQwenTts}, OmniGen={hasOmniGen}, RIFE4.26={hasRife426}, SubRoformer={hasSubRoformer}, RoFormer={hasRoformer}, Resemble={hasResemble}, MossFormer2={hasMossFormer}, ProPainter={hasProPainter}, SigLIP2={hasSiglip2}, RapidOCR={hasOcr}, Speakers={hasDiarize}");
 
         string llamaServer = LocalLlmTranslationService.FindLlamaServer();
         string llamaModel = LocalLlmTranslationService.FindTranslationModel();

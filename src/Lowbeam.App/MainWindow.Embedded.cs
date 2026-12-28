@@ -237,6 +237,13 @@ public partial class MainWindow
             _subsGenerated = false;
             if (mediaChanged)
             {
+                _voiceDubCts?.Cancel();
+                _studioFxCts?.Cancel();
+                _hdrExportCts?.Cancel();
+                _propainterCts?.Cancel();
+                _samAudioCts?.Cancel();
+                _soundAudioEnhanceCts?.Cancel();
+                _enhCancellation?.Cancel();
                 _hardToHearResult = null;
                 _hardToHearBookmark = null;
                 HardToHearReviewPanel.Visibility = Visibility.Collapsed;

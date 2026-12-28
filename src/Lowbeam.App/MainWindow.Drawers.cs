@@ -61,7 +61,7 @@ public partial class MainWindow
             ResetEnhButtons();
         }
 
-        ActionStatusText.Text = "Cut & AI";
+        ActionStatusText.Text = "Studio";
     }
 
     private void CloseTools()

@@ -26,8 +26,10 @@ import numpy as np
 import soundfile as sf
 import torch
 
-FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
-FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
+from _video_pipe import FFMPEG_DEFAULT, FFPROBE_DEFAULT, resolve_bin
+
+FFMPEG = resolve_bin(FFMPEG_DEFAULT, "ffmpeg")
+FFPROBE = resolve_bin(FFPROBE_DEFAULT, "ffprobe")
 DEFAULT_MODEL_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", ""),
     "Lowbeam",
@@ -82,74 +84,90 @@ def _parse_srt(path: str) -> list[SrtCue]:
         en = h2 * 3600 + m2 * 60 + s2 + ms2 / 1000.0
         text_lines = [ln for ln in lines[ts_idx + 1 :] if not _TAG_RE.match(ln)]
         text = " ".join(text_lines).strip()
-        # Strip inline SDH tags like [Music] or [Laughter] from spoken TTS lines.
-        text = re.sub(r"\[[^\]]+\]", "", text).strip()
-        text = re.sub(r"\s+", " ", text)
+        # Strip inline SDH tags [Music], HTML tags <i>/<b>, and ASS tags {\an8} from spoken TTS lines.
+        text = re.sub(r"\[[^\]]+\]", "", text)
+        text = re.sub(r"<[^>]+>", "", text)
+        text = re.sub(r"\{[^}]+\}", "", text)
+        text = re.sub(r"\s+", " ", text).strip()
         if text and en > st + 0.15:
             cues.append(SrtCue(st, en, text))
     return cues
 
 
-def _extract_clean_ref_wav(src_path: str, out_wav: str, max_sec: float = 7.0) -> None:
+def _extract_clean_ref_wav(src_path: str, out_wav: str, max_sec: float = 7.0, ffmpeg: str | None = None) -> None:
     """Extract the highest-speech-energy 5-7s window as 24 kHz mono WAV (prevents pitch drift in Qwen3-TTS)."""
+    ff = ffmpeg or FFMPEG
     tmp_full = out_wav + ".full.wav"
-    subprocess.run(
-        [
-            FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-            "-i", src_path, "-t", "90", "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", tmp_full,
-        ],
-        check=True,
-    )
-    try:
-        data, sr = sf.read(tmp_full, dtype="float32")
-        if data.ndim > 1:
-            data = data.mean(axis=1)
-        total = len(data)
-        win = min(total, int(sr * max_sec))
-        if total <= win:
-            best = data
-        else:
-            step = max(1, sr // 2)
-            best_start = 0
-            best_score = -1.0
-            for s in range(0, total - win + 1, step):
-                seg = data[s : s + win]
-                rms = float(np.sqrt(np.mean(seg * seg) + 1e-12))
-                # Favor steady active speech (high 60th-percentile envelope, not a single loud pop)
-                active = float(np.mean(np.abs(seg) > 0.015))
-                score = rms * (0.4 + active)
-                if score > best_score:
-                    best_score = score
-                    best_start = s
-            best = data[best_start : best_start + win]
-        peak = float(np.max(np.abs(best))) if len(best) else 0.0
-        if peak > 1e-4:
-            best = best * (0.88 / peak)
-        sf.write(out_wav, best, sr, subtype="PCM_16")
-    finally:
-        if os.path.isfile(tmp_full):
-            try:
-                os.remove(tmp_full)
-            except OSError:
-                pass
+    for scan_start, scan_len in ((0.0, 90.0), (90.0, 180.0)):
+        cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
+        if scan_start > 0:
+            cmd += ["-ss", f"{scan_start:.1f}"]
+        cmd += ["-i", src_path, "-t", f"{scan_len:.1f}", "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", tmp_full]
+        r = subprocess.run(cmd, capture_output=True)
+        if r.returncode != 0 or not os.path.isfile(tmp_full) or os.path.getsize(tmp_full) < 2048:
+            if scan_start == 0:
+                raise RuntimeError("Could not extract any audio from the speaker reference file.")
+            break
+        try:
+            data, sr = sf.read(tmp_full, dtype="float32")
+            if data.ndim > 1:
+                data = data.mean(axis=1)
+            total = len(data)
+            win = min(total, int(sr * max_sec))
+            if total <= win:
+                best = data
+            else:
+                step = max(1, sr // 2)
+                best_start = 0
+                best_score = -1.0
+                for s in range(0, total - win + 1, step):
+                    seg = data[s : s + win]
+                    rms = float(np.sqrt(np.mean(seg * seg) + 1e-12))
+                    active = float(np.mean(np.abs(seg) > 0.015))
+                    score = rms * (0.4 + active)
+                    if score > best_score:
+                        best_score = score
+                        best_start = s
+                best = data[best_start : best_start + win]
+            peak = float(np.max(np.abs(best))) if len(best) else 0.0
+            rms_best = float(np.sqrt(np.mean(best * best) + 1e-12)) if len(best) else 0.0
+            if peak > 0.005 and rms_best > 0.001:
+                best = best * (0.88 / peak)
+                sf.write(out_wav, best, sr, subtype="PCM_16")
+                return
+        finally:
+            if os.path.isfile(tmp_full):
+                try:
+                    os.remove(tmp_full)
+                except OSError:
+                    pass
+    raise RuntimeError("No audible voice was found in the reference audio sample.")
 
 
-def _fit_audio_to_duration(wav: np.ndarray, sr: int, target_sec: float, tmp_dir: str, idx: int) -> np.ndarray:
-    """Gently time-stretch synthesized speech with FFmpeg atempo (0.85..1.35x) if it overflows the cue slot."""
+def _fit_audio_to_duration(wav: np.ndarray, sr: int, target_sec: float, tmp_dir: str, idx: int, ffmpeg: str | None = None) -> np.ndarray:
+    """Time-stretch synthesized speech cleanly (chaining FFmpeg atempo up to 1.85x) so lines never collide."""
+    ff = ffmpeg or FFMPEG
     cur_sec = len(wav) / float(sr)
-    if cur_sec <= target_sec * 1.05 or target_sec < 0.4:
+    if cur_sec <= target_sec * 1.03 or target_sec < 0.25:
         return wav
-    ratio = min(1.38, max(0.85, cur_sec / max(0.35, target_sec)))
+    ratio = min(1.85, max(0.85, cur_sec / max(0.25, target_sec)))
     if abs(ratio - 1.0) < 0.04:
         return wav
     in_p = os.path.join(tmp_dir, f"c_{idx}_in.wav")
     out_p = os.path.join(tmp_dir, f"c_{idx}_out.wav")
     sf.write(in_p, wav, sr, subtype="PCM_16")
+    # Build valid atempo filter chain (each stage strictly within [0.5, 2.0])
+    stages: list[str] = []
+    rem = ratio
+    while rem > 2.0:
+        stages.append("atempo=2.0")
+        rem /= 2.0
+    stages.append(f"atempo={rem:.4f}")
     try:
         subprocess.run(
             [
-                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-                "-i", in_p, "-filter:a", f"atempo={ratio:.4f}", "-ar", str(sr), "-ac", "1", out_p,
+                ff, "-hide_banner", "-loglevel", "error", "-y",
+                "-i", in_p, "-filter:a", ",".join(stages), "-ar", str(sr), "-ac", "1", out_p,
             ],
             check=True,
         )
@@ -168,29 +186,25 @@ def _fit_audio_to_duration(wav: np.ndarray, sr: int, target_sec: float, tmp_dir:
                     pass
 
 
-def _probe_duration(path: str) -> float:
-    try:
-        out = subprocess.check_output(
-            [FFPROBE, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-            text=True,
-        ).strip()
-        return max(0.5, float(out))
-    except Exception:
-        return 10.0
+def _probe_duration(path: str, ffprobe: str | None = None) -> float:
+    ffp = ffprobe or FFPROBE
+    out = subprocess.check_output(
+        [ffp, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+        text=True,
+    ).strip()
+    return max(0.5, float(out))
 
 
-def _has_real_video(path: str) -> bool:
-    try:
-        out = subprocess.check_output(
-            [FFPROBE, "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_type,disposition=attached_pic", "-of", "csv=p=0", path],
-            text=True,
-        )
-        for ln in out.splitlines():
-            p = [x.strip().lower() for x in ln.split(",")]
-            if p and p[0] == "video" and (len(p) < 2 or p[1] != "1"):
-                return True
-    except Exception:
-        pass
+def _has_real_video(path: str, ffprobe: str | None = None) -> bool:
+    ffp = ffprobe or FFPROBE
+    out = subprocess.check_output(
+        [ffp, "-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_type,disposition=attached_pic", "-of", "csv=p=0", path],
+        text=True,
+    )
+    for ln in out.splitlines():
+        p = [x.strip().lower() for x in ln.split(",")]
+        if p and p[0] == "video" and (len(p) < 2 or p[1] != "1"):
+            return True
     return False
 
 
@@ -206,8 +220,13 @@ def main() -> int:
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--duration", type=float, default=0.0)
     ap.add_argument("--model-dir", default=DEFAULT_MODEL_DIR)
+    ap.add_argument("--ffmpeg", default=None)
+    ap.add_argument("--ffprobe", default=None)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
+
+    ff = resolve_bin(args.ffmpeg or FFMPEG_DEFAULT, "ffmpeg")
+    ffp = resolve_bin(args.ffprobe or FFPROBE_DEFAULT, "ffprobe")
 
     if args.self_test:
         from qwen_tts import Qwen3TTSModel
@@ -226,7 +245,7 @@ def main() -> int:
         raise FileNotFoundError(f"Qwen3-TTS model folder missing: {args.model_dir}")
 
     start = max(0.0, float(args.start))
-    total_dur = float(args.duration) if args.duration and args.duration > 0 else max(1.0, _probe_duration(inp) - start)
+    total_dur = float(args.duration) if args.duration and args.duration > 0 else max(1.0, _probe_duration(inp, ffp) - start)
     cues = _parse_srt(srt_path)
     # Keep cues intersecting [start, start + total_dur]
     end_bound = start + total_dur
@@ -252,7 +271,7 @@ def main() -> int:
         )
         ref_wav = os.path.join(tmp, "speaker_ref_24k.wav")
         print("PROGRESS 8|Analyzing speaker voice sample…", flush=True)
-        _extract_clean_ref_wav(ref_source, ref_wav, max_sec=7.0)
+        _extract_clean_ref_wav(ref_source, ref_wav, max_sec=7.0, ffmpeg=ff)
 
         print("PROGRESS 15|Loading Qwen3-TTS voice cloner…", flush=True)
         tts = Qwen3TTSModel.from_pretrained(
@@ -272,10 +291,10 @@ def main() -> int:
 
             total_cues = len(active_cues)
             for idx, cue in enumerate(active_cues):
-                # Pin seed per cue for consistent voice identity across the entire video.
-                torch.manual_seed(42 + (idx % 3))
+                # Pin one deterministic seed so voice timbre stays locked across the entire video.
+                torch.manual_seed(42)
                 if device == "cuda":
-                    torch.cuda.manual_seed_all(42 + (idx % 3))
+                    torch.cuda.manual_seed_all(42)
 
                 wavs, sr = tts.generate_voice_clone(
                     text=cue.text,
@@ -296,15 +315,21 @@ def main() -> int:
                     seg = seg[max(0, nz[0] - pad) : min(len(seg), nz[-1] + pad)]
 
                 next_start = active_cues[idx + 1].start_sec if idx + 1 < total_cues else total_dur
-                slot_sec = max(cue.end_sec - cue.start_sec, min(next_start - cue.start_sec - 0.08, (cue.end_sec - cue.start_sec) * 1.25))
-                seg = _fit_audio_to_duration(seg, out_sr, slot_sec, tmp, idx)
+                hard_cap = max(0.25, next_start - cue.start_sec - 0.04)
+                slot_sec = min(hard_cap, max(cue.end_sec - cue.start_sec, hard_cap * 0.95))
+                seg = _fit_audio_to_duration(seg, out_sr, slot_sec, tmp, idx, ffmpeg=ff)
 
                 pos = int(round(cue.start_sec * out_sr))
-                end_pos = min(len(timeline), pos + len(seg))
-                take = max(0, end_pos - pos)
+                max_end = min(len(timeline), int(round(next_start * out_sr)) - int(out_sr * 0.02) if idx + 1 < total_cues else int(round(total_dur * out_sr)))
+                take = max(0, min(len(seg), max_end - pos))
                 if take > 0:
-                    timeline[pos:end_pos] += seg[:take]
-                    speech_env[pos:end_pos] = 1.0
+                    placed = seg[:take].copy()
+                    # Smooth 20ms fade-out prevents clicks or harsh chops at cue boundaries.
+                    fade = min(int(out_sr * 0.02), take // 4)
+                    if fade > 4:
+                        placed[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+                    timeline[pos : pos + take] += placed
+                    speech_env[pos : pos + take] = 1.0
 
                 pct = 20 + int(((idx + 1) / max(1, total_cues)) * 65)
                 print(f"PROGRESS {pct}|Voicing line {idx + 1}/{total_cues}…", flush=True)
@@ -328,7 +353,7 @@ def main() -> int:
         final_stereo = np.stack([timeline, timeline], axis=1)
         if args.bg_audio and os.path.isfile(args.bg_audio):
             bg_24k = os.path.join(tmp, "bg_24k.wav")
-            cmd_bg = [FFMPEG, "-hide_banner", "-loglevel", "error", "-y"]
+            cmd_bg = [ff, "-hide_banner", "-loglevel", "error", "-y"]
             if start > 0.01:
                 cmd_bg += ["-ss", f"{start:.3f}"]
             cmd_bg += ["-i", args.bg_audio, "-t", f"{total_dur:.3f}", "-ar", str(out_sr), "-ac", "2", "-c:a", "pcm_s16le", bg_24k]
@@ -337,7 +362,6 @@ def main() -> int:
             if bg_data.ndim == 1:
                 bg_data = np.stack([bg_data, bg_data], axis=1)
             m_len = min(len(final_stereo), len(bg_data))
-            # Smooth ducking mask (0.42 during speech, 1.0 during pauses)
             k = max(1, int(out_sr * 0.12))
             env_smooth = np.convolve(speech_env[:m_len], np.ones(k, dtype=np.float32) / k, mode="same")
             duck = (1.0 - 0.58 * np.clip(env_smooth, 0.0, 1.0))[:, None]
@@ -347,22 +371,31 @@ def main() -> int:
         sf.write(mixed_wav, final_stereo[: int(round(total_dur * out_sr))], out_sr, subtype="PCM_16")
 
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        has_vid = _has_real_video(inp) and not out_path.lower().endswith(".wav")
+        has_vid = _has_real_video(inp, ffp) and not out_path.lower().endswith((".wav", ".mp3", ".m4a", ".flac", ".ogg"))
         if not has_vid:
-            tmp_out = out_path + ".part.wav"
-            shutil.copy2(mixed_wav, tmp_out)
-            shutil.move(tmp_out, out_path)
+            ext = os.path.splitext(out_path)[1].lower()
+            tmp_out = out_path + f".part{ext or '.wav'}"
+            try:
+                if ext == ".wav" or not ext:
+                    shutil.copy2(mixed_wav, tmp_out)
+                else:
+                    subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-y", "-i", mixed_wav, tmp_out], check=True)
+                shutil.move(tmp_out, out_path)
+            finally:
+                if os.path.isfile(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
         else:
             tmp_out = out_path + ".part.mp4"
             ss_args = ["-ss", f"{start:.3f}"] if start > 0.01 else []
             dur_args = ["-t", f"{total_dur:.3f}"] if args.duration and args.duration > 0 else []
             try:
                 muxed = False
-                # Only use lossless stream-copy when starting at t=0; for mid-video clips, frame-accurate seek+reencode
-                # prevents multi-second keyframe lip-sync drift between video and dubbed speech.
                 if start <= 0.01:
                     cmd = [
-                        FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                        ff, "-hide_banner", "-loglevel", "error", "-y",
                         *dur_args, "-i", inp,
                         "-i", mixed_wav,
                         "-map", "0:v:0", "-map", "1:a:0",
@@ -380,8 +413,8 @@ def main() -> int:
                         if os.path.isfile(tmp_out):
                             os.remove(tmp_out)
                         cmd_fb = [
-                            FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-                            *ss_args, "-i", inp, *dur_args,
+                            ff, "-hide_banner", "-loglevel", "error", "-y",
+                            *ss_args, *dur_args, "-i", inp,
                             "-i", mixed_wav,
                             "-map", "0:v:0", "-map", "1:a:0",
                             "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
