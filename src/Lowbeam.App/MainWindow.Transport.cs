@@ -15,7 +15,11 @@ public partial class MainWindow
         long target = Math.Clamp((long)TimelineSlider.Value + deltaMilliseconds, 0, max);
         if (_embedded && _engine is { HasMedia: true })
         {
-            _seekGraceUntilMs = Environment.TickCount64 + 350;
+            long now = Environment.TickCount64;
+            _seekGraceUntilMs = now + 350;
+            _pendingSeekTargetMs = target;
+            _seekIssuedAtMs = now;
+            _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
             _lastPlayheadDisplaySec = -1;
             _engine.Seek(target);
             _syncingControls = true;
@@ -56,23 +60,42 @@ public partial class MainWindow
             }
             _lastFrameStepTicks = now;
             EngineSnapshot? snap = _engine.Read();
-            _engine.StepFrame(forward, snap?.PositionMilliseconds ?? 0, snap?.FramesPerSecond ?? 24.0);
+            double fps = snap?.FramesPerSecond > 1 ? snap.FramesPerSecond : 24.0;
+            long frameMs = Math.Max(15, (long)Math.Round(1000.0 / fps));
+            long estNextMs = Math.Clamp((snap?.PositionMilliseconds ?? (long)TimelineSlider.Value) + (forward ? frameMs : -frameMs), 0, (long)Math.Max(0, TimelineSlider.Maximum));
+            _engine.StepFrame(forward, snap?.PositionMilliseconds ?? 0, fps);
             _seekGraceUntilMs = now + 120;
-            if (snap is not null)
-            {
-                CurrentTimeText.Text = FormatTime(snap.PositionMilliseconds);
-            }
+            _pendingSeekTargetMs = estNextMs;
+            _seekIssuedAtMs = now;
+            _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
+            _syncingControls = true;
+            try { TimelineSlider.Value = estNextMs; }
+            finally { _syncingControls = false; }
+            CurrentTimeText.Text = FormatTime(estNextMs);
             ActionStatusText.Text = forward ? "Next frame" : "Previous frame";
             return;
         }
         await ExecuteControlAsync(new ControlRequest(ControlKind.FrameStep, forward ? 1 : -1));
     }
 
-    private async void FrameBackButton_Click(object sender, RoutedEventArgs e) =>
+    private async void FrameBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        // Prevent Spacebar from activating this RepeatButton after clicking it.
+        if (ReferenceEquals(System.Windows.Input.Keyboard.FocusedElement, FrameBackButton))
+        {
+            System.Windows.Input.Keyboard.ClearFocus();
+        }
         await StepFrameSmoothAsync(forward: false);
+    }
 
-    private async void FrameForwardButton_Click(object sender, RoutedEventArgs e) =>
+    private async void FrameForwardButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (ReferenceEquals(System.Windows.Input.Keyboard.FocusedElement, FrameForwardButton))
+        {
+            System.Windows.Input.Keyboard.ClearFocus();
+        }
         await StepFrameSmoothAsync(forward: true);
+    }
 
     /// <summary>Back to start of this file, or previous file in playlist/folder when already near the start.</summary>
     private async void PreviousButton_Click(object sender, RoutedEventArgs e) =>

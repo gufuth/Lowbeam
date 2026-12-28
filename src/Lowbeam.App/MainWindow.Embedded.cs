@@ -249,7 +249,7 @@ public partial class MainWindow
                 _enhResult = null;
                 _propainterResult = null;
                 _watchCompareWipeOn = false;
-                _geminiConfirmedMedia = null;
+                _geminiConfirmedKey = null;
                 ResetLiveVoiceRescueForNewMedia();
                 if (EnhAutoRecommendBanner is not null) EnhAutoRecommendBanner.Visibility = Visibility.Collapsed;
                 if (WatchCompareBar is not null) WatchCompareBar.Visibility = Visibility.Collapsed;
@@ -278,6 +278,7 @@ public partial class MainWindow
             _stemVoiceOn = true;
             _stemMusicOn = true;
             _stemMedia = null;
+            _originalAudioTrackId = -1;
             if (WatchRemoveMusicToggle is not null)
             {
                 WatchRemoveMusicToggle.IsChecked = false;

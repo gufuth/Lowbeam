@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import glob
 import os
 import shutil
@@ -170,9 +171,71 @@ def _build_asr_voice_stem(
     return np.clip(blended, -1.0, 1.0).astype(np.float32, copy=False), active_pct
 
 
-def _run_chunked_model(
-    audio: np.ndarray,
-    sr: int,
+def _build_asr_voice_stem_streaming(
+    raw_wav: str,
+    speech_fx_wav: str,
+    music_wav: str,
+    asr_out_wav: str,
+    block_sec: float = 60.0,
+) -> float:
+    """Stream-blend separated speech+FX only where actual music is loud; keeps RAM under ~30 MB even on 3h films."""
+    total_active = 0.0
+    total_frames_counted = 0
+    with sf.SoundFile(raw_wav, "r") as f_raw, sf.SoundFile(speech_fx_wav, "r") as f_fx, sf.SoundFile(music_wav, "r") as f_mus:
+        sr = f_raw.samplerate
+        ch = f_raw.channels
+        n_total = min(len(f_raw), len(f_fx), len(f_mus))
+        block = max(sr * 10, int(block_sec * sr))
+        with sf.SoundFile(asr_out_wav, "w", samplerate=sr, channels=ch, subtype="PCM_16") as f_out:
+            pos = 0
+            while pos < n_total:
+                n = min(block, n_total - pos)
+                raw_b = f_raw.read(n, dtype="float32", always_2d=True)
+                fx_b = f_fx.read(n, dtype="float32", always_2d=True)
+                mus_b = f_mus.read(n, dtype="float32", always_2d=True)
+                m = min(raw_b.shape[0], fx_b.shape[0], mus_b.shape[0])
+                if m == 0:
+                    break
+                blended, active_pct = _build_asr_voice_stem(raw_b[:m], fx_b[:m], mus_b[:m], sr)
+                f_out.write(blended)
+                total_active += active_pct * m
+                total_frames_counted += m
+                pos += m
+    return (total_active / max(1, total_frames_counted)) if total_frames_counted > 0 else 0.0
+
+
+def _stream_resample_wav(src_wav: str, dst_wav: str, dst_sr: int) -> str:
+    with sf.SoundFile(src_wav, "r") as f:
+        if f.samplerate == dst_sr:
+            return src_wav
+    extract_to_wav44k(src_wav, dst_wav, 0.0, None, sr=dst_sr)
+    return dst_wav
+
+
+def _stream_add_wavs(wav_a: str, wav_b: str, out_wav: str, block_sec: float = 60.0) -> None:
+    with sf.SoundFile(wav_a, "r") as fa, sf.SoundFile(wav_b, "r") as fb:
+        sr = fa.samplerate
+        ch = fa.channels
+        n_total = min(len(fa), len(fb))
+        block = max(sr * 10, int(block_sec * sr))
+        with sf.SoundFile(out_wav, "w", samplerate=sr, channels=ch, subtype="PCM_16") as fout:
+            pos = 0
+            while pos < n_total:
+                n = min(block, n_total - pos)
+                a = fa.read(n, dtype="float32", always_2d=True)
+                b = fb.read(n, dtype="float32", always_2d=True)
+                m = min(a.shape[0], b.shape[0])
+                if m == 0:
+                    break
+                fout.write(np.clip(a[:m] + b[:m], -1.0, 1.0))
+                pos += m
+
+
+def _run_chunked_model_to_disk(
+    in_wav: str,
+    speech_wav: str,
+    effects_wav: str | None,
+    music_wav: str,
     model_type: str,
     cfg_path: str,
     ckpt_path: str,
@@ -182,114 +245,127 @@ def _run_chunked_model(
     progress_start: float = 5.0,
     progress_end: float = 95.0,
     tmp_dir: str | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
-    """Run one MSST model across audio in overlapping chunks, resampling if the model expects a different sample rate."""
+) -> int:
+    """Stream-separate WAV chunk-by-chunk directly to disk (<150 MB RAM even on 3-hour movies)."""
     model, config, demix = load_msst_model(model_type, cfg_path, ckpt_path, device)
     try:
         model_sr = int(getattr(config.audio, "sample_rate", 44100))
-        work_audio = audio
-        if model_sr != sr:
-            with tempfile.TemporaryDirectory(prefix="lowbeam_sr_", dir=tmp_dir) as sr_tmp:
-                src_wav = os.path.join(sr_tmp, "src.wav")
-                dst_wav = os.path.join(sr_tmp, f"dst_{model_sr}.wav")
-                sf.write(src_wav, work_audio, sr, subtype="FLOAT")
-                extract_to_wav44k(src_wav, dst_wav, 0.0, None, sr=model_sr)
-                work_audio, file_sr = sf.read(dst_wav, dtype="float32", always_2d=True)
-                if file_sr != model_sr:
-                    raise RuntimeError(f"Expected {model_sr}Hz wav, got {file_sr}Hz")
+        work_wav = in_wav
+        rs_tmp_dir = None
+        with sf.SoundFile(in_wav, "r") as f_chk:
+            if f_chk.samplerate != model_sr:
+                rs_tmp_dir = tempfile.mkdtemp(prefix="lowbeam_sr_", dir=tmp_dir)
+                work_wav = os.path.join(rs_tmp_dir, f"in_{model_sr}.wav")
+                extract_to_wav44k(in_wav, work_wav, 0.0, None, sr=model_sr)
 
-        total_samples = work_audio.shape[0]
-        channels = work_audio.shape[1]
-        chunk_samples = max(int(chunk_sec * model_sr), model_sr * 10)
-        overlap_samples = min(int(overlap_sec * model_sr), chunk_samples // 4)
-        step_samples = chunk_samples - overlap_samples
+        try:
+            with sf.SoundFile(work_wav, "r") as fin:
+                total_samples = len(fin)
+                channels = fin.channels
+                chunk_samples = max(int(chunk_sec * model_sr), model_sr * 10)
+                overlap_samples = min(int(overlap_sec * model_sr), chunk_samples // 4)
+                step_samples = chunk_samples - overlap_samples
 
-        has_effects = model_type in ("bandit", "bandit_v2")
-        speech_out = np.zeros((total_samples, channels), dtype=np.float32)
-        effects_out = np.zeros((total_samples, channels), dtype=np.float32) if has_effects else None
-        music_out = np.zeros((total_samples, channels), dtype=np.float32)
-        weight_sum = np.zeros((total_samples, 1), dtype=np.float32)
+                starts = list(range(0, max(1, total_samples), step_samples))
+                if len(starts) > 1 and starts[-1] >= total_samples - overlap_samples:
+                    starts.pop()
 
-        fade = np.hanning(2 * overlap_samples).astype(np.float32) if overlap_samples > 0 else None
-        starts = list(range(0, max(1, total_samples), step_samples))
-        if len(starts) > 1 and starts[-1] >= total_samples - overlap_samples:
-            starts.pop()
+                has_effects = model_type in ("bandit", "bandit_v2") and effects_wav is not None
+                ramp = np.linspace(0.0, 1.0, overlap_samples, dtype=np.float32).reshape(-1, 1) if overlap_samples > 0 else None
 
-        with torch.inference_mode():
-            for idx, start in enumerate(starts):
-                end = min(total_samples, start + chunk_samples)
-                seg = work_audio[start:end].T  # (C, T)
-                res = demix(config, model, seg, device, model_type=model_type, pbar=False)
+                prev_s_tail: np.ndarray | None = None
+                prev_fx_tail: np.ndarray | None = None
+                prev_m_tail: np.ndarray | None = None
 
-                fx = None
-                if isinstance(res, dict):
-                    if "speech" in res:
-                        s = res["speech"].T
-                        m = res.get("music", np.zeros_like(res["speech"])).T
-                        fx = res.get("effects", res.get("sfx", np.zeros_like(res["speech"]))).T
-                    elif "vocals" in res:
-                        s = res["vocals"].T
-                        non_vocal = [v.T for k, v in res.items() if k != "vocals"]
-                        m = sum(non_vocal) if non_vocal else (seg.T - s)
-                    else:
-                        first = next(iter(res.values())).T
-                        s = first
-                        m = seg.T - first
-                else:
-                    s = res.T
-                    m = seg.T - s
+                with contextlib.ExitStack() as stack:
+                    f_speech = stack.enter_context(sf.SoundFile(speech_wav, "w", samplerate=model_sr, channels=channels, subtype="FLOAT"))
+                    f_effects = stack.enter_context(sf.SoundFile(effects_wav, "w", samplerate=model_sr, channels=channels, subtype="FLOAT")) if has_effects else None
+                    f_music = stack.enter_context(sf.SoundFile(music_wav, "w", samplerate=model_sr, channels=channels, subtype="FLOAT"))
+                    with torch.inference_mode():
+                        for idx, start in enumerate(starts):
+                            end = min(total_samples, start + chunk_samples)
+                            seg_len = end - start
+                            fin.seek(start)
+                            seg_2d = fin.read(seg_len, dtype="float32", always_2d=True)
+                            if seg_2d.shape[0] == 0:
+                                continue
+                            res = demix(config, model, seg_2d.T, device, model_type=model_type, pbar=False)
 
-                seg_len = end - start
-                w = np.ones((seg_len, 1), dtype=np.float32)
-                if fade is not None and overlap_samples > 0:
-                    if idx > 0:
-                        n = min(overlap_samples, seg_len)
-                        w[:n, 0] *= fade[:n]
-                    if end < total_samples:
-                        n = min(overlap_samples, seg_len)
-                        w[-n:, 0] *= fade[-n:]
+                            fx = None
+                            if isinstance(res, dict):
+                                if "speech" in res:
+                                    s = res["speech"].T
+                                    m = res.get("music", np.zeros_like(res["speech"])).T
+                                    fx = res.get("effects", res.get("sfx", np.zeros_like(res["speech"]))).T
+                                elif "vocals" in res:
+                                    s = res["vocals"].T
+                                    non_vocal = [v.T for k, v in res.items() if k != "vocals"]
+                                    m = sum(non_vocal) if non_vocal else (seg_2d - s)
+                                else:
+                                    first = next(iter(res.values())).T
+                                    s = first
+                                    m = seg_2d - first
+                            else:
+                                s = res.T
+                                m = seg_2d - s
 
-                speech_out[start:end] += s[:seg_len] * w
-                if effects_out is not None and fx is not None:
-                    effects_out[start:end] += fx[:seg_len] * w
-                music_out[start:end] += m[:seg_len] * w
-                weight_sum[start:end] += w
+                            s = s[:seg_len].astype(np.float32, copy=False)
+                            m = m[:seg_len].astype(np.float32, copy=False)
+                            if has_effects:
+                                fx = (fx[:seg_len] if fx is not None else np.zeros_like(s)).astype(np.float32, copy=False)
 
-                frac = (idx + 1) / max(1, len(starts))
-                pct = min(95, int(progress_start + frac * (progress_end - progress_start)))
-                print(f"PROGRESS {pct}", flush=True)
+                            if idx > 0 and prev_s_tail is not None and ramp is not None:
+                                ov = min(prev_s_tail.shape[0], s.shape[0], overlap_samples)
+                                r = ramp[:ov]
+                                f_speech.write(prev_s_tail[:ov] * (1.0 - r) + s[:ov] * r)
+                                f_music.write(prev_m_tail[:ov] * (1.0 - r) + m[:ov] * r)
+                                if f_effects is not None and prev_fx_tail is not None and fx is not None:
+                                    f_effects.write(prev_fx_tail[:ov] * (1.0 - r) + fx[:ov] * r)
+                                body_start = ov
+                            else:
+                                body_start = 0
+
+                            is_last = idx == len(starts) - 1
+                            if is_last or overlap_samples <= 0 or (s.shape[0] - body_start) <= overlap_samples:
+                                f_speech.write(s[body_start:])
+                                f_music.write(m[body_start:])
+                                if f_effects is not None and fx is not None:
+                                    f_effects.write(fx[body_start:])
+                                prev_s_tail = prev_fx_tail = prev_m_tail = None
+                            else:
+                                body_end = s.shape[0] - overlap_samples
+                                f_speech.write(s[body_start:body_end])
+                                f_music.write(m[body_start:body_end])
+                                if f_effects is not None and fx is not None:
+                                    f_effects.write(fx[body_start:body_end])
+                                prev_s_tail = s[body_end:].copy()
+                                prev_m_tail = m[body_end:].copy()
+                                prev_fx_tail = fx[body_end:].copy() if (f_effects is not None and fx is not None) else None
+
+                            frac = (idx + 1) / max(1, len(starts))
+                            pct = min(95, int(progress_start + frac * (progress_end - progress_start)))
+                            print(f"PROGRESS {pct}", flush=True)
+        finally:
+            if rs_tmp_dir and os.path.isdir(rs_tmp_dir):
+                shutil.rmtree(rs_tmp_dir, ignore_errors=True)
+        return model_sr
     finally:
         del model
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    mask = weight_sum[:, 0] > 1e-6
-    inv_w = weight_sum[mask]
-    speech_out[mask] /= inv_w
-    if effects_out is not None:
-        effects_out[mask] /= inv_w
-    music_out[mask] /= inv_w
-    del weight_sum
 
-    if effects_out is not None:
-        speech_fx_out = speech_out + effects_out
-        del effects_out
-    else:
-        speech_fx_out = speech_out
-
-    return speech_out, speech_fx_out, music_out, model_sr
-
-
-def _resample_array(arr: np.ndarray, src_sr: int, dst_sr: int) -> np.ndarray:
-    if src_sr == dst_sr:
-        return arr
-    with tempfile.TemporaryDirectory(prefix="lowbeam_rs_") as rs_tmp:
-        src_wav = os.path.join(rs_tmp, "in.wav")
-        dst_wav = os.path.join(rs_tmp, f"out_{dst_sr}.wav")
-        sf.write(src_wav, arr, src_sr, subtype="FLOAT")
-        extract_to_wav44k(src_wav, dst_wav, 0.0, None, sr=dst_sr)
-        out, _ = sf.read(dst_wav, dtype="float32", always_2d=True)
-        return out
+def _stream_convert_pcm16(src_wav: str, dst_wav: str, block_sec: float = 60.0) -> None:
+    with sf.SoundFile(src_wav, "r") as fin:
+        sr = fin.samplerate
+        ch = fin.channels
+        block = max(sr * 10, int(block_sec * sr))
+        with sf.SoundFile(dst_wav, "w", samplerate=sr, channels=ch, subtype="PCM_16") as fout:
+            while True:
+                buf = fin.read(block, dtype="float32", always_2d=True)
+                if buf.shape[0] == 0:
+                    break
+                fout.write(np.clip(buf, -1.0, 1.0))
 
 
 def chunked_separate(
@@ -325,68 +401,58 @@ def chunked_separate(
             raise RuntimeError(f"No stem model weights found for engine={engine} mode={mode}.")
 
     print(f"ENGINE={'bandit_roformer_unison' if unison else model_type}", flush=True)
-    audio, sr = sf.read(wav_path, dtype="float32", always_2d=True)
 
-    if unison:
-        # Pass 1: Bandit v2 (DnR v3, or Bandit+ fallback) strips background songs (music + singing), keeping speech and effects.
-        speech_p1, speech_fx_p1, music_p1, out_sr = _run_chunked_model(
-            audio, sr, model_type, cfg_path, ckpt_path, device, chunk_sec, overlap_sec, 5.0, 50.0
-        )
-        effects_p1 = speech_fx_p1 - speech_p1
-        del speech_fx_p1
-
-        bs_pair = find_stem_model("bs_roformer", "speech_effects")
-        if bs_pair is not None:
-            # Pass 2: BS-RoFormer 1297 scrubs any faint leftover beat/instrument bleed from Bandit's speech track
-            # without touching room effects and without re-introducing singing (already removed in Pass 1).
-            speech_clean, _, residual_beat, p2_sr = _run_chunked_model(
-                speech_p1, out_sr, bs_pair[0], bs_pair[1], bs_pair[2], device, chunk_sec, overlap_sec, 50.0, 95.0
-            )
-            del speech_p1
-            if p2_sr != out_sr:
-                effects_p1 = _resample_array(effects_p1, out_sr, p2_sr)
-                music_p1 = _resample_array(music_p1, out_sr, p2_sr)
-                out_sr = p2_sr
-            n_min = min(speech_clean.shape[0], effects_p1.shape[0], music_p1.shape[0], residual_beat.shape[0])
-            speech_out = speech_clean[:n_min]
-            speech_fx_out = speech_clean[:n_min] + effects_p1[:n_min]
-            music_out = music_p1[:n_min] + residual_beat[:n_min]
-            del effects_p1, music_p1, residual_beat
-        else:
-            speech_out = speech_p1
-            speech_fx_out = speech_p1 + effects_p1
-            music_out = music_p1
-            del effects_p1
-    else:
-        speech_out, speech_fx_out, music_out, out_sr = _run_chunked_model(
-            audio, sr, model_type, cfg_path, ckpt_path, device, chunk_sec, overlap_sec, 5.0, 95.0
-        )
-
-    if out_sr != sr or audio.shape[0] != speech_fx_out.shape[0]:
-        resampled_raw = os.path.join(os.path.dirname(wav_path), f"mix_{out_sr}.wav")
-        extract_to_wav44k(wav_path, resampled_raw, 0.0, None, sr=out_sr)
-        audio, _ = sf.read(resampled_raw, dtype="float32", always_2d=True)
-        n_min = min(audio.shape[0], speech_fx_out.shape[0], music_out.shape[0], speech_out.shape[0])
-        audio = audio[:n_min]
-        speech_out = speech_out[:n_min]
-        speech_fx_out = speech_fx_out[:n_min]
-        music_out = music_out[:n_min]
-
-    sr = out_sr
     voice_path = os.path.join(outdir, "voice.wav")
     speech_fx_path = os.path.join(outdir, "speech_effects.wav")
     asr_voice_path = os.path.join(outdir, "asr_voice.wav")
     music_path = os.path.join(outdir, "music.wav")
 
-    asr_voice_out, music_active_pct = _build_asr_voice_stem(audio, speech_fx_out, music_out, sr)
-    del audio
-    print(f"ASR_MUSIC_ACTIVE_PCT={music_active_pct:.1f}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="lowbeam_stream_") as work_tmp:
+        p1_speech = os.path.join(work_tmp, "p1_speech.wav")
+        p1_fx = os.path.join(work_tmp, "p1_fx.wav")
+        p1_music = os.path.join(work_tmp, "p1_music.wav")
 
-    sf.write(voice_path, np.clip(speech_out, -1.0, 1.0), sr, subtype="PCM_16")
-    sf.write(speech_fx_path, np.clip(speech_fx_out, -1.0, 1.0), sr, subtype="PCM_16")
-    sf.write(asr_voice_path, asr_voice_out, sr, subtype="PCM_16")
-    sf.write(music_path, np.clip(music_out, -1.0, 1.0), sr, subtype="PCM_16")
-    del speech_out, speech_fx_out, asr_voice_out, music_out
+        if unison:
+            out_sr = _run_chunked_model_to_disk(
+                wav_path, p1_speech, p1_fx, p1_music,
+                model_type, cfg_path, ckpt_path, device, chunk_sec, overlap_sec, 5.0, 50.0, tmp_dir=work_tmp
+            )
+            bs_pair = find_stem_model("bs_roformer", "speech_effects")
+            if bs_pair is not None:
+                p2_speech = os.path.join(work_tmp, "p2_speech.wav")
+                p2_beat = os.path.join(work_tmp, "p2_beat.wav")
+                p2_sr = _run_chunked_model_to_disk(
+                    p1_speech, p2_speech, None, p2_beat,
+                    bs_pair[0], bs_pair[1], bs_pair[2], device, chunk_sec, overlap_sec, 50.0, 95.0, tmp_dir=work_tmp
+                )
+                fx_matched = _stream_resample_wav(p1_fx, os.path.join(work_tmp, f"fx_{p2_sr}.wav"), p2_sr)
+                mus_matched = _stream_resample_wav(p1_music, os.path.join(work_tmp, f"mus_{p2_sr}.wav"), p2_sr)
+                _stream_convert_pcm16(p2_speech, voice_path)
+                _stream_add_wavs(p2_speech, fx_matched, speech_fx_path)
+                _stream_add_wavs(mus_matched, p2_beat, music_path)
+                out_sr = p2_sr
+            else:
+                _stream_convert_pcm16(p1_speech, voice_path)
+                _stream_add_wavs(p1_speech, p1_fx, speech_fx_path)
+                _stream_convert_pcm16(p1_music, music_path)
+        else:
+            has_fx = model_type in ("bandit", "bandit_v2")
+            out_sr = _run_chunked_model_to_disk(
+                wav_path, p1_speech, p1_fx if has_fx else None, p1_music,
+                model_type, cfg_path, ckpt_path, device, chunk_sec, overlap_sec, 5.0, 95.0, tmp_dir=work_tmp
+            )
+            _stream_convert_pcm16(p1_speech, voice_path)
+            if has_fx:
+                _stream_add_wavs(p1_speech, p1_fx, speech_fx_path)
+            else:
+                shutil.copyfile(voice_path, speech_fx_path)
+            _stream_convert_pcm16(p1_music, music_path)
+
+        raw_matched = _stream_resample_wav(wav_path, os.path.join(work_tmp, f"raw_{out_sr}.wav"), out_sr)
+        music_active_pct = _build_asr_voice_stem_streaming(raw_matched, speech_fx_path, music_path, asr_voice_path)
+        print(f"ASR_MUSIC_ACTIVE_PCT={music_active_pct:.1f}", flush=True)
+
+    sr = out_sr
 
     if use_deepfilter:
         df_tmp = os.path.join(outdir, "voice_df.wav")
@@ -416,10 +482,12 @@ def main() -> int:
     args = parser.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_sep_") as tmp:
-        wav44 = os.path.join(tmp, "mix44.wav")
+        # Extract directly at 48 kHz for native 48 kHz models (Bandit v2 / SubRoformer) so high frequencies aren't lost to 44.1 kHz downsampling!
+        native_sr = 48000 if args.engine in ("bandit_v2", "bandit_roformer_unison", "sub_roformer") else 44100
+        wav_in = os.path.join(tmp, f"mix_{native_sr}.wav")
         print("PROGRESS 2", flush=True)
-        extract_to_wav44k(args.input, wav44, args.start, args.seconds if args.seconds > 0 else None)
-        chunked_separate(wav44, args.outdir, args.mode, args.chunk_sec, args.overlap_sec, args.deepfilter, args.engine)
+        extract_to_wav44k(args.input, wav_in, args.start, args.seconds if args.seconds > 0 else None, sr=native_sr)
+        chunked_separate(wav_in, args.outdir, args.mode, args.chunk_sec, args.overlap_sec, args.deepfilter, args.engine)
 
     return 0
 

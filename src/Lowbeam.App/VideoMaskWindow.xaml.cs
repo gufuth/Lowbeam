@@ -14,10 +14,20 @@ public partial class VideoMaskWindow : Window
     private Point _lastPt;
 
     internal string? MaskOutputPath { get; private set; }
+    internal bool TrackMovingObject => TrackMovingObjectCheck?.IsChecked == true;
 
-    public VideoMaskWindow(string frameImagePath)
+    public VideoMaskWindow(string frameImagePath, bool sam2Available = true)
     {
         InitializeComponent();
+        if (TrackMovingObjectCheck is not null)
+        {
+            TrackMovingObjectCheck.IsChecked = sam2Available;
+            TrackMovingObjectCheck.IsEnabled = sam2Available;
+            if (!sam2Available)
+            {
+                TrackMovingObjectCheck.Content = "Track moving object (SAM 2.1 not installed — static mask only)";
+            }
+        }
         BitmapImage bi = new();
         bi.BeginInit();
         bi.CacheOption = BitmapCacheOption.OnLoad;

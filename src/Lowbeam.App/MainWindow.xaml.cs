@@ -1477,14 +1477,30 @@ public partial class MainWindow : Window
 
         LocalTranscriptionAdmission? admission = verifiedMedia ? GetTranscriptionAdmission() : null;
         bool geminiReady = _subEngine == LocalTranscriptionEngine.GeminiTranscribe1 && GeminiApiKeyStore.HasKey();
-        GenerateTranscriptButton.IsEnabled = verifiedMedia && (admission?.Ready == true || geminiReady) && !_operationInProgress;
+        bool pythonEngineReady = _subEngine switch
+        {
+            LocalTranscriptionEngine.Qwen3Asr => File.Exists(LowbeamPaths.QwenPython) && File.Exists(LowbeamPaths.Qwen3AsrScript),
+            LocalTranscriptionEngine.FasterWhisperLargeV3 => File.Exists(LowbeamPaths.AudioPython) && File.Exists(LowbeamPaths.WhisperBilingualScript),
+            LocalTranscriptionEngine.ParakeetV3 => File.Exists(LowbeamPaths.AudioPython) && File.Exists(LowbeamPaths.ParakeetAsrScript),
+            _ => false
+        };
+        string engineLabel = _subEngine switch
+        {
+            LocalTranscriptionEngine.Qwen3Asr => "Qwen3-ASR 1.7B",
+            LocalTranscriptionEngine.FasterWhisperLargeV3 => "Whisper Large-v3",
+            LocalTranscriptionEngine.ParakeetV3 => "Parakeet v3",
+            _ => "Whisper Turbo"
+        };
+        GenerateTranscriptButton.IsEnabled = verifiedMedia && (admission?.Ready == true || geminiReady || pythonEngineReady) && !_operationInProgress;
         GenerateTranscriptButton.ToolTip = _subEngine == LocalTranscriptionEngine.GeminiTranscribe1
             ? (geminiReady
                 ? "Create searchable timed text using Gemini Transcribe 1 (Ultra credits). The original video is not changed."
                 : "Add your Google AI Studio API key in Settings to use Gemini Transcribe 1.")
-            : admission?.Ready == true
-                ? $"Create searchable timed text on this PC with {admission.Manifest.ModelName}. The original video is not changed."
-                : admission?.Summary ?? "The private local speech model needs setup before transcript generation.";
+            : pythonEngineReady
+                ? $"Create searchable timed text locally on this PC with {engineLabel}. The original video is not changed."
+                : admission?.Ready == true
+                    ? $"Create searchable timed text on this PC with {admission.Manifest.ModelName}. The original video is not changed."
+                    : admission?.Summary ?? "The private local speech model needs setup before transcript generation.";
     }
 
     private void TranscriptLanguageButton_Click(object sender, RoutedEventArgs e)

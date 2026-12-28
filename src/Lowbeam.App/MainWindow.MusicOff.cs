@@ -17,6 +17,7 @@ public partial class MainWindow
     private bool _stemVoiceOn = true;
     private bool _stemMusicOn = true;
     private string? _stemMedia;
+    private int _originalAudioTrackId = -1;
 
     private static string VoiceStemTitleFor(string engine) => $"{VoiceStemTitle} [{engine}]";
     private static string MusicStemTitleFor(string engine) => $"{MusicStemTitle} [{engine}]";
@@ -26,12 +27,19 @@ public partial class MainWindow
         string activeEngine = NormalizeStemEngine(engine ?? EnhanceCopyService.StemEngine);
         string voiceTag = VoiceStemTitleFor(activeEngine);
         string musicTag = MusicStemTitleFor(activeEngine);
-        (IReadOnlyList<TrackInfo> tracks, _) = _engine!.ReadAudioTracks();
+        (IReadOnlyList<TrackInfo> tracks, int curId) = _engine!.ReadAudioTracks();
         TrackInfo? voice = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(voiceTag, StringComparison.Ordinal));
         TrackInfo? music = tracks.FirstOrDefault(t => t.Id >= 0 && t.Name.Contains(musicTag, StringComparison.Ordinal));
-        TrackInfo? original = tracks.FirstOrDefault(t => t.Id >= 0
+        bool IsNativeTrack(TrackInfo t) => t.Id >= 0
             && !t.Name.Contains(VoiceStemTitle, StringComparison.Ordinal)
-            && !t.Name.Contains(MusicStemTitle, StringComparison.Ordinal));
+            && !t.Name.Contains(MusicStemTitle, StringComparison.Ordinal)
+            && !t.Name.Contains("Voice Rescue", StringComparison.Ordinal);
+        if (curId >= 0 && tracks.FirstOrDefault(t => t.Id == curId && IsNativeTrack(t)) is { } curNative)
+        {
+            _originalAudioTrackId = curNative.Id;
+        }
+        TrackInfo? original = tracks.FirstOrDefault(t => t.Id == _originalAudioTrackId && IsNativeTrack(t))
+            ?? tracks.FirstOrDefault(IsNativeTrack);
         return (voice, music, original);
     }
 
@@ -208,6 +216,11 @@ public partial class MainWindow
         {
             _stemVoiceOn = true;
             _stemMusicOn = true;
+            if (_liveVoiceRescueOn)
+            {
+                _liveVoiceRescueOn = false;
+                SyncLiveVoiceRescueUi();
+            }
             _engine.SetAudioTrack(orig.Id);
             RefreshStemUi();
             ActionStatusText.Text = "Voice and music on: original sound";

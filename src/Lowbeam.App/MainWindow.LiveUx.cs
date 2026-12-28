@@ -356,10 +356,31 @@ public partial class MainWindow
     {
         if (_engine is null || !_engine.HasCompareTrack) return;
         _watchCompareWipeOn = !_watchCompareWipeOn;
-        _engine.SetCompareSplitWipe(_watchCompareWipeOn, 0.5);
+        double split = WatchCompareSplitSlider?.Value ?? 0.5;
+        _engine.SetCompareSplitWipe(_watchCompareWipeOn, split);
         if (WatchCompareWipeBtn is not null)
         {
             WatchCompareWipeBtn.Content = _watchCompareWipeOn ? "Split Wipe: ON" : "Split Wipe: OFF";
+        }
+        if (WatchCompareSplitRow is not null)
+        {
+            WatchCompareSplitRow.Visibility = _watchCompareWipeOn ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (!string.IsNullOrWhiteSpace(_engine.LastCompareStatusNote))
+        {
+            ActionStatusText.Text = _engine.LastCompareStatusNote;
+        }
+    }
+
+    private void WatchCompareSplitSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (WatchCompareSplitPctText is not null)
+        {
+            WatchCompareSplitPctText.Text = $"{Math.Round(e.NewValue * 100):0}%";
+        }
+        if (_engine is not null && _watchCompareWipeOn)
+        {
+            _engine.UpdateCompareSplitPosition(e.NewValue);
         }
     }
 
@@ -368,6 +389,7 @@ public partial class MainWindow
         _watchCompareWipeOn = false;
         _engine?.ClearCompareVideo();
         if (WatchCompareBar is not null) WatchCompareBar.Visibility = Visibility.Collapsed;
+        if (WatchCompareSplitRow is not null) WatchCompareSplitRow.Visibility = Visibility.Collapsed;
         if (WatchCompareWipeBtn is not null) WatchCompareWipeBtn.Content = "Split Wipe: OFF";
     }
 }

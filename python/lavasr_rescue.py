@@ -178,31 +178,34 @@ def main() -> int:
             tmp_out = out_path + ".part.mp4"
             try:
                 exact_trim = args.start > 0.001
+                copied_ok = False
                 if not exact_trim:
-                    mux = [
-                        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                        "-i", inp,
-                    ]
+                    mux = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
                     if args.duration > 0:
                         mux.extend(["-t", f"{args.duration:.3f}"])
                     mux.extend([
-                        "-i", wav_out,
+                        "-i", inp, "-i", wav_out,
                         "-map", "0:v:0", "-map", "1:a:0",
                         "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
                         "-avoid_negative_ts", "make_zero", "-shortest", "-movflags", "+faststart",
                         tmp_out,
                     ])
-                    subprocess.run(mux, check=True)
-                else:
-                    # Sample-accurate video trim avoids keyframe A/V lip-sync drift on Marked/10s clips.
-                    base_mux = [
-                        ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                        "-ss", f"{args.start:.3f}", "-i", inp,
-                    ]
+                    res_copy = subprocess.run(mux, capture_output=True)
+                    copied_ok = res_copy.returncode == 0 and os.path.exists(tmp_out) and os.path.getsize(tmp_out) > 4096
+                    if not copied_ok and os.path.exists(tmp_out):
+                        try:
+                            os.remove(tmp_out)
+                        except OSError:
+                            pass
+                if not copied_ok:
+                    # Fallback for non-MP4 codecs (WMV/AVI/VP8/ProRes) or sample-accurate start trims.
+                    base_mux = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+                    if args.start > 0.001:
+                        base_mux.extend(["-ss", f"{args.start:.3f}"])
                     if args.duration > 0:
                         base_mux.extend(["-t", f"{args.duration:.3f}"])
                     base_mux.extend([
-                        "-i", wav_out,
+                        "-i", inp, "-i", wav_out,
                         "-map", "0:v:0", "-map", "1:a:0",
                         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
                     ])

@@ -27,6 +27,7 @@ internal static class EnhanceCopyService
 
     internal static readonly IReadOnlyList<EnhanceTool> Tools =
     [
+        new("stabilize", "Stabilize shaky video", "Smooths handheld camera shake in 2 passes using FFmpeg vidstab (0% GPU).", "stabilized", "", ""),
         new("fast_sharper", "Quick Clean & Sharpen (SPAN-ldl)", "Ultra-fast 2× live-action cleaner & sharpener (SPAN-ldl + temporal denoise). Seconds, not minutes.", "quick sharp", "", "", "spandrel_upscale.py"),
         new("sharper", "Bigger and sharper", "Twice the size with extra detail, not a stretch. Uses RealPLKSR on CUDA when installed.", "sharper", "realesrgan", "realesrgan-ncnn-vulkan.exe"),
         new("seedvr2", "Potato Video Rescue (SeedVR2 3B)", "ByteDance SeedVR2 3B diffusion restorer for rescuing blurry or compressed footage without ghosting (slow).", "seedvr2", "", "", "seedvr2_rescue.py"),
@@ -223,6 +224,12 @@ internal static class EnhanceCopyService
 
     internal static string? FindToolFolder(EnhanceTool tool)
     {
+        if (tool.Id == "stabilize")
+        {
+            FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+            return ff.Ready ? Path.GetDirectoryName(ff.FfmpegPath) : null;
+        }
+
         if (tool.Id == "fast_sharper" &&
             FindFastUpscaleModel() is not null &&
             File.Exists(LowbeamPaths.VisionPython) &&
@@ -332,6 +339,11 @@ internal static class EnhanceCopyService
         }
 
         string? folder = FindToolFolder(tool) ?? throw new InvalidOperationException(WhyNot(tool));
+        if (tool.Id == "stabilize")
+        {
+            return await CreateStabilizeAsync(tool, media, startSeconds, seconds, ffmpeg, status, cancellation);
+        }
+
         if (tool.Id == "stems")
         {
             return await CreateStemsAsync(tool, media, startSeconds, seconds, ffmpeg, status, cancellation);
@@ -1093,12 +1105,24 @@ internal static class EnhanceCopyService
                 if (!proc.Start()) throw new InvalidOperationException("Could not start SeedVR2 3B worker.");
                 try { proc.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
                 ctx.TrackProcess(proc);
+                TimeSpan safetyTimeout = TimeSpan.FromMinutes(Math.Clamp(clipSec * 2.0, 35.0, 180.0));
+                using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(jobToken);
+                timeoutCts.CancelAfter(safetyTimeout);
+                CancellationToken runToken = timeoutCts.Token;
                 Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
-                while (await proc.StandardOutput.ReadLineAsync(jobToken).ConfigureAwait(false) is { } line)
+                try
                 {
-                    ReportDirectPipeProgress(ctx, status, "SeedVR2 3B rescuing video…", line);
+                    while (await proc.StandardOutput.ReadLineAsync(runToken).ConfigureAwait(false) is { } line)
+                    {
+                        ReportDirectPipeProgress(ctx, status, "SeedVR2 3B rescuing video…", line);
+                    }
+                    await proc.WaitForExitAsync(runToken).ConfigureAwait(false);
                 }
-                await proc.WaitForExitAsync(jobToken).ConfigureAwait(false);
+                catch (OperationCanceledException) when (!jobToken.IsCancellationRequested && timeoutCts.IsCancellationRequested)
+                {
+                    ctx.KillOwnedProcesses();
+                    throw new TimeoutException($"SeedVR2 3B timed out after {(int)safetyTimeout.TotalMinutes} minutes.");
+                }
                 string err = await errTask.ConfigureAwait(false);
                 ctx.UntrackProcess(proc);
                 if (proc.ExitCode != 0 || !File.Exists(target))
@@ -1506,8 +1530,98 @@ internal static class EnhanceCopyService
         return !string.IsNullOrWhiteSpace(text);
     }
 
+    /// <summary>2-pass FFmpeg vidstab video stabilization (0% AI GPU VRAM): analyzes camera shake then smooths it.</summary>
+    internal static async Task<string> CreateStabilizeAsync(
+        EnhanceTool tool, string media, double startSeconds, double seconds,
+        FfmpegRuntimeValidation ffmpeg, Action<string> status, CancellationToken cancellation)
+    {
+        return await GpuJobCoordinator.Shared.EnqueueAsync(
+            tool.Label,
+            Path.GetFileName(media),
+            async (ctx, jobToken) =>
+            {
+                SweepStale();
+                string work = Path.Combine(Path.GetTempPath(), "lowbeam_stab_" + Guid.NewGuid().ToString("N"));
+                string dir = Path.GetDirectoryName(media)!;
+                string target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix}).mp4");
+                for (int n = 2; File.Exists(target); n++)
+                {
+                    target = Path.Combine(dir, $"{Path.GetFileNameWithoutExtension(media)} ({tool.Suffix} {n}).mp4");
+                }
+                string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
+                try
+                {
+                    Directory.CreateDirectory(work);
+                    double clipSec = Math.Clamp(seconds, 1, MaxVideoSeconds);
+                    string ss = Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture);
+                    string len = clipSec.ToString("0.###", CultureInfo.InvariantCulture);
+                    string trfPath = Path.Combine(work, "transforms.trf");
+                    string trfEscaped = trfPath.Replace("\\", "/", StringComparison.Ordinal).Replace(":", "\\:", StringComparison.Ordinal);
+
+                    ctx.ReportProgress(10, "Pass 1/2: Measuring camera shake…");
+                    status("Pass 1/2: Measuring handheld camera shake…");
+                    string[] pass1 =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                        "-ss", ss, "-i", media, "-t", len,
+                        "-vf", $"vidstabdetect=shakiness=6:accuracy=15:result='{trfEscaped}'",
+                        "-f", "null", "-"
+                    ];
+                    int rc1 = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, pass1, clipSec, "Pass 1/2: Analyzing shake…", jobToken);
+                    if (rc1 != 0 || !File.Exists(trfPath))
+                    {
+                        throw new InvalidOperationException("Could not analyze camera shake (vidstabdetect failed).");
+                    }
+
+                    ctx.ReportProgress(55, "Pass 2/2: Smoothing shaky motion…");
+                    status("Pass 2/2: Smoothing shaky motion into new copy…");
+                    string vfPass2 = $"vidstabtransform=input='{trfEscaped}':smoothing=15:zoom=0:optzoom=1:interpol=bicubic,unsharp=5:5:0.45:3:3:0.0,scale=trunc(iw/2)*2:trunc(ih/2)*2";
+                    string[] nvencArgs =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                        "-ss", ss, "-i", media, "-t", len,
+                        "-vf", vfPass2,
+                        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    ];
+                    int rc2 = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpeg.FfmpegPath, nvencArgs, clipSec, "Pass 2/2: Encoding stabilized video…", jobToken);
+                    if (rc2 != 0 && !jobToken.IsCancellationRequested)
+                    {
+                        TryDelete(temp);
+                        string[] cpuArgs =
+                        [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-ss", ss, "-i", media, "-t", len,
+                            "-vf", vfPass2,
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                        ];
+                        rc2 = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpeg.FfmpegPath, cpuArgs, clipSec, "Pass 2/2: Encoding stabilized video (CPU)…", jobToken);
+                    }
+                    if (rc2 != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException("Stabilized video export failed or was empty.");
+                    }
+
+                    File.Move(temp, target, overwrite: false);
+                    ctx.ReportProgress(100, "Done");
+                    return target;
+                }
+                finally
+                {
+                    TryDelete(temp);
+                    RemoveFolder(work);
+                }
+            },
+            cancellation,
+            p => p);
+    }
+
     internal static readonly string[] CanonicalPipelineOrder =
-        ["denoise", "darkir", "fast_sharper", "sharper", "seedvr2", "smoother", "voices", "lavasr", "mossformer"];
+        ["stabilize", "denoise", "darkir", "fast_sharper", "sharper", "seedvr2", "smoother", "voices", "lavasr", "mossformer"];
 
     internal static List<string> OrderPipelineTools(IEnumerable<string> selectedToolIds)
     {

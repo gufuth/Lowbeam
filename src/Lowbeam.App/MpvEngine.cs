@@ -143,7 +143,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             ("sub-shadow-offset", "1"), ("sub-auto", "no"), ("sub-codepage", "utf8"), ("audio-display", "embedded-first"),
             ("save-position-on-quit", "no"), ("ytdl", "no"), ("screenshot-high-bit-depth", "no"),
             ("hr-seek", "yes"), ("hr-seek-framedrop", "yes"), ("hr-seek-demuxer-offset", "1.5"),
-            ("demuxer-max-bytes", "150MiB"), ("demuxer-max-back-bytes", "75MiB"),
+            ("cache", "yes"), ("demuxer-max-bytes", "1024MiB"), ("demuxer-max-back-bytes", "512MiB"),
             ("tone-mapping", "st2094-10"), ("hdr-compute-peak", "yes"),
             ("allow-delayed-peak-detect", "no"), ("hdr-peak-decay-rate", "200"),
             ("sub-hdr-peak", "200"), ("image-subs-hdr-peak", "200"),
@@ -485,7 +485,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         _upscaleMode = mode.ToLowerInvariant() switch
         {
-            "rtx" or "artcnn" => mode.ToLowerInvariant(),
+            "rtx" or "artcnn" or "crisp" => mode.ToLowerInvariant(),
             _ => "off"
         };
         _rtxWanted = _upscaleMode == "rtx";
@@ -533,6 +533,14 @@ internal sealed class MpvEngine : IPlaybackEngine
             if (System.IO.File.Exists(upShader))
             {
                 paths.Add(upShader.Replace('\\', '/'));
+            }
+        }
+        else if (_upscaleMode == "crisp")
+        {
+            string crispShader = System.IO.Path.Combine(ShaderDir, "lb_crisp_live.glsl");
+            if (System.IO.File.Exists(crispShader))
+            {
+                paths.Add(crispShader.Replace('\\', '/'));
             }
         }
         if (_compareSplitActive && !string.IsNullOrEmpty(_compareSplitShaderPath) && System.IO.File.Exists(_compareSplitShaderPath))
@@ -794,6 +802,8 @@ internal sealed class MpvEngine : IPlaybackEngine
         Set("vid", showOriginal ? "1" : (_compareTrackId > 1 ? _compareTrackId : 2).ToString(Inv));
     }
 
+    public string? LastCompareStatusNote { get; private set; }
+
     public bool SetCompareSplitWipe(bool enable, double splitX = 0.5)
     {
         if (!HasMedia || _compareRestoredPath is null)
@@ -807,7 +817,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             _compareSplitActive = false;
             Set("lavfi-complex", string.Empty);
             Set("vid", _compareHoldingOriginal ? "1" : cmpId.ToString(Inv));
-            ApplyVideoFilters();
+            LastCompareStatusNote = ApplyVideoFilters();
             return true;
         }
 
@@ -818,10 +828,9 @@ internal sealed class MpvEngine : IPlaybackEngine
         System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
 
         _compareSplitActive = true;
-        ApplyVideoFilters();
+        LastCompareStatusNote = ApplyVideoFilters();
         Set("vid", "no");
         Set("lavfi-complex", $"[vid1]setsar=1,format=yuv420p[a];[vid{cmpId}]setsar=1,format=yuv420p[b];[a][b]scale2ref[v1][v2];[v1][v2]hstack=inputs=2[vo]");
-        ApplyPictureShaders();
         return true;
     }
 
@@ -990,7 +999,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         Set("pause", "yes");
-        Command(forward ? "frame-step" : "frame-back-step");
+        CommandAsync(forward ? "frame-step" : "frame-back-step");
     }
 
     public void SetVolume(int percent)

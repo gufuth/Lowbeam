@@ -10,6 +10,7 @@ internal interface IPlaybackEngine : IDisposable
     bool NightMode { get => false; set { } }
     long PlaybackRestartGeneration => 0;
     bool HasCompareTrack => false;
+    string? LastCompareStatusNote => null;
     bool AttachCompareVideo(string restoredPath) => false;
     void SetCompareHoldOriginal(bool holdOriginal) { }
     void SetCompareSplitWipe(bool enable, double splitFraction = 0.5) { }

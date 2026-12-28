@@ -134,6 +134,18 @@ public partial class MainWindow
         return b;
     }
 
+    internal static long? FindNextKeyframeAfterMs(IReadOnlyList<long> keyframesMs, long targetMs)
+    {
+        for (int i = 0; i < keyframesMs.Count; i++)
+        {
+            if (keyframesMs[i] > targetMs)
+            {
+                return keyframesMs[i];
+            }
+        }
+        return null;
+    }
+
     private void ClipExportPresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncingClipPreset || CutExactBox is null || ClipExportPresetCombo?.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
@@ -145,6 +157,9 @@ public partial class MainWindow
     private void CutExactBox_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingClipPreset || ClipExportPresetCombo is null) return;
+        string? curTag = (ClipExportPresetCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        // Preserve specialized presets (smart_cut, av1_nvenc, gif, webp) when user didn't pick copy/h264 directly.
+        if (CutExactBox.IsChecked == true && curTag is "smart_cut" or "av1_nvenc" or "gif" or "webp") return;
         _syncingClipPreset = true;
         try
         {
@@ -286,17 +301,36 @@ public partial class MainWindow
         if (ClipRange() is not { } range) { return; }
         await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, range.Start));
         await ExecuteControlAsync(new ControlRequest(ControlKind.Play, 2));
-        ActionStatusText.Text = $"Playing {ClipTime(range.Start)} to {ClipTime(range.End)}";
+        bool looping = ClipLoopToggle?.IsChecked == true;
+        ActionStatusText.Text = looping
+            ? $"A–B Loop: {ClipTime(range.Start)} → {ClipTime(range.End)}"
+            : $"Playing {ClipTime(range.Start)} to {ClipTime(range.End)}";
         _clipWatch ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         _clipWatch.Stop();
         _clipWatch.Tick -= ClipWatchTick;
         _clipWatch.Tick += ClipWatchTick;
+        _clipWatchStart = range.Start;
         _clipWatchEnd = range.End;
         _clipWatch.Start();
     }
 
+    private long _clipWatchStart;
     private long _clipWatchEnd;
     private bool _clipStopping;
+
+    private void ClipLoopToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = ClipLoopToggle?.IsChecked == true;
+        if (on)
+        {
+            ClipPlay();
+        }
+        else
+        {
+            _clipWatch?.Stop();
+            ActionStatusText.Text = "A–B Loop off";
+        }
+    }
 
     private async void ClipWatchTick(object? sender, EventArgs e)
     {
@@ -310,11 +344,35 @@ public partial class MainWindow
         if ((long)TimelineSlider.Value >= _clipWatchEnd)
         {
             _clipStopping = true;
-            _clipWatch?.Stop();
             try
             {
-                await ExecuteControlAsync(new ControlRequest(ControlKind.Pause, 1));
-                ActionStatusText.Text = "Snippet finished";
+                if (ClipLoopToggle?.IsChecked == true)
+                {
+                    long loopStart = _clipIn ?? _clipWatchStart;
+                    _clipWatchEnd = _clipOut ?? _clipWatchEnd;
+                    if (_embedded && _engine is { HasMedia: true })
+                    {
+                        _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
+                        _pendingSeekTargetMs = loopStart;
+                        _seekIssuedAtMs = Environment.TickCount64;
+                        _seekGraceUntilMs = _seekIssuedAtMs + 450;
+                        _engine.Seek(loopStart);
+                        _syncingControls = true;
+                        try { TimelineSlider.Value = loopStart; }
+                        finally { _syncingControls = false; }
+                        CurrentTimeText.Text = FormatTime(loopStart);
+                    }
+                    else
+                    {
+                        await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, loopStart));
+                    }
+                }
+                else
+                {
+                    _clipWatch?.Stop();
+                    await ExecuteControlAsync(new ControlRequest(ControlKind.Pause, 1));
+                    ActionStatusText.Text = "Snippet finished";
+                }
             }
             finally
             {
@@ -335,11 +393,19 @@ public partial class MainWindow
             return;
         }
 
+        string presetTag = (ClipExportPresetCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? (CutExactBox.IsChecked == true ? "h264_nvenc" : "copy");
         string folder = Path.GetDirectoryName(media) ?? string.Empty;
         string stem = Path.GetFileNameWithoutExtension(media);
         string label = $"{ClipTime(range.Start)}-{ClipTime(range.End)}".Replace(':', '.');
         bool audioOnly = MediaRegistry.IsAudio(media);
-        string outExt = audioOnly ? Path.GetExtension(media) : ".mp4";
+        string outExt = audioOnly
+            ? Path.GetExtension(media)
+            : presetTag switch
+            {
+                "gif" => ".gif",
+                "webp" => ".webp",
+                _ => ".mp4"
+            };
         if (string.IsNullOrEmpty(outExt)) { outExt = audioOnly ? ".m4a" : ".mp4"; }
         string output = Path.Combine(folder, $"{stem} trim {label}{outExt}");
         for (int copy = 2; File.Exists(output); copy++)
@@ -348,15 +414,21 @@ public partial class MainWindow
         }
 
         _clipSavingNow = true;
-        ActionStatusText.Text = "Trimming…";
+        ActionStatusText.Text = presetTag switch
+        {
+            "smart_cut" => "Smart Cutting (exact start + lossless body)…",
+            "gif" => "Making looping GIF…",
+            "webp" => "Making looping WebP…",
+            _ => "Trimming…"
+        };
+        string? extraSaveNote = null;
         try
         {
-            string presetTag = (ClipExportPresetCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? (CutExactBox.IsChecked == true ? "h264_nvenc" : "copy");
             bool exact = presetTag != "copy";
             long[] keyframesForMedia = string.Equals(_clipKeyframesMedia, media, StringComparison.OrdinalIgnoreCase)
                 ? _clipKeyframesMs
                 : [];
-            if (!exact && !audioOnly && keyframesForMedia.Length == 0)
+            if ((!exact || presetTag == "smart_cut") && !audioOnly && keyframesForMedia.Length == 0)
             {
                 keyframesForMedia = await ProbeKeyframesAsync(ffmpeg.FfprobePath, media, CancellationToken.None);
                 if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
@@ -368,6 +440,10 @@ public partial class MainWindow
             long effectiveStartMs = !exact && !audioOnly && keyframesForMedia.Length > 0
                 ? FindNearestPriorKeyframeMs(keyframesForMedia, range.Start)
                 : range.Start;
+            if (!exact && !audioOnly && effectiveStartMs + 150 < range.Start)
+            {
+                extraSaveNote = $"snapped start to keyframe {ClipTime(effectiveStartMs)}";
+            }
             double clipSeconds = Math.Max(0.5, (range.End - effectiveStartMs) / 1000d);
             string ssArg = (effectiveStartMs / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
             string tArg = clipSeconds.ToString("0.###", CultureInfo.InvariantCulture);
@@ -404,6 +480,53 @@ public partial class MainWindow
                 finally
                 {
                     try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
+                }
+            }
+            else if (presetTag is "gif" or "webp")
+            {
+                // GIF / Animated WebP export uses 0% GPU — stage via .part so it never blocks behind heavy GPU jobs.
+                string partOutput = Path.Combine(folder, "." + Path.GetFileNameWithoutExtension(output) + ".part" + outExt);
+                try
+                {
+                    if (File.Exists(partOutput)) { File.Delete(partOutput); }
+                    string[] animArgs = presetTag == "gif"
+                        ? [
+                            "-hide_banner", "-loglevel", "error", "-y",
+                            "-ss", ssArg, "-t", tArg, "-i", media,
+                            "-vf", "fps=15,scale='min(720,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
+                            "-loop", "0", partOutput
+                        ]
+                        : [
+                            "-hide_banner", "-loglevel", "error", "-y",
+                            "-ss", ssArg, "-t", tArg, "-i", media,
+                            "-vcodec", "libwebp",
+                            "-vf", "fps=15,scale='min(720,iw)':-1:flags=lanczos",
+                            "-lossless", "0", "-compression_level", "4", "-q:v", "75", "-loop", "0", "-an",
+                            partOutput
+                        ];
+                    exitCode = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, animArgs);
+                    if (exitCode == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
+                    {
+                        File.Move(partOutput, output, overwrite: false);
+                    }
+                    else
+                    {
+                        exitCode = exitCode == 0 ? 1 : exitCode;
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
+                }
+            }
+            else if (presetTag == "smart_cut")
+            {
+                // LosslessCut-style Smart Cut: re-encode ONLY the short [Start..nextKeyframe] GOP boundary,
+                // stream-copy the entire remaining [nextKeyframe..End] body losslessly, and concat cleanly.
+                exitCode = await RunSmartCutAsync(ffmpeg, media, range.Start, range.End, keyframesForMedia, output);
+                if (exitCode == 0)
+                {
+                    extraSaveNote = "Smart Cut: frame-exact start + lossless body";
                 }
             }
             else
@@ -456,8 +579,11 @@ public partial class MainWindow
                 return;
             }
 
-            ActionStatusText.Text = $"Trim saved: {Path.GetFileName(output)}";
-            ShowToast($"Trim saved: {Path.GetFileName(output)}", output);
+            string doneText = string.IsNullOrWhiteSpace(extraSaveNote)
+                ? $"Trim saved: {Path.GetFileName(output)}"
+                : $"Trim saved ({extraSaveNote}): {Path.GetFileName(output)}";
+            ActionStatusText.Text = doneText;
+            ShowToast(doneText, output);
         }
         catch (OperationCanceledException)
         {
@@ -505,8 +631,140 @@ public partial class MainWindow
         }
     }
 
+    private static async Task<(string Codec, string PixFmt, int Timescale)> ProbeVideoStreamParamsAsync(string ffprobePath, string mediaPath)
+    {
+        ProcessStartInfo psi = new()
+        {
+            FileName = ffprobePath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (string a in new[] { "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,pix_fmt,time_base", "-of", "csv=p=0", mediaPath })
+        {
+            psi.ArgumentList.Add(a);
+        }
+        using Process? p = Process.Start(psi);
+        if (p is null) return ("", "", 0);
+        string stdout = await p.StandardOutput.ReadToEndAsync();
+        _ = await p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        if (p.ExitCode != 0) return ("", "", 0);
+        string[] parts = stdout.Trim().Split(',');
+        string codec = parts.Length > 0 ? parts[0].Trim().ToLowerInvariant() : "";
+        string pixFmt = parts.Length > 1 ? parts[1].Trim().ToLowerInvariant() : "";
+        int timescale = 0;
+        if (parts.Length > 2 && parts[2].Contains('/', StringComparison.Ordinal))
+        {
+            string[] tb = parts[2].Trim().Split('/');
+            if (tb.Length == 2 && int.TryParse(tb[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int den) && den > 0)
+            {
+                timescale = den;
+            }
+        }
+        return (codec, pixFmt, timescale);
+    }
+
+    internal static async Task<int> RunSmartCutAsync(
+        FfmpegRuntimeValidation ffmpeg, string media, long startMs, long endMs,
+        IReadOnlyList<long> keyframesMs, string output)
+    {
+        string folder = Path.GetDirectoryName(output) ?? string.Empty;
+        string partOutput = Path.Combine(folder, "." + Path.GetFileNameWithoutExtension(output) + ".part.mp4");
+        string work = Path.Combine(Path.GetTempPath(), "lowbeam_smartcut_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(work);
+            long? nextKf = FindNextKeyframeAfterMs(keyframesMs, startMs);
+            (string codec, string pixFmt, int timescale) = await ProbeVideoStreamParamsAsync(ffmpeg.FfprobePath, media);
+            bool canSmartSplit = nextKf is long kf && kf > startMs + 80 && kf < endMs - 400
+                && codec is "h264" or "hevc"
+                && pixFmt is "yuv420p" or "yuvj420p";
+
+            if (canSmartSplit && nextKf is long splitMs)
+            {
+                string headPath = Path.Combine(work, "head.mp4");
+                string bodyPath = Path.Combine(work, "body.mp4");
+                string listPath = Path.Combine(work, "concat.txt");
+
+                string ssHead = (startMs / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+                string durHead = Math.Max(0.05, (splitMs - startMs) / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+                // Add +5 ms tolerance so sub-millisecond rounding never seeks backward to the prior keyframe.
+                string ssBody = ((splitMs + 5) / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+                string durBody = Math.Max(0.2, (endMs - splitMs) / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+
+                string enc = codec == "hevc" ? "libx265" : "libx264";
+                List<string> headArgs =
+                [
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", ssHead, "-i", media, "-t", durHead,
+                    "-c:v", enc, "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"
+                ];
+                if (timescale > 0)
+                {
+                    headArgs.AddRange(["-video_track_timescale", timescale.ToString(CultureInfo.InvariantCulture)]);
+                }
+                headArgs.AddRange(["-c:a", "aac", "-b:a", "192k", "-avoid_negative_ts", "make_zero", headPath]);
+
+                string[] bodyArgs =
+                [
+                    "-hide_banner", "-loglevel", "error", "-y",
+                    "-ss", ssBody, "-i", media, "-t", durBody,
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-avoid_negative_ts", "make_zero", bodyPath
+                ];
+
+                int rcHead = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, headArgs.ToArray());
+                int rcBody = rcHead == 0 ? await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, bodyArgs) : rcHead;
+                if (rcHead == 0 && rcBody == 0 && File.Exists(headPath) && File.Exists(bodyPath))
+                {
+                    static string Esc(string p) => p.Replace("'", "'\\''", StringComparison.Ordinal);
+                    await File.WriteAllTextAsync(listPath, $"file '{Esc(headPath)}'\nfile '{Esc(bodyPath)}'\n");
+                    string[] concatArgs =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-y",
+                        "-f", "concat", "-safe", "0", "-i", listPath,
+                        "-c", "copy", "-movflags", "+faststart", partOutput
+                    ];
+                    int rcConcat = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, concatArgs);
+                    if (rcConcat == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
+                    {
+                        File.Move(partOutput, output, overwrite: false);
+                        return 0;
+                    }
+                }
+            }
+
+            // Fallback (short clip <1 GOP, starts right on a keyframe, or non-H.264/HEVC): clean frame-exact encode.
+            if (File.Exists(partOutput)) File.Delete(partOutput);
+            string ssAll = (startMs / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+            string durAll = Math.Max(0.5, (endMs - startMs) / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
+            string[] exactArgs =
+            [
+                "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", ssAll, "-i", media, "-t", durAll,
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
+            ];
+            int rc = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, exactArgs);
+            if (rc == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
+            {
+                File.Move(partOutput, output, overwrite: false);
+                return 0;
+            }
+            return rc == 0 ? 1 : rc;
+        }
+        finally
+        {
+            try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
+            try { if (Directory.Exists(work)) Directory.Delete(work, recursive: true); } catch { }
+        }
+    }
+
     private bool _clipHooked;
     private int _draggingClipHandle; // 0 = none, 1 = In, 2 = Out
+    private double _clipDragGrabOffsetX;
     private long _lastClipDragScrubTicks;
 
     /// <summary>Opens the Trim Studio strip, or closes it again when it is already open.</summary>
@@ -544,7 +802,11 @@ public partial class MainWindow
     {
         if (_embedded && _engine is { HasMedia: true })
         {
-            _seekGraceUntilMs = Environment.TickCount64 + 350;
+            long now = Environment.TickCount64;
+            _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
+            _pendingSeekTargetMs = targetMs;
+            _seekIssuedAtMs = now;
+            _seekGraceUntilMs = now + 450;
             _engine.Seek(targetMs);
             _syncingControls = true;
             try { TimelineSlider.Value = targetMs; }
@@ -586,6 +848,10 @@ public partial class MainWindow
     {
         if (!ClipReady()) return;
         _draggingClipHandle = 1;
+        Panel.SetZIndex(ClipInFlag, 10);
+        Panel.SetZIndex(ClipOutFlag, 5);
+        double rightEdgeInFlag = Canvas.GetLeft(ClipInFlag) + ClipInFlag.Width - 4;
+        _clipDragGrabOffsetX = e.GetPosition(ClipMarks).X - rightEdgeInFlag;
         ClipInFlag.CaptureMouse();
         e.Handled = true;
     }
@@ -594,20 +860,26 @@ public partial class MainWindow
     {
         if (!ClipReady()) return;
         _draggingClipHandle = 2;
+        Panel.SetZIndex(ClipOutFlag, 10);
+        Panel.SetZIndex(ClipInFlag, 5);
+        double leftEdgeOutFlag = Canvas.GetLeft(ClipOutFlag) + 4;
+        _clipDragGrabOffsetX = e.GetPosition(ClipMarks).X - leftEdgeOutFlag;
         ClipOutFlag.CaptureMouse();
         e.Handled = true;
     }
 
     private void ClipFlag_MouseMove(object sender, MouseEventArgs e)
     {
-        if (_draggingClipHandle == 0 || ClipMarks.ActualWidth <= 8 || TimelineSlider.Maximum <= 500)
+        if (_draggingClipHandle == 0 || ClipMarks.ActualWidth <= 20 || TimelineSlider.Maximum <= 500)
         {
             return;
         }
-        double width = ClipMarks.ActualWidth;
+        const double thumbInset = 8;
+        double usable = Math.Max(1.0, ClipMarks.ActualWidth - (thumbInset * 2));
         double max = TimelineSlider.Maximum;
-        double x = Math.Clamp(e.GetPosition(ClipMarks).X, 0, width);
-        long ms = (long)Math.Round((x / width) * max);
+        double rawX = e.GetPosition(ClipMarks).X - _clipDragGrabOffsetX;
+        double frac = Math.Clamp((rawX - thumbInset) / usable, 0.0, 1.0);
+        long ms = (long)Math.Round(frac * max);
         long minGap = 500;
         if (_draggingClipHandle == 1)
         {
@@ -627,13 +899,13 @@ public partial class MainWindow
         UpdateClipUi(skipKeyframeReload: true);
         SyncEnhanceRangeUi();
 
-        // Scrub the live video frame smoothly as the user drags the bracket.
+        // Keyframe-fast live scrub while dragging so high-bitrate video stays responsive.
         long now = Environment.TickCount64;
         if (_embedded && _engine is { HasMedia: true } && now - _lastClipDragScrubTicks >= 55)
         {
             _lastClipDragScrubTicks = now;
-            _seekGraceUntilMs = now + 250;
-            _engine.Seek(ms);
+            _seekGraceUntilMs = now + 350;
+            _engine.SeekFast(ms);
             CurrentTimeText.Text = FormatTime(ms);
         }
         e.Handled = true;
@@ -648,8 +920,15 @@ public partial class MainWindow
         if (ClipOutFlag.IsMouseCaptured) ClipOutFlag.ReleaseMouseCapture();
         if (finalMs is long ms && _embedded && _engine is { HasMedia: true })
         {
-            _seekGraceUntilMs = Environment.TickCount64 + 250;
+            long now = Environment.TickCount64;
+            _seekRestartGenAtCommit = _engine.PlaybackRestartGeneration;
+            _pendingSeekTargetMs = ms;
+            _seekIssuedAtMs = now;
+            _seekGraceUntilMs = now + 450;
             _engine.Seek(ms);
+            _syncingControls = true;
+            try { TimelineSlider.Value = ms; }
+            finally { _syncingControls = false; }
             CurrentTimeText.Text = FormatTime(ms);
         }
         e.Handled = true;
@@ -660,8 +939,8 @@ public partial class MainWindow
         _draggingClipHandle = 0;
     }
 
-    /// <summary>Bottom bar height: the normal 96 px, plus room for the trim strip when it is open.</summary>
-    internal double TransportRowHeight => 96 + (ClipPanel?.Visibility == Visibility.Visible ? 48 : 0);
+    /// <summary>Bottom bar height: the normal 96 px, plus room for the responsive 2-row trim strip when open.</summary>
+    internal double TransportRowHeight => 96 + (ClipPanel?.Visibility == Visibility.Visible ? 78 : 0);
 
     private void ApplyTransportHeight()
     {
@@ -736,8 +1015,9 @@ public partial class MainWindow
         }
 
         ClipMarks.Visibility = Visibility.Visible;
-        const double thumb = 4;
-        double X(long ms) => (Math.Clamp(ms / max, 0, 1) * (width - thumb)) + (thumb / 2);
+        const double thumbInset = 8;
+        double usable = Math.Max(1.0, width - (thumbInset * 2));
+        double X(long ms) => (Math.Clamp(ms / max, 0, 1) * usable) + thumbInset;
         double start = X(_clipIn ?? 0);
         double end = X(_clipOut ?? (long)max);
         double leftEdge = Math.Min(start, end);
@@ -745,8 +1025,9 @@ public partial class MainWindow
 
         ClipInFlag.Visibility = (panelOpen || _clipIn is not null) ? Visibility.Visible : Visibility.Collapsed;
         ClipOutFlag.Visibility = (panelOpen || _clipOut is not null) ? Visibility.Visible : Visibility.Collapsed;
-        Canvas.SetLeft(ClipInFlag, leftEdge - 2);
-        Canvas.SetLeft(ClipOutFlag, rightEdge - ClipOutFlag.Width + 2);
+        // In bracket extends left of leftEdge, Out bracket extends right of rightEdge -> zero overlap even at 0.5s apart.
+        Canvas.SetLeft(ClipInFlag, Math.Max(0, leftEdge - ClipInFlag.Width + 4));
+        Canvas.SetLeft(ClipOutFlag, Math.Min(width - ClipOutFlag.Width, rightEdge - 4));
         Canvas.SetLeft(ClipBand, leftEdge);
         ClipBand.Width = Math.Max(0, rightEdge - leftEdge);
 

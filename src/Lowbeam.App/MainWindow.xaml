@@ -382,7 +382,6 @@
             <Setter Property="Content" Value="i" />
             <Setter Property="ToolTipService.InitialShowDelay" Value="450" />
             <Setter Property="ToolTipService.BetweenShowDelay" Value="100" />
-            <Setter Property="ToolTipService.ShowDuration" Value="15000" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -2004,8 +2003,9 @@
                                             <TextBlock Text="LIVE UPSCALER" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
                                             
                                         </StackPanel>
-                                        <UniformGrid Rows="1" Margin="0,0,0,6">
+                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,6">
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Click="LiveUpscaler_Click" />
+                                            <Button Style="{StaticResource SoftButton}" Height="28" Margin="2,0,2,0" Tag="crisp" Content="Crisp Live" Click="LiveUpscaler_Click" ToolTip="Sharpens soft edges and fine detail live while playing — works on any graphics card with 0 extra GPU memory." />
                                             <Button Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
                                         </UniformGrid>
                                         <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses your NVIDIA graphics card to sharpen blurry or low-res video live as it plays — no waiting and no new file saved.">RTX sharper picture: off</Button>
@@ -2339,6 +2339,12 @@
                                             <Border x:Name="EnhAutoRecommendBanner" Visibility="Collapsed" Background="#121820" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,8">
                                                 <TextBlock x:Name="EnhAutoRecommendText" Text="" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" />
                                             </Border>
+                                            <CheckBox x:Name="EnhStabilizeCheck" Tag="stabilize" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Smooths handheld camera shake in 2 passes using FFmpeg vidstab — runs on CPU with 0% AI GPU memory.">
+                                                <StackPanel>
+                                                    <TextBlock Text="Stabilize shaky video" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="Smooths handheld shake (2-pass vidstab · 0% GPU)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </CheckBox>
                                             <CheckBox x:Name="EnhDenoiseCheck" Tag="denoise" Style="{StaticResource EnhanceToggleCard}" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Cleans heavy film grain and speckle smoothly across 5 neighboring frames — no ghosting or smeared motion.">
                                                 <StackPanel>
                                                     <TextBlock Text="Clean up grain &amp; noise" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" TextTrimming="CharacterEllipsis" />
@@ -2408,6 +2414,12 @@
                                                     <Button x:Name="WatchCompareWipeBtn" Style="{StaticResource SoftButton}" Height="24" Margin="0,0,4,0" Padding="4,0" FontSize="11" Click="WatchCompareWipe_Click" Content="Split Wipe: OFF" />
                                                     <Button Style="{StaticResource SoftButton}" Height="24" Margin="4,0,0,0" Padding="4,0" FontSize="11" Click="WatchCompareClear_Click" Content="Detach" />
                                                 </UniformGrid>
+                                                <Grid x:Name="WatchCompareSplitRow" Visibility="Collapsed" Margin="0,6,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Divider" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                                    <Slider x:Name="WatchCompareSplitSlider" Grid.Column="1" Minimum="0.05" Maximum="0.95" Value="0.5" Style="{StaticResource StudioSlider}" ValueChanged="WatchCompareSplitSlider_ValueChanged" ToolTip="Drag to slide the Before/After curtain smoothly across the live video." />
+                                                    <TextBlock x:Name="WatchCompareSplitPctText" Grid.Column="2" Text="50%" Foreground="#E6BC6A" FontSize="10.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="8,0,0,0" Typography.NumeralAlignment="Tabular" />
+                                                </Grid>
                                             </StackPanel>
                                         </Border>
                                     </StackPanel>
@@ -4286,39 +4298,51 @@
         <Border x:Name="TransportBar" Grid.Row="2" Grid.Column="1" Background="{StaticResource ChromeBrush}" BorderBrush="{StaticResource BeamLineBrush}" BorderThickness="0,1,0,0">
             <Grid Margin="10,6,10,6">
                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="24" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                <!-- Trim Studio strip: shown via the Scissors icon (or I / O). Drag gold brackets on the timeline or tap In/Out, preview, and save. -->
+                <!-- Trim Studio strip: shown via the Scissors icon (or I / O). Compact 2-row responsive bar so nothing clips at 900px width. -->
                 <Border x:Name="ClipPanel" Visibility="Collapsed" Margin="0,0,0,8" Padding="10,6" Background="#161410" BorderBrush="#7A6234" BorderThickness="1" CornerRadius="8">
                     <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="#262015" BorderBrush="#7A6234" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <TextBlock Text="TRIM" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" />
-                            </Border>
-                            <Button x:Name="ClipSetInButton" Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,4,0" Click="ClipSetIn_Click" AutomationProperties.Name="Set trim start" ToolTip="Mark where the trimmed video starts right here (key: I). You can also drag the left gold bracket on the bar.">In (I)</Button>
-                            <Button x:Name="ClipJumpInButton" Style="{StaticResource SoftButton}" Height="28" Padding="7,0" Margin="0,0,4,0" Click="ClipJumpIn_Click" ToolTip="Click to jump straight to your trim start point.">
-                                <TextBlock x:Name="ClipInText" Text="0:00" Foreground="#E6BC6A" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                            </Button>
-                            <TextBlock Text="→" Foreground="{StaticResource DimTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="2,0,6,0" />
-                            <Button x:Name="ClipJumpOutButton" Style="{StaticResource SoftButton}" Height="28" Padding="7,0" Margin="0,0,4,0" Click="ClipJumpOut_Click" ToolTip="Click to jump straight to your trim end point.">
-                                <TextBlock x:Name="ClipOutText" Text="end" Foreground="#E6BC6A" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                            </Button>
-                            <Button x:Name="ClipSetOutButton" Style="{StaticResource SoftButton}" Height="28" Padding="9,0" Margin="0,0,8,0" Click="ClipSetOut_Click" AutomationProperties.Name="Set trim end" ToolTip="Mark where the trimmed video ends right here (key: O). You can also drag the right gold bracket on the bar.">Out (O)</Button>
-                            <Border x:Name="ClipDurationPill" Background="#221E15" BorderBrush="#594826" BorderThickness="1" CornerRadius="10" Padding="8,3" VerticalAlignment="Center" ToolTip="Length of the trimmed section you will keep.">
-                                <TextBlock x:Name="ClipDurationText" Text="0:00" Foreground="#F2D08B" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
-                            </Border>
-                        </StackPanel>
-                        <TextBlock x:Name="ClipHintText" Grid.Column="1" Margin="12,0" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ComboBox x:Name="ClipExportPresetCombo" Width="152" Height="28" Margin="0,0,6,0" FontSize="11" SelectedIndex="0" SelectionChanged="ClipExportPresetCombo_SelectionChanged" ToolTip="Instant Lossless cuts in ~0.2s with zero quality loss (never waits behind AI jobs). Exact H.264 and Compact AV1 re-encode for frame-exact cuts.">
-                                <ComboBoxItem Content="Instant Lossless" Tag="copy" IsSelected="True" />
-                                <ComboBoxItem Content="Exact Cut (H.264)" Tag="h264_nvenc" />
-                                <ComboBoxItem Content="Compact (AV1)" Tag="av1_nvenc" />
-                            </ComboBox>
-                            <Button x:Name="ClipPlayButton" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Margin="0,0,6,0" Click="ClipPlay_Click" AutomationProperties.Name="Preview trim" ToolTip="Plays just the marked section from Start to End, then pauses.">Preview</Button>
-                            <Button x:Name="ClipSaveButton" Style="{StaticResource PrimaryButton}" Height="28" Padding="12,0" Margin="0,0,6,0" Click="ClipSave_Click" AutomationProperties.Name="Save trimmed copy" ToolTip="Saves the marked section as a new file next to your video. Your original is never touched.">Save Trim</Button>
-                            <Button x:Name="ClipResetButton" Style="{StaticResource SoftButton}" Height="28" Padding="8,0" Margin="0,0,4,0" Click="ClipReset_Click" ToolTip="Reset Start and End marks.">Reset</Button>
-                            <Button x:Name="ClipCloseButton" Style="{StaticResource SoftButton}" Height="28" Width="28" Click="ClipClose_Click" AutomationProperties.Name="Close trim strip" ToolTip="Hide the trim bar (your Start/End marks stay saved for AI tools).">&#x2715;</Button>
-                        </StackPanel>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <Grid Grid.Row="0" Margin="0,0,0,5">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="#262015" BorderBrush="#7A6234" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <TextBlock Text="TRIM" Foreground="#E6BC6A" FontSize="9.5" FontWeight="Bold" />
+                                </Border>
+                                <Button x:Name="ClipSetInButton" Style="{StaticResource SoftButton}" Height="26" Padding="8,0" Margin="0,0,4,0" Click="ClipSetIn_Click" AutomationProperties.Name="Set trim start" ToolTip="Mark where the trimmed video starts right here (key: I). You can also drag the left gold bracket on the bar.">In (I)</Button>
+                                <Button x:Name="ClipJumpInButton" Style="{StaticResource SoftButton}" Height="26" Padding="6,0" Margin="0,0,3,0" Click="ClipJumpIn_Click" ToolTip="Click to jump straight to your trim start point.">
+                                    <TextBlock x:Name="ClipInText" Text="0:00" Foreground="#E6BC6A" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Button>
+                                <TextBlock Text="→" Foreground="{StaticResource DimTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="2,0,4,0" />
+                                <Button x:Name="ClipJumpOutButton" Style="{StaticResource SoftButton}" Height="26" Padding="6,0" Margin="0,0,4,0" Click="ClipJumpOut_Click" ToolTip="Click to jump straight to your trim end point.">
+                                    <TextBlock x:Name="ClipOutText" Text="end" Foreground="#E6BC6A" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Button>
+                                <Button x:Name="ClipSetOutButton" Style="{StaticResource SoftButton}" Height="26" Padding="8,0" Margin="0,0,6,0" Click="ClipSetOut_Click" AutomationProperties.Name="Set trim end" ToolTip="Mark where the trimmed video ends right here (key: O). You can also drag the right gold bracket on the bar.">Out (O)</Button>
+                                <Border x:Name="ClipDurationPill" Background="#221E15" BorderBrush="#594826" BorderThickness="1" CornerRadius="10" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Length of the trimmed section you will keep.">
+                                    <TextBlock x:Name="ClipDurationText" Text="0:00" Foreground="#F2D08B" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                </Border>
+                                <CheckBox x:Name="ClipLoopToggle" Content="A–B Loop" Foreground="#E6BC6A" FontSize="11" VerticalAlignment="Center" Click="ClipLoopToggle_Click" ToolTip="Loop playback continuously between Start (I) and End (O) while you review or study a moment." />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="ClipResetButton" Style="{StaticResource SoftButton}" Height="26" Padding="8,0" Margin="0,0,4,0" Click="ClipReset_Click" ToolTip="Reset Start and End marks.">Reset</Button>
+                                <Button x:Name="ClipCloseButton" Style="{StaticResource SoftButton}" Height="26" Width="26" Click="ClipClose_Click" AutomationProperties.Name="Close trim strip" ToolTip="Hide the trim bar (your Start/End marks stay saved for AI tools).">&#x2715;</Button>
+                            </StackPanel>
+                        </Grid>
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <ComboBox x:Name="ClipExportPresetCombo" Width="168" Height="26" Margin="0,0,6,0" FontSize="11" SelectedIndex="0" SelectionChanged="ClipExportPresetCombo_SelectionChanged" ToolTip="• Instant Lossless: cuts in ~0.2s at nearest keyframe (0 quality loss).&#x0a;• Smart Cut: re-encodes only the first 1–3s for a frame-exact start, then copies the rest losslessly.&#x0a;• Exact H.264 / Compact AV1: full frame-exact re-encode.&#x0a;• Looping GIF / WebP: shareable short clip (0% GPU).">
+                                    <ComboBoxItem Content="Instant Lossless" Tag="copy" IsSelected="True" />
+                                    <ComboBoxItem Content="Smart Cut (Exact + Fast)" Tag="smart_cut" />
+                                    <ComboBoxItem Content="Exact Cut (H.264)" Tag="h264_nvenc" />
+                                    <ComboBoxItem Content="Compact (AV1)" Tag="av1_nvenc" />
+                                    <ComboBoxItem Content="Looping GIF" Tag="gif" />
+                                    <ComboBoxItem Content="Looping WebP" Tag="webp" />
+                                </ComboBox>
+                                <Button x:Name="ClipPlayButton" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" Margin="0,0,6,0" Click="ClipPlay_Click" AutomationProperties.Name="Preview trim" ToolTip="Plays just the marked section from Start to End, then pauses (or loops if A–B Loop is checked).">Preview</Button>
+                                <Button x:Name="ClipSaveButton" Style="{StaticResource PrimaryButton}" Height="26" Padding="12,0" Margin="0,0,8,0" Click="ClipSave_Click" AutomationProperties.Name="Save trimmed copy" ToolTip="Saves the marked section as a new file next to your video. Your original is never touched.">Save Trim</Button>
+                            </StackPanel>
+                            <TextBlock x:Name="ClipHintText" Grid.Column="1" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
                     </Grid>
                 </Border>
                 <Grid Grid.Row="1">
@@ -4342,16 +4366,16 @@
                         <Grid x:Name="ClipInFlag" Canvas.Top="0" Width="14" Height="24" Background="Transparent" Cursor="SizeWE"
                               MouseLeftButtonDown="ClipInFlag_MouseDown" MouseMove="ClipFlag_MouseMove" MouseLeftButtonUp="ClipFlag_MouseUp" LostMouseCapture="ClipFlag_LostCapture"
                               ToolTip="Drag left or right to set Trim Start — video scrubs live.">
-                            <Border Width="4" HorizontalAlignment="Left" CornerRadius="2,0,0,2" Background="#E6BC6A" />
-                            <Border Width="9" Height="3" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="1" Background="#F5D38E" />
-                            <Border Width="9" Height="3" HorizontalAlignment="Left" VerticalAlignment="Bottom" CornerRadius="1" Background="#F5D38E" />
+                            <Border Width="4" HorizontalAlignment="Right" CornerRadius="2,0,0,2" Background="#E6BC6A" />
+                            <Border Width="9" Height="3" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="1" Background="#F5D38E" />
+                            <Border Width="9" Height="3" HorizontalAlignment="Right" VerticalAlignment="Bottom" CornerRadius="1" Background="#F5D38E" />
                         </Grid>
                         <Grid x:Name="ClipOutFlag" Canvas.Top="0" Width="14" Height="24" Background="Transparent" Cursor="SizeWE"
                               MouseLeftButtonDown="ClipOutFlag_MouseDown" MouseMove="ClipFlag_MouseMove" MouseLeftButtonUp="ClipFlag_MouseUp" LostMouseCapture="ClipFlag_LostCapture"
                               ToolTip="Drag left or right to set Trim End — video scrubs live.">
-                            <Border Width="4" HorizontalAlignment="Right" CornerRadius="0,2,2,0" Background="#E6BC6A" />
-                            <Border Width="9" Height="3" HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="1" Background="#F5D38E" />
-                            <Border Width="9" Height="3" HorizontalAlignment="Right" VerticalAlignment="Bottom" CornerRadius="1" Background="#F5D38E" />
+                            <Border Width="4" HorizontalAlignment="Left" CornerRadius="0,2,2,0" Background="#E6BC6A" />
+                            <Border Width="9" Height="3" HorizontalAlignment="Left" VerticalAlignment="Top" CornerRadius="1" Background="#F5D38E" />
+                            <Border Width="9" Height="3" HorizontalAlignment="Left" VerticalAlignment="Bottom" CornerRadius="1" Background="#F5D38E" />
                         </Grid>
                     </Canvas>
                     <TextBlock x:Name="DurationText" Typography.NumeralAlignment="Tabular" Grid.Column="2" Text="00:00" Foreground="{StaticResource MutedTextBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -4385,6 +4409,7 @@
                         <Button x:Name="MuteButton" Style="{StaticResource FlatIconKey}" Foreground="{StaticResource PinkBrush}" Content="&#xE767;" Click="MuteButton_Click" IsEnabled="False" ToolTip="Mute or unmute (M)" AutomationProperties.Name="Toggle mute" />
                         <Slider x:Name="VolumeSlider" Width="64" Margin="2,0,4,0" Foreground="{StaticResource MintBrush}" Minimum="0" Maximum="100" Value="100" Style="{StaticResource StudioSlider}" IsEnabled="False" PreviewMouseDown="VolumeSlider_PreviewMouseDown" PreviewMouseUp="VolumeSlider_PreviewMouseUp" LostMouseCapture="VolumeSlider_LostMouseCapture" ValueChanged="VolumeSlider_ValueChanged" KeyUp="VolumeSlider_KeyUp" AutomationProperties.Name="Volume" AutomationProperties.HelpText="Use the arrow, Page Up, Page Down, Home, or End keys to change volume." />
                         <TextBlock x:Name="VolumeText" Visibility="Collapsed" Text="—" Margin="10,0,0,0" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" />
+                        <Button x:Name="MiniPlayerButton" Style="{StaticResource FlatIconKey}" Content="&#xEE49;" Click="MiniPlayerButton_Click" ToolTip="Mini-Player: shrink Lowbeam into a small always-on-top corner window while you work in other apps (Esc or click again to restore)." AutomationProperties.Name="Mini-Player always on top" />
                         <Button x:Name="FocusModeButton" Style="{StaticResource FlatIconKey}" Content="&#xE745;" Click="FocusModeButton_Click" ToolTip="Focus mode: hide controls while playing (Tab)" AutomationProperties.Name="Focus mode" />
                         <Button x:Name="FullscreenButton" Style="{StaticResource FlatIconKey}" Content="&#xE740;" Click="FullscreenButton_Click" ToolTip="Full screen (F11)" AutomationProperties.Name="Full screen" />
                     </StackPanel>

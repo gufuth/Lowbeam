@@ -118,6 +118,8 @@ internal static class LowbeamPaths
 
     internal static string ProPainterScript => Path.Combine(PythonScriptsDir, "propainter_erase.py");
 
+    internal static string Sam2TrackScript => Path.Combine(PythonScriptsDir, "sam2_track.py");
+
     internal static string Siglip2Script => Path.Combine(PythonScriptsDir, "siglip2_scene_search.py");
 
     internal static string ResembleScript => Path.Combine(PythonScriptsDir, "resemble_voice.py");

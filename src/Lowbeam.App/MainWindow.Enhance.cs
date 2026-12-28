@@ -195,7 +195,7 @@ public partial class MainWindow
     }
 
     private Button[] EnhButtons => [EnhVoicesButton, EnhLavaSrButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
-    private System.Windows.Controls.CheckBox[] EnhStackChecks => [EnhDenoiseCheck, EnhDarkIrCheck, EnhFastSharperCheck, EnhSharperCheck, EnhSeedVr2Check, EnhSmootherCheck, EnhCleanAudioCheck];
+    private System.Windows.Controls.CheckBox[] EnhStackChecks => [EnhStabilizeCheck, EnhDenoiseCheck, EnhDarkIrCheck, EnhFastSharperCheck, EnhSharperCheck, EnhSeedVr2Check, EnhSmootherCheck, EnhCleanAudioCheck];
     private string? _enhStackResult;
 
     private void EnhStackCheck_Changed(object sender, RoutedEventArgs e)
@@ -774,12 +774,15 @@ public partial class MainWindow
                 return;
             }
 
-            VideoMaskWindow dlg = new(framePath) { Owner = this };
+            string sam2ModelDir = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "Models", "SAM2", "sam2.1-hiera-tiny");
+            bool sam2Ready = File.Exists(LowbeamPaths.Sam2TrackScript) && Directory.Exists(sam2ModelDir);
+            VideoMaskWindow dlg = new(framePath, sam2Ready && !useCloud) { Owner = this };
             if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.MaskOutputPath) || !File.Exists(dlg.MaskOutputPath))
             {
                 return;
             }
             maskPath = dlg.MaskOutputPath;
+            bool trackMoving = dlg.TrackMovingObject && sam2Ready && !useCloud;
 
             string dir = Path.GetDirectoryName(media) ?? string.Empty;
             string stem = Path.GetFileNameWithoutExtension(media);
@@ -828,15 +831,20 @@ public partial class MainWindow
                             RedirectStandardOutput = true,
                             RedirectStandardError = true
                         };
-                        foreach (string a in new[]
-                        {
+                        List<string> ppArgs =
+                        [
                             LowbeamPaths.ProPainterScript,
                             "--input", media,
                             "--mask", maskPath,
                             "--output", outPath,
                             "--start", startSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                             "--duration", ppDuration.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)
-                        })
+                        ];
+                        if (trackMoving)
+                        {
+                            ppArgs.Add("--track-moving");
+                        }
+                        foreach (string a in ppArgs)
                         {
                             psi.ArgumentList.Add(a);
                         }

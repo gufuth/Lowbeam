@@ -174,7 +174,8 @@ internal sealed class GpuJobContext : IDisposable
         {
             double clamped = Math.Clamp(p, 0, 100);
             _item.ProgressPercent = clamped;
-            if (clamped >= 3.0 && clamped < 99.5 && elapsed >= 2.0)
+            bool statusHasEta = status.Contains(" left", StringComparison.OrdinalIgnoreCase);
+            if (!statusHasEta && clamped >= 3.0 && clamped < 99.5 && elapsed >= 2.0)
             {
                 double remaining = elapsed * (100.0 - clamped) / clamped;
                 _item.EtaText = $"~{FormatDurationShort(remaining)} left";
@@ -265,7 +266,7 @@ internal sealed partial class GpuJobCoordinator
                 int pid = root.TryGetProperty("pid", out var pidEl) && pidEl.TryGetInt32(out int p) ? p : 0;
                 string job = root.TryGetProperty("job", out var jobEl) ? jobEl.GetString() ?? "" : "";
                 string media = root.TryGetProperty("media", out var mediaEl) ? mediaEl.GetString() ?? "" : "";
-                if (pid > 0 && pid != Environment.ProcessId && !string.IsNullOrWhiteSpace(job))
+                if (pid > 0 && pid != Environment.ProcessId && !string.IsNullOrWhiteSpace(job) && IsProcessAlive(pid))
                 {
                     string label = string.IsNullOrWhiteSpace(media) ? job : $"{job} · {media}";
                     return $"Waiting for another Lowbeam window ({label})…";
@@ -274,6 +275,19 @@ internal sealed partial class GpuJobCoordinator
         }
         catch { }
         return "Waiting for another Lowbeam window's GPU job…";
+    }
+
+    private static bool IsProcessAlive(int pid)
+    {
+        try
+        {
+            using Process p = Process.GetProcessById(pid);
+            return !p.HasExited;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static void WriteLockHolder(string job, string media)

@@ -29,18 +29,33 @@ def upscale_tile(model, x: torch.Tensor, tile: int = 512, overlap: int = 32) -> 
             return model(x).to(amp_dtype)
 
     stride = tile - overlap
-    out = torch.zeros((b, 3, h * scale, w * scale), device=x.device, dtype=amp_dtype)
-    wt = torch.zeros((1, 1, h * scale, w * scale), device=x.device, dtype=amp_dtype)
-    hs = list(range(0, max(1, h - tile), stride)) + [max(0, h - tile)]
-    ws = list(range(0, max(1, w - tile), stride)) + [max(0, w - tile)]
-    for y in sorted(set(hs)):
-        for x0 in sorted(set(ws)):
+    out = torch.zeros((b, 3, h * scale, w * scale), device=x.device, dtype=torch.float32)
+    wt = torch.zeros((1, 1, h * scale, w * scale), device=x.device, dtype=torch.float32)
+    hs = sorted(set(list(range(0, max(1, h - tile), stride)) + [max(0, h - tile)]))
+    ws = sorted(set(list(range(0, max(1, w - tile), stride)) + [max(0, w - tile)]))
+    ov_s = max(1, overlap * scale)
+    ramp_in = torch.linspace(0.05, 1.0, ov_s, device=x.device, dtype=torch.float32)
+    ramp_out = torch.linspace(1.0, 0.05, ov_s, device=x.device, dtype=torch.float32)
+    for y in hs:
+        for x0 in ws:
             ye, xe = min(h, y + tile), min(w, x0 + tile)
             with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
-                p = model(x[:, :, y:ye, x0:xe]).to(amp_dtype)
-            out[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += p
-            wt[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += 1.0
-    return out / wt.clamp_min(1.0)
+                p = model(x[:, :, y:ye, x0:xe]).float()
+            th, tw = (ye - y) * scale, (xe - x0) * scale
+            wy = torch.ones(th, device=x.device, dtype=torch.float32)
+            wx = torch.ones(tw, device=x.device, dtype=torch.float32)
+            if y > 0 and th >= ov_s:
+                wy[:ov_s] = ramp_in
+            if ye < h and th >= ov_s:
+                wy[-ov_s:] = ramp_out
+            if x0 > 0 and tw >= ov_s:
+                wx[:ov_s] = ramp_in
+            if xe < w and tw >= ov_s:
+                wx[-ov_s:] = ramp_out
+            w2d = (wy[:, None] * wx[None, :]).view(1, 1, th, tw)
+            out[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += p * w2d
+            wt[:, :, y * scale : ye * scale, x0 * scale : xe * scale] += w2d
+    return (out / wt.clamp_min(1e-4)).to(amp_dtype)
 
 
 def process_one(loaded, device: torch.device, in_path: str, out_path: str, tile: int) -> None:

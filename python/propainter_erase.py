@@ -39,6 +39,7 @@ def main() -> int:
     ap.add_argument("--output", required=True)
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--duration", type=float, default=10.0)
+    ap.add_argument("--track-moving", action="store_true", help="Track a moving object across frames with SAM 2.1 Tiny before ProPainter inpainting.")
     args = ap.parse_args()
 
     inp = os.path.abspath(args.input)
@@ -50,7 +51,7 @@ def main() -> int:
         raise FileNotFoundError(f"ProPainter folder not found: {PROPAINTER_DIR}")
 
     py_exe = PROPAINTER_PY if os.path.isfile(PROPAINTER_PY) else sys.executable
-    dur = 10.0 if args.duration <= 0 else min(args.duration, 15.0)
+    dur = 10.0 if args.duration <= 0 else min(args.duration, 60.0)
     start = max(0.0, args.start)
 
     with tempfile.TemporaryDirectory(prefix="lowbeam_propainter_") as tmp:
@@ -91,12 +92,56 @@ def main() -> int:
         _, bin_mask = cv2.threshold(mask, 32, 255, cv2.THRESH_BINARY)
         cv2.imwrite(mask_png, bin_mask)
 
-        print("PROGRESS 20", flush=True)
+        mask_arg = mask_png
+        if args.track_moving:
+            sam2_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sam2_track.py")
+            sam2_model = os.path.join(LOCAL_COMP, "Models", "SAM2", "sam2.1-hiera-tiny")
+            if os.path.isfile(sam2_script) and os.path.isdir(sam2_model):
+                masks_dir = os.path.join(tmp, "sam2_masks")
+                os.makedirs(masks_dir, exist_ok=True)
+                print("PROGRESS 18 Tracking moving object (SAM 2.1)…", flush=True)
+                sam2_cmd = [
+                    sys.executable, sam2_script,
+                    "--video", clip_mp4,
+                    "--mask", mask_png,
+                    "--mask-dir", masks_dir,
+                    "--model-dir", sam2_model,
+                ]
+                sam2_proc = subprocess.Popen(
+                    sam2_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    errors="replace",
+                )
+                sam2_err: list[str] = []
+                t_err = threading.Thread(target=_drain, args=(sam2_proc.stderr, sam2_err), daemon=True)
+                t_err.start()
+                if sam2_proc.stdout is not None:
+                    for sline in iter(sam2_proc.stdout.readline, ""):
+                        sline = sline.strip()
+                        if sline.startswith("SAM2_PROGRESS "):
+                            parts = sline.split(" ", 2)
+                            try:
+                                spct = float(parts[1])
+                                mapped = 18.0 + (spct / 100.0) * 22.0
+                                print(f"PROGRESS {mapped:.0f}", flush=True)
+                            except Exception:
+                                pass
+                sam2_rc = sam2_proc.wait()
+                t_err.join(timeout=5)
+                if sam2_rc == 0 and any(f.endswith(".png") for f in os.listdir(masks_dir)):
+                    mask_arg = masks_dir
+                else:
+                    # Graceful fallback to static mask if SAM 2 failed unexpectedly.
+                    print("PROGRESS 35", flush=True)
+
+        print("PROGRESS 42", flush=True)
         pp_cmd = [
             py_exe,
             os.path.join(PROPAINTER_DIR, "inference_propainter.py"),
             "-i", clip_mp4,
-            "-m", mask_png,
+            "-m", mask_arg,
             "-o", pp_out,
             "--fp16",
             "--subvideo_length", "40",

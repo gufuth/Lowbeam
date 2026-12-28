@@ -309,7 +309,9 @@ internal static class Program
             ("Unified Master Plan Run 1 (Phases 0-2): Win32 JobObject, MpvEngine AF/NightMode/SplitWipe, Zero-PNG SPAN-ldl pipe, LavaSR 48kHz, DarkIR frame preview, and UI contracts", MasterPlanRun1Phases0To2Checks),
             ("Unified Master Plan Run 2 (Phases 3-5): SeedVR2 512px tuning, packet keyframes, fused Silero VAD, colored waveform, 6+2 translation, chunked chapters, Gemini cost guard, Live Voice Rescue & Blue-vs-Gold UI", MasterPlanRun2Phases3To5Checks),
             ("Singing removal (Bandit+ DnR default + Unison 2-pass), 3-hour cap, single-flight stem harmony & wrapped layman tooltips", SingingRemovalUnisonThreeHourCapAndWrappedTooltipsChecks),
-            ("SeedVR2 multi-chunk progress, cross-window GPU lock status, RepeatButton frame-step & Trim Studio draggable handles", SeedVr2ProgressRepeatFrameAndTrimStudioChecks)
+            ("SeedVR2 multi-chunk progress, cross-window GPU lock status, RepeatButton frame-step & Trim Studio draggable handles", SeedVr2ProgressRepeatFrameAndTrimStudioChecks),
+            ("Wave 1 adversarial audit fixes: streaming 48kHz stem separation, LavaSR non-MP4, feathered Spandrel, seek latch, Gemini guard & non-overlapping Trim Studio", Wave1AdversarialAuditHardeningChecks),
+            ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4199,8 +4201,8 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         string py = File.ReadAllText(LowbeamPaths.AudioSeparateScript);
         Require(py.Contains("\"bandit_v2\"", StringComparison.Ordinal)
             && py.Contains("\"bandit_roformer_unison\"", StringComparison.Ordinal)
-            && py.Contains("def _run_chunked_model(", StringComparison.Ordinal),
-            "audio_separate.py missing bandit_v2 or bandit_roformer_unison support");
+            && py.Contains("def _run_chunked_model_to_disk(", StringComparison.Ordinal),
+            "audio_separate.py missing bandit_v2 or bandit_roformer_unison streaming support");
     }
 
     private static void SeedVr2ProgressRepeatFrameAndTrimStudioChecks()
@@ -4212,14 +4214,21 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
             && seedPy.Contains("def _format_eta(", StringComparison.Ordinal),
             "seedvr2_rescue.py missing multi-chunk progress & ETA tracking");
 
-        // 2. Cross-window GPU lock holder status
+        // 2. Cross-window GPU lock holder status (another live PID reported; dead/stale PID ignored)
         string tmpHolder = Path.Combine(Path.GetTempPath(), $"lb_holder_{Guid.NewGuid():N}.json");
         try
         {
-            File.WriteAllText(tmpHolder, "{\"pid\":999999,\"job\":\"SeedVR2 3B\",\"media\":\"Lj2.mp4\"}");
-            string status = GpuJobCoordinator.FormatWaitingHolderStatus(tmpHolder);
-            Require(status.Contains("SeedVR2 3B", StringComparison.Ordinal) && status.Contains("Lj2.mp4", StringComparison.Ordinal),
-                $"Unexpected cross-window waiting status: {status}");
+            int otherLivePid = Process.GetProcessesByName("explorer").FirstOrDefault()?.Id
+                ?? Process.GetProcesses().First(p => p.Id > 4 && p.Id != Environment.ProcessId).Id;
+            File.WriteAllText(tmpHolder, $"{{\"pid\":{otherLivePid},\"job\":\"SeedVR2 3B\",\"media\":\"Lj2.mp4\"}}");
+            string liveStatus = GpuJobCoordinator.FormatWaitingHolderStatus(tmpHolder);
+            Require(liveStatus.Contains("SeedVR2 3B", StringComparison.Ordinal) && liveStatus.Contains("Lj2.mp4", StringComparison.Ordinal),
+                $"Unexpected live cross-window waiting status: {liveStatus}");
+
+            File.WriteAllText(tmpHolder, "{\"pid\":999999,\"job\":\"GhostJob\",\"media\":\"dead.mp4\"}");
+            string deadStatus = GpuJobCoordinator.FormatWaitingHolderStatus(tmpHolder);
+            Require(!deadStatus.Contains("GhostJob", StringComparison.Ordinal),
+                $"Stale/dead PID lock file must be ignored, got: {deadStatus}");
         }
         finally
         {
@@ -4242,9 +4251,137 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         // 4. Lossless copy trim bypasses GPU mutex & uses non-blocking ShowToast
         string clipCs = File.ReadAllText(Path.Combine(LowbeamPaths.RepoRoot, "src", "Lowbeam.App", "MainWindow.Clip.cs"));
         Require(clipCs.Contains("RunDirectCopyTrimAsync", StringComparison.Ordinal)
-            && clipCs.Contains("ShowToast($\"Trim saved:", StringComparison.Ordinal)
+            && clipCs.Contains("ShowToast(doneText, output)", StringComparison.Ordinal)
             && !clipCs.Contains("MessageBox.Show(", StringComparison.Ordinal),
             "MainWindow.Clip.cs must bypass GPU mutex for lossless copy trim and use non-blocking ShowToast");
+    }
+
+    private static void Wave1AdversarialAuditHardeningChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        string sepPy = File.ReadAllText(Path.Combine(repo, "python", "audio_separate.py"));
+        Require(sepPy.Contains("def _run_chunked_model_to_disk(", StringComparison.Ordinal)
+            && sepPy.Contains("native_sr = 48000", StringComparison.Ordinal)
+            && sepPy.Contains("def _stream_add_wavs(", StringComparison.Ordinal),
+            "audio_separate.py must use streaming disk WAV processing and native 48 kHz extraction");
+
+        string lavaPy = File.ReadAllText(Path.Combine(repo, "python", "lavasr_rescue.py"));
+        Require(lavaPy.Contains("h264_nvenc", StringComparison.Ordinal) && lavaPy.Contains("libx264", StringComparison.Ordinal),
+            "lavasr_rescue.py must include non-MP4 video codec fallback");
+
+        string spandrelPy = File.ReadAllText(Path.Combine(repo, "python", "spandrel_upscale.py"));
+        Require(spandrelPy.Contains("torch.linspace", StringComparison.Ordinal),
+            "spandrel_upscale.py must feather interior tile overlap weights");
+
+        string coordCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "GpuJobCoordinator.cs"));
+        Require(coordCs.Contains("\" left\"", StringComparison.Ordinal) && coordCs.Contains("IsProcessAlive(", StringComparison.Ordinal),
+            "GpuJobCoordinator.cs must suppress duplicate ETAs and verify lock holder PIDs are alive");
+
+        string mpvCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MpvEngine.cs"));
+        Require(mpvCs.Contains("demuxer-max-back-bytes", StringComparison.Ordinal)
+            && mpvCs.Contains("512MiB", StringComparison.Ordinal)
+            && mpvCs.Contains("CommandAsync(forward ? \"frame-step\" : \"frame-back-step\")", StringComparison.Ordinal),
+            "MpvEngine.cs must set 512MiB back-buffer and use non-blocking CommandAsync for StepFrame");
+
+        string clipCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.Clip.cs"));
+        Require(clipCs.Contains("_engine.SeekFast(ms)", StringComparison.Ordinal)
+            && clipCs.Contains("_clipDragGrabOffsetX", StringComparison.Ordinal)
+            && clipCs.Contains("_seekRestartGenAtCommit", StringComparison.Ordinal),
+            "MainWindow.Clip.cs must use SeekFast during handle drag, grab offset, and seek restart latch");
+
+        string musicCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.MusicOff.cs"));
+        Require(musicCs.Contains("_liveVoiceRescueOn = false", StringComparison.Ordinal)
+            && musicCs.Contains("_originalAudioTrackId", StringComparison.Ordinal),
+            "MainWindow.MusicOff.cs must clear Voice Rescue state and restore original audio track ID");
+
+        string modeCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.ModeShell.cs"));
+        Require(modeCs.Contains("_geminiConfirmedKey", StringComparison.Ordinal)
+            && modeCs.Contains("Noise reduction ON: refreshing subtitles", StringComparison.Ordinal),
+            "MainWindow.ModeShell.cs must key Gemini confirmation on run params and refresh subs on noise toggle");
+
+        string mainCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml.cs"));
+        Require(mainCs.Contains("LowbeamPaths.Qwen3AsrScript", StringComparison.Ordinal)
+            && mainCs.Contains("LowbeamPaths.WhisperBilingualScript", StringComparison.Ordinal),
+            "MainWindow.xaml.cs must enable GenerateTranscriptButton for local Python ASR engines");
+
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        Require(!xaml.Contains("ToolTipService.ShowDuration=\"15000\"", StringComparison.Ordinal),
+            "InfoButton must inherit the global 30s tooltip duration from App.xaml");
+    }
+
+    private static void Wave2And3EliteFeaturesChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. J/K/L shuttle & R repeat keys
+        string keysCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.PlaybackKeys.cs"));
+        Require(keysCs.Contains("0x4A", StringComparison.Ordinal)
+            && keysCs.Contains("0x4B", StringComparison.Ordinal)
+            && keysCs.Contains("0x4C", StringComparison.Ordinal)
+            && keysCs.Contains("0x52", StringComparison.Ordinal),
+            "MainWindow.PlaybackKeys.cs must wire J/K/L shuttle and R repeat keys");
+
+        // 2. Smart Cut keyframe helper + live Smart Cut on real MP4
+        Require(MainWindow.FindNextKeyframeAfterMs([0, 2000, 4000, 6000], 1500) == 2000,
+            "FindNextKeyframeAfterMs must find the next keyframe strictly after startMs");
+        Require(MainWindow.FindNextKeyframeAfterMs([0, 2000], 2000) is null,
+            "FindNextKeyframeAfterMs must return null when no later keyframe exists");
+
+        FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+        Require(ff.Ready, "FFmpeg runtime must be ready for Wave 2 Smart Cut and vidstab checks");
+        string sample = Path.Combine(repo, "artifacts", "foundation-8s.mp4");
+        string scOut = Path.Combine(Path.GetTempPath(), $"lb_smartcut_test_{Guid.NewGuid():N}.mp4");
+        try
+        {
+            long[] kfs = MainWindow.ProbeKeyframesAsync(ff.FfprobePath, sample, CancellationToken.None).GetAwaiter().GetResult();
+            int rc = MainWindow.RunSmartCutAsync(ff, sample, 1200, 4500, kfs, scOut).GetAwaiter().GetResult();
+            Require(rc == 0 && File.Exists(scOut) && new FileInfo(scOut).Length > 2048,
+                $"Live Smart Cut failed (rc={rc})");
+        }
+        finally
+        {
+            if (File.Exists(scOut)) File.Delete(scOut);
+        }
+
+        // 3. FFmpeg vidstab 1-click Stabilize tool wired in EnhanceCopyService + CanonicalPipelineOrder
+        EnhanceTool? stabTool = EnhanceCopyService.Tools.FirstOrDefault(t => t.Id == "stabilize");
+        Require(stabTool is not null && EnhanceCopyService.WhyNot(stabTool) is null,
+            "Stabilize shaky video (vidstab) tool must be registered and ready");
+        List<string> pipeOrder = EnhanceCopyService.OrderPipelineTools(["sharper", "denoise", "stabilize"]);
+        Require(pipeOrder.SequenceEqual(["stabilize", "denoise", "sharper"]),
+            $"Expected stabilize -> denoise -> sharper order, got {string.Join(" -> ", pipeOrder)}");
+
+        // 4. Crisp Live GLSL shader exists and is wired in MpvEngine + XAML
+        string crispGlsl = Path.Combine(repo, "src", "Lowbeam.App", "Shaders", "lb_crisp_live.glsl");
+        Require(File.Exists(crispGlsl) && File.ReadAllText(crispGlsl).Contains("//!HOOK MAIN", StringComparison.Ordinal),
+            "lb_crisp_live.glsl shader missing or malformed");
+
+        // 5. XAML contracts for Wave 2/3: A-B Loop, Smart Cut, GIF/WebP, Mini-Player PiP, Stabilize, Split Wipe Slider, Crisp Live
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[]
+        {
+            "x:Name=\"ClipLoopToggle\"",
+            "Tag=\"smart_cut\"",
+            "Tag=\"gif\"",
+            "Tag=\"webp\"",
+            "x:Name=\"MiniPlayerButton\"",
+            "x:Name=\"EnhStabilizeCheck\"",
+            "x:Name=\"WatchCompareSplitSlider\"",
+            "Tag=\"crisp\""
+        })
+        {
+            Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing Wave 2 feature contract: {needle}");
+        }
+
+        // 6. Wave 3 SAM 2.1 Tiny moving-object tracking wired into ProPainter & VideoMaskWindow
+        Require(File.Exists(LowbeamPaths.Sam2TrackScript), "python/sam2_track.py must exist");
+        string ppPy = File.ReadAllText(LowbeamPaths.ProPainterScript);
+        Require(ppPy.Contains("--track-moving", StringComparison.Ordinal) && ppPy.Contains("sam2_track.py", StringComparison.Ordinal),
+            "propainter_erase.py must support --track-moving via sam2_track.py");
+        string maskXaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "VideoMaskWindow.xaml"));
+        Require(maskXaml.Contains("x:Name=\"TrackMovingObjectCheck\"", StringComparison.Ordinal),
+            "VideoMaskWindow.xaml missing TrackMovingObjectCheck checkbox");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

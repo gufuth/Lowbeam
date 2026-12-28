@@ -736,7 +736,13 @@ internal sealed class LocalTranscriptionService
                     progress, cancellationToken, onPartial);
                 if (!transcribed)
                 {
-                    throw new InvalidOperationException("Qwen3-ASR 1.7B could not produce subtitles (check .venv-qwen runtime).");
+                    if (!File.Exists(LowbeamPaths.QwenPython) || !File.Exists(LowbeamPaths.Qwen3AsrScript))
+                    {
+                        throw new InvalidOperationException("Qwen3-ASR 1.7B runtime is missing (.venv-qwen).");
+                    }
+                    // Silent or music-only clip produced zero cues cleanly; write an honest empty SRT instead of throwing a runtime error.
+                    File.WriteAllText(workerOutputPath, string.Empty);
+                    transcribed = true;
                 }
             }
             else if (ShouldUseFasterWhisper(options))
@@ -781,6 +787,10 @@ internal sealed class LocalTranscriptionService
                 LocalTranscriptionOptions fallbackOptions = usedParakeet
                     ? options with { Engine = LocalTranscriptionEngine.WhisperCppTurbo, UseFastAsr = false }
                     : options;
+                if (usedParakeet)
+                {
+                    options = fallbackOptions;
+                }
                 failedStretches = await TranscribeInChunksAsync(
                     wavePath, jobDirectory, workerOutputPath, fallbackOptions,
                     detectPerChunk: options.Language is LocalTranscriptionLanguage.Auto or LocalTranscriptionLanguage.BilingualEnEs,

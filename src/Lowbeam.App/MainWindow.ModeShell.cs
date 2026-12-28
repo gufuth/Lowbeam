@@ -647,12 +647,20 @@ public partial class MainWindow
         }
     }
 
-    private string? _geminiConfirmedMedia;
+    private string? _geminiConfirmedKey;
 
     private bool ConfirmGeminiCloudCallIfNeeded(string mediaPath)
     {
         if (_subEngine != LocalTranscriptionEngine.GeminiTranscribe1) return true;
-        if (string.Equals(_geminiConfirmedMedia, mediaPath, StringComparison.OrdinalIgnoreCase)) return true;
+        // Key confirmation by media + active transcription parameters so toggling language/music/quiet/Redo always re-confirms paid cloud usage.
+        bool translateOn = WatchTranslateToggle?.IsChecked == true || _transcriptionLanguage == LocalTranscriptionLanguage.Translate;
+        string runKey = $"{mediaPath}|{_transcriptionLanguage}|{_subsIgnoreMusic}|{_subsCatchQuiet}|{_soundCuesEnabled}|{translateOn}";
+        if (string.Equals(_geminiConfirmedKey, runKey, StringComparison.OrdinalIgnoreCase))
+        {
+            // Consume once so clicking Redo on the same parameters still confirms before re-billing.
+            _geminiConfirmedKey = null;
+            return true;
+        }
         double sec = Math.Max(0, (_engine?.Read()?.LengthMilliseconds ?? (long)TimelineSlider.Maximum) / 1000.0);
         string estCost = FormatGeminiEstimatedCost(sec);
         MessageBoxResult confirm = MessageBox.Show(
@@ -665,7 +673,7 @@ public partial class MainWindow
         {
             return false;
         }
-        _geminiConfirmedMedia = mediaPath;
+        _geminiConfirmedKey = runKey;
         return true;
     }
 
@@ -1127,6 +1135,10 @@ public partial class MainWindow
         ActionStatusText.Text = _liveNoiseReduction
             ? "Live background noise reduction ON."
             : "Live background noise reduction OFF.";
+        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
+        {
+            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
+        }
     }
 
     private void LiveUpscaler_Click(object sender, RoutedEventArgs e)

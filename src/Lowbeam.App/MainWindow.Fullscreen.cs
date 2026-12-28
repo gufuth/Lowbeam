@@ -19,8 +19,10 @@ public partial class MainWindow
 
     private bool _fullscreen;
     private bool _focusMode;
+    private bool _miniPlayer;
     private Rect _restoreBounds;
     private WindowState _restoreState;
+    private bool _miniRestoreDrawerOpen;
     private DispatcherTimer? _fullscreenTimer;
     private NativePoint _lastCursor;
     private DateTime _lastMove = DateTime.UtcNow;
@@ -36,9 +38,90 @@ public partial class MainWindow
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
 
-    private void FullscreenButton_Click(object sender, RoutedEventArgs e) => SetFullscreen(!_fullscreen);
+    private void FullscreenButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_miniPlayer) SetMiniPlayer(false);
+        SetFullscreen(!_fullscreen);
+    }
 
     private void FocusModeButton_Click(object sender, RoutedEventArgs e) => ToggleFocusMode();
+
+    private void MiniPlayerButton_Click(object sender, RoutedEventArgs e) => SetMiniPlayer(!_miniPlayer);
+
+    private void SetMiniPlayer(bool on)
+    {
+        if (on == _miniPlayer)
+        {
+            return;
+        }
+        if (on && _fullscreen)
+        {
+            SetFullscreen(false);
+        }
+
+        nint handle = new WindowInteropHelper(this).Handle;
+        if (on)
+        {
+            _restoreState = WindowState;
+            _restoreBounds = WindowState == WindowState.Normal
+                ? new Rect(Left, Top, Width, Height)
+                : RestoreBounds;
+            _miniRestoreDrawerOpen = SideDrawer?.Visibility == Visibility.Visible;
+
+            MonitorInfo info = MonitorInfo.Create();
+            bool hasMonitor = GetMonitorInfo(MonitorFromWindow(handle, 2), ref info);
+            Matrix toDips = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+
+            _miniPlayer = true;
+            WindowState = WindowState.Normal;
+            TitleBar.Visibility = Visibility.Collapsed;
+            RailBar.Visibility = Visibility.Collapsed;
+            TitleRow.Height = new GridLength(0);
+            RailColumn.Width = new GridLength(0);
+            SetDrawerOpen(false);
+            if (ClipPanel is not null) ClipPanel.Visibility = Visibility.Collapsed;
+            CloseScenes();
+
+            MinWidth = 360;
+            MinHeight = 220;
+            double targetW = 520;
+            double targetH = 320;
+            if (hasMonitor)
+            {
+                Point workTopLeft = toDips.Transform(new Point(info.WorkArea.Left, info.WorkArea.Top));
+                Point workBottomRight = toDips.Transform(new Point(info.WorkArea.Right, info.WorkArea.Bottom));
+                Left = Math.Max(workTopLeft.X, workBottomRight.X - targetW - 20);
+                Top = Math.Max(workTopLeft.Y, workBottomRight.Y - targetH - 20);
+            }
+            Width = targetW;
+            Height = targetH;
+            Topmost = true;
+            if (MiniPlayerButton is not null) MiniPlayerButton.Foreground = (Brush)FindResource("PrimaryBrush");
+            ActionStatusText.Text = "Mini-Player ON (always on top · Esc to restore)";
+        }
+        else
+        {
+            _miniPlayer = false;
+            Topmost = false;
+            TitleBar.Visibility = Visibility.Visible;
+            RailBar.Visibility = Visibility.Visible;
+            TitleRow.Height = new GridLength(48);
+            RailColumn.Width = new GridLength(72);
+            TransportRow.Height = _activeMode == AppMode.Pictures ? new GridLength(0) : new GridLength(TransportRowHeight);
+            MinWidth = 900;
+            MinHeight = 620;
+            Left = _restoreBounds.Left;
+            Top = _restoreBounds.Top;
+            Width = _restoreBounds.Width;
+            Height = _restoreBounds.Height;
+            WindowState = _restoreState;
+            if (_miniRestoreDrawerOpen) SetDrawerOpen(true);
+            if (MiniPlayerButton is not null) MiniPlayerButton.Foreground = new SolidColorBrush(Color.FromRgb(0xB0, 0x9A, 0x82));
+            ActionStatusText.Text = "Mini-Player OFF";
+        }
+
+        EnsureFullscreenTimer();
+    }
 
     private void ToggleFocusMode()
     {
@@ -55,6 +138,10 @@ public partial class MainWindow
         if (on == _fullscreen)
         {
             return;
+        }
+        if (on && _miniPlayer)
+        {
+            SetMiniPlayer(false);
         }
 
         nint handle = new WindowInteropHelper(this).Handle;
@@ -124,7 +211,7 @@ public partial class MainWindow
     protected override void OnDeactivated(EventArgs e)
     {
         base.OnDeactivated(e);
-        if (_fullscreen)
+        if (_fullscreen && !_miniPlayer)
         {
             Topmost = false;
         }
@@ -152,11 +239,13 @@ public partial class MainWindow
         bool esc = ours && (GetAsyncKeyState(VkEscape) & 0x8000) != 0;
         if (f11 && !_f11Down)
         {
+            if (_miniPlayer) SetMiniPlayer(false);
             SetFullscreen(!_fullscreen);
         }
-        else if (esc && !_escDown && _fullscreen && !AnyScreenOpen)
+        else if (esc && !_escDown && (_fullscreen || _miniPlayer) && !AnyScreenOpen)
         {
-            SetFullscreen(false);
+            if (_miniPlayer) SetMiniPlayer(false);
+            else SetFullscreen(false);
         }
 
         _f11Down = f11;
@@ -167,6 +256,15 @@ public partial class MainWindow
         {
             _lastCursor = now;
             _lastMove = DateTime.UtcNow;
+        }
+
+        if (_miniPlayer)
+        {
+            bool miniIdle = (DateTime.UtcNow - _lastMove).TotalSeconds > ControlsHideAfterSeconds
+                && System.Windows.Input.Mouse.Captured is null;
+            bool miniPlaying = _lastReport?.Status == ProbeStatus.Ready && _videoPlaying && !AnyScreenOpen && _engine?.Read()?.IsPlaying == true;
+            TransportRow.Height = new GridLength(miniIdle && miniPlaying ? 0 : 72);
+            return;
         }
 
         // Calm Docked Controls: always visible in windowed mode; auto-hide ONLY in Fullscreen (F11) or Focus Mode (Tab).
