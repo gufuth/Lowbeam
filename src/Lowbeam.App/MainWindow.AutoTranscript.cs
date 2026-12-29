@@ -397,11 +397,12 @@ public partial class MainWindow
                 new LocalTranscriptionOptions(
                     _transcriptionLanguage,
                     RemoveMusic: _subsIgnoreMusic || !_stemMusicOn,
-                    CleanAudio: _liveNoiseReduction,
+                    CleanAudio: false,
                     RelaxedSpeechFiltering: _subsCatchQuiet,
                     SoundCaptions: _soundCuesEnabled,
                     TranslateToEnglishFlag: _translateToEnglish,
-                    Engine: _subEngine),
+                    Engine: _subEngine,
+                    PreCleanedAudioPath: GetActiveCleanedAudioPathForSubtitles(mediaPath)),
                 progress,
                 cancellation.Token,
                 onPartial: path =>

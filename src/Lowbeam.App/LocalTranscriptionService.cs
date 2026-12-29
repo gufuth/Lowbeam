@@ -72,7 +72,8 @@ internal sealed record LocalTranscriptionOptions(
     int AudioStreamIndex = 0,
     bool TranslateToEnglishFlag = false,
     bool UseFastAsr = false,
-    LocalTranscriptionEngine Engine = LocalTranscriptionEngine.FasterWhisperLargeV3)
+    LocalTranscriptionEngine Engine = LocalTranscriptionEngine.FasterWhisperLargeV3,
+    string? PreCleanedAudioPath = null)
 {
     internal LocalTranscriptionEngine EffectiveEngine => UseFastAsr ? LocalTranscriptionEngine.ParakeetV3 : Engine;
     internal string LanguageCode => Language switch
@@ -666,12 +667,22 @@ internal sealed class LocalTranscriptionService
         Directory.CreateDirectory(jobDirectory);
         try
         {
-            progress?.Report(new("audio", 0.05, "Preparing private local audio"));
-            await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio && !options.RemoveMusic, audioStreamIndex: options.AudioStreamIndex);
+            bool usedPreCleanedTrack = !string.IsNullOrWhiteSpace(options.PreCleanedAudioPath) && File.Exists(options.PreCleanedAudioPath);
+            if (usedPreCleanedTrack)
+            {
+                progress?.Report(new("audio", 0.08, "Using active cleaned voice track for subtitles"));
+                LowbeamLog.Job("Subtitles", $"Using pre-cleaned live audio track: {Path.GetFileName(options.PreCleanedAudioPath)}");
+                await ExtractAudioAsync(options.PreCleanedAudioPath!, wavePath, cancellationToken, cleanVoices: false, plainMix: true);
+            }
+            else
+            {
+                progress?.Report(new("audio", 0.05, "Preparing private local audio"));
+                await ExtractAudioAsync(fullMediaPath, wavePath, cancellationToken, cleanVoices: options.CleanAudio && !options.RemoveMusic, audioStreamIndex: options.AudioStreamIndex);
+            }
             cancellationToken.ThrowIfCancellationRequested();
 
-            bool usedSeparatedVoice = false;
-            if (options.RemoveMusic)
+            bool usedSeparatedVoice = usedPreCleanedTrack;
+            if (options.RemoveMusic && !usedPreCleanedTrack)
             {
                 progress?.Report(new("audio", 0.1, "Removing music & singing first"));
                 double audioSeconds = Math.Max(0, (new FileInfo(wavePath).Length - 44) / 32_000d);
@@ -1383,6 +1394,14 @@ internal sealed class LocalTranscriptionService
                             {
                                 double frac = 0.18 + (Math.Clamp(pct, 0, 100) / 100.0) * 0.58;
                                 progress?.Report(new("transcribing", frac, $"Transcribing {options.LanguageLabel} ({pct}%)"));
+                                ctx.ReportProgress(pct, $"Transcribing {options.LanguageLabel}");
+                            }
+                            else if (line.StartsWith("WARNING_CPU_FALLBACK|", StringComparison.Ordinal))
+                            {
+                                string warn = line["WARNING_CPU_FALLBACK|".Length..].Trim();
+                                LowbeamLog.Job("Whisper", $"CPU fallback warning: {warn}");
+                                progress?.Report(new("transcribing", 0.20, $"GPU busy — running Whisper on CPU ({warn})"));
+                                ctx.ReportProgress(20, "GPU busy — running on CPU (slower)");
                             }
                             else if (line == "LIVE_UPDATED" && File.Exists(livePath))
                             {
@@ -1390,7 +1409,7 @@ internal sealed class LocalTranscriptionService
                             }
                         }
                         await process.WaitForExitAsync(jobCt);
-                        _ = await errTask;
+                        string stderrText = await errTask;
                         if (process.ExitCode == 0 && File.Exists(outputSrtPath))
                         {
                             string cleaned = SubtitleCleaner.Clean(File.ReadAllText(outputSrtPath));
@@ -1401,6 +1420,7 @@ internal sealed class LocalTranscriptionService
                             WriteTextAtomically(outputSrtPath, cleaned);
                             return true;
                         }
+                        LowbeamLog.JobFailure("Whisper", $"Whisper Large-v3 exited with code {process.ExitCode}", stderrText);
                         throw new InvalidOperationException($"Whisper Large-v3 exited with code {process.ExitCode}.");
                     }
                     finally
@@ -1416,6 +1436,7 @@ internal sealed class LocalTranscriptionService
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            LowbeamLog.JobFailure("Whisper", "Whisper Large-v3 transcription failed", ex: ex);
             return false;
         }
     }

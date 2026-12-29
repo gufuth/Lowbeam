@@ -49,6 +49,10 @@ public partial class MainWindow
         bool live = AudioSubTabLive?.IsChecked == true;
         AudioLivePanel.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
         AudioDubPanel.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        if (AudioRangeBar is not null)
+        {
+            AudioRangeBar.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 
     private void DubKeepBgToggle_Click(object sender, RoutedEventArgs e)

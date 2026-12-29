@@ -314,7 +314,8 @@ internal static class Program
             ("Wave 2 & 3 elite features: Smart Cut, J/K/L shuttle, A-B Loop, Mini-Player PiP, FFmpeg vidstab stabilize, GIF/WebP, Crisp Live shader, Split Wipe slider & SAM 2.1 tracking", Wave2And3EliteFeaturesChecks),
             ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks),
             ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks),
-            ("Final Lock Pass: rotated video pipe, Gemini VoiceDub cost guard, workflow lock, close cleanup, ToolHealth & pinned Studio UI", FinalLockPassAuditHardeningChecks)
+            ("Final Lock Pass: rotated video pipe, Gemini VoiceDub cost guard, workflow lock, close cleanup, ToolHealth & pinned Studio UI", FinalLockPassAuditHardeningChecks),
+            ("Tracks 1 & 2 Hardening: rotating LowbeamLog, stall watchdog, full cross-tool harmony, Look carry-over & whole-app UI de-clunk", Tracks1And2HardeningLogsHarmonyAndUiChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4300,8 +4301,9 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
 
         string modeCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.ModeShell.cs"));
         Require(modeCs.Contains("_geminiConfirmedKey", StringComparison.Ordinal)
-            && modeCs.Contains("Noise reduction ON: refreshing subtitles", StringComparison.Ordinal),
-            "MainWindow.ModeShell.cs must key Gemini confirmation on run params and refresh subs on noise toggle");
+            && modeCs.Contains("Live hiss filter ON (instant, 0% GPU).", StringComparison.Ordinal)
+            && modeCs.Contains("GetActiveCleanedAudioPathForSubtitles", StringComparison.Ordinal),
+            "MainWindow.ModeShell.cs must key Gemini confirmation, keep hiss filter CPU-only, and feed cleaned live tracks to subtitles");
 
         string mainCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml.cs"));
         Require(mainCs.Contains("LowbeamPaths.Qwen3AsrScript", StringComparison.Ordinal)
@@ -4587,6 +4589,59 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         string drawersCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.Drawers.cs"));
         Require(!cmdCs.Contains("Cut & AI", StringComparison.Ordinal) && !drawersCs.Contains("Cut & AI", StringComparison.Ordinal),
             "Stale 'Cut & AI' labels must be updated to 'Studio'");
+    }
+
+    private static void Tracks1And2HardeningLogsHarmonyAndUiChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. Rotating LowbeamLog writes structured entries under %LOCALAPPDATA%\Lowbeam\Logs
+        string probeTag = $"AcceptanceProbe_{Guid.NewGuid():N}";
+        LowbeamLog.Job("Test", probeTag);
+        Require(File.Exists(LowbeamLog.TodayJobsLogPath), $"Missing today's jobs log: {LowbeamLog.TodayJobsLogPath}");
+        Require(File.ReadAllText(LowbeamLog.TodayJobsLogPath).Contains(probeTag, StringComparison.Ordinal),
+            "LowbeamLog.Job did not persist test entry to rotating jobs log");
+
+        // 2. Stall Watchdog state & icon contract on JobRow / GpuJobItem
+        JobRow row = new("Test Job", "clip.mp4", null);
+        Require(row.Icon == "…", $"Expected working icon, got {row.Icon}");
+        row.StalledWarning = true;
+        Require(row.Icon == "⚠", $"Expected stall warning icon ⚠, got {row.Icon}");
+
+        // 3. Cross-tool harmony: LocalTranscriptionOptions carries PreCleanedAudioPath & MusicOff excludes SAM-Audio tracks
+        LocalTranscriptionOptions opts = new(PreCleanedAudioPath: @"C:\temp\cleaned.wav");
+        Require(opts.PreCleanedAudioPath == @"C:\temp\cleaned.wav", "LocalTranscriptionOptions.PreCleanedAudioPath mismatch");
+        string musicCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.MusicOff.cs"));
+        Require(musicCs.Contains("SAM-Audio (", StringComparison.Ordinal) && musicCs.Contains("_stemsCts", StringComparison.Ordinal),
+            "MainWindow.MusicOff.cs must exclude SAM-Audio from native tracks and store cancellable _stemsCts");
+
+        // 4. Whole-App UI De-Clunk & Look carry-over XAML contracts
+        string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+        foreach (string needle in new[]
+        {
+            "x:Name=\"StudioRangeBar\"",
+            "x:Name=\"AudioRangeBar\"",
+            "x:Name=\"ClipIncludeLookCheck\"",
+            "x:Name=\"EnhIncludeLookCheck\"",
+            "x:Name=\"SettingsOpenLogsButton\"",
+            "Click=\"OpenLogsFolder_Click\"",
+            "SelectionChanged=\"SettingsSamAudioSizeCombo_SelectionChanged\"",
+            "x:Name=\"ScreenshotTransportButton\""
+        })
+        {
+            Require(xaml.Contains(needle, StringComparison.Ordinal), $"MainWindow.xaml missing hardened UI contract: {needle}");
+        }
+        Require(!xaml.Contains("Text=\"RUNNING NOW\"", StringComparison.Ordinal), "Empty Home still shows stale RUNNING NOW label");
+
+        // 5. Python worker hardening contracts (SAM-Audio chunk progress, DarkIR rotation, Whisper CPU fallback warning, Resemble stdout/stderr merge)
+        Require(File.ReadAllText(Path.Combine(repo, "python", "darkir_fast.py")).Contains("stream_side_data=rotation", StringComparison.Ordinal),
+            "darkir_fast.py must probe rotation metadata");
+        Require(File.ReadAllText(Path.Combine(repo, "python", "whisper_bilingual.py")).Contains("WARNING_CPU_FALLBACK|", StringComparison.Ordinal),
+            "whisper_bilingual.py must emit WARNING_CPU_FALLBACK when falling back to CPU");
+        Require(File.ReadAllText(Path.Combine(repo, "python", "resemble_voice.py")).Contains("stderr=subprocess.STDOUT", StringComparison.Ordinal),
+            "resemble_voice.py must merge MossFormer stderr into stdout to avoid pipe deadlock");
+        Require(File.ReadAllText(Path.Combine(repo, "python", "sam_audio_erase.py")).Contains("(chunk {idx + 1}/{n_chunks})", StringComparison.Ordinal),
+            "sam_audio_erase.py must stream per-chunk progress");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

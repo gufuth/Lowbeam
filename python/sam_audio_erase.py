@@ -196,7 +196,8 @@ def _load_sam_audio_lite(model_size: str, hf_token: str | None, device: str):
                 ) from ex
             raise
 
-    print("PROGRESS 24|Loading SAM-Audio Lite (~4-5 GB VRAM)…", flush=True)
+    vram_hint = {"small": "~3-4 GB", "base": "~3.5-5 GB", "large": "~6-7 GB"}.get(model_size, "~4-5 GB")
+    print(f"PROGRESS 24|Loading SAM-Audio Lite ({model_size}, {vram_hint} VRAM)…", flush=True)
     with open(cfg_file, "r", encoding="utf-8") as fin:
         raw_cfg = json.load(fin)
     # Disable unused rankers & span predictor before model construction so zero extra weights are allocated.
@@ -351,30 +352,92 @@ def main() -> int:
         model, processor = _load_sam_audio_lite(args.model_size, os.environ.get("HF_TOKEN"), device)
         try:
             verb = "Erasing" if args.action == "remove" else "Isolating"
-            print(f"PROGRESS 38|{verb} \"{prompt}\" with Meta SAM-Audio…", flush=True)
-            wav_np, _wav_sr = sf.read(in_wav, dtype="float32", always_2d=False)
-            wav_tensor = torch.from_numpy(wav_np)
-            if wav_tensor.dim() == 1:
-                wav_tensor = wav_tensor.unsqueeze(0)
-            elif wav_tensor.dim() == 2 and wav_tensor.shape[0] > wav_tensor.shape[1]:
-                wav_tensor = wav_tensor.T
-            res = separate_audio(
-                model=model,
-                processor=processor,
-                audio_input=wav_tensor,
-                description=prompt,
-                device=device,
-                dtype="bfloat16" if device == "cuda" else "float32",
-                chunk_duration=25.0,
-                cleanup_between_chunks=True,
-                verbose=False,
-            )
-            chosen = res.residual if args.action == "remove" else res.target
-            arr = chosen.detach().float().cpu().numpy()
-            if arr.ndim == 2 and arr.shape[0] < arr.shape[1]:
-                arr = arr.T
-            arr = arr.clip(-1.0, 1.0)
-            sf.write(out_wav, arr, res.sample_rate, subtype="PCM_16")
+            wav_np, wav_sr = sf.read(in_wav, dtype="float32", always_2d=False)
+            if wav_np.ndim > 1:
+                wav_np = wav_np.mean(axis=1)
+            chunk_sec = 25.0
+            overlap_sec = 0.5
+            chunk_len = int(chunk_sec * wav_sr)
+            overlap_len = int(overlap_sec * wav_sr)
+            step_len = max(1, chunk_len - overlap_len)
+            total_len = len(wav_np)
+
+            if total_len <= chunk_len + overlap_len:
+                print(f"PROGRESS 42|{verb} \"{prompt}\" with Meta SAM-Audio…", flush=True)
+                wav_tensor = torch.from_numpy(wav_np).unsqueeze(0)
+                res = separate_audio(
+                    model=model,
+                    processor=processor,
+                    audio_input=wav_tensor,
+                    description=prompt,
+                    device=device,
+                    dtype="bfloat16" if device == "cuda" else "float32",
+                    chunk_duration=25.0,
+                    cleanup_between_chunks=True,
+                    verbose=False,
+                )
+                chosen = res.residual if args.action == "remove" else res.target
+                arr = chosen.detach().float().cpu().numpy()
+                if arr.ndim == 2 and arr.shape[0] < arr.shape[1]:
+                    arr = arr.T
+                arr = arr.clip(-1.0, 1.0)
+                out_sr = res.sample_rate
+            else:
+                starts = [0]
+                while starts[-1] + chunk_len < total_len:
+                    nxt = starts[-1] + step_len
+                    if nxt + chunk_len >= total_len:
+                        final_s = max(starts[-1] + 1, total_len - chunk_len)
+                        if final_s > starts[-1]:
+                            starts.append(final_s)
+                        break
+                    starts.append(nxt)
+                import numpy as np
+                out_acc = np.zeros(total_len, dtype=np.float32)
+                wt_acc = np.zeros(total_len, dtype=np.float32)
+                out_sr = wav_sr
+                n_chunks = len(starts)
+                for idx, s_idx in enumerate(starts):
+                    e_idx = min(total_len, s_idx + chunk_len)
+                    pct = 34 + int(round((idx / max(1, n_chunks)) * 50))
+                    print(f"PROGRESS {pct}|{verb} \"{prompt}\" (chunk {idx + 1}/{n_chunks})…", flush=True)
+                    seg_t = torch.from_numpy(wav_np[s_idx:e_idx].copy()).unsqueeze(0)
+                    res = separate_audio(
+                        model=model,
+                        processor=processor,
+                        audio_input=seg_t,
+                        description=prompt,
+                        device=device,
+                        dtype="bfloat16" if device == "cuda" else "float32",
+                        chunk_duration=None,
+                        cleanup_between_chunks=True,
+                        verbose=False,
+                    )
+                    out_sr = res.sample_rate
+                    chosen = res.residual if args.action == "remove" else res.target
+                    seg_out = chosen.detach().float().cpu().numpy().reshape(-1)
+                    seg_n = min(len(seg_out), e_idx - s_idx)
+                    seg_out = seg_out[:seg_n]
+                    w = np.ones(seg_n, dtype=np.float32)
+                    if idx > 0:
+                        prev_end = min(total_len, starts[idx - 1] + chunk_len)
+                        ov_in = min(max(0, prev_end - s_idx), seg_n // 3)
+                        if ov_in > 0:
+                            w[:ov_in] *= np.linspace(0.0, 1.0, ov_in, dtype=np.float32)
+                    if idx < n_chunks - 1:
+                        ov_out = min(max(0, e_idx - starts[idx + 1]), seg_n // 3)
+                        if ov_out > 0:
+                            w[-ov_out:] *= np.linspace(1.0, 0.0, ov_out, dtype=np.float32)
+                    out_acc[s_idx:s_idx + seg_n] += seg_out * w
+                    wt_acc[s_idx:s_idx + seg_n] += w
+                    del res, chosen, seg_t
+                    if device == "cuda":
+                        torch.cuda.empty_cache()
+                mask = wt_acc > 1e-6
+                arr = np.zeros(total_len, dtype=np.float32)
+                arr[mask] = out_acc[mask] / wt_acc[mask]
+                arr = arr.clip(-1.0, 1.0)
+            sf.write(out_wav, arr, out_sr, subtype="PCM_16")
             peak_mb = int(torch.cuda.max_memory_allocated() / (1024 * 1024)) if device == "cuda" else 0
             print(f"PEAK_VRAM_MB={peak_mb}", flush=True)
         finally:

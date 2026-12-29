@@ -459,25 +459,39 @@ public partial class MainWindow
             }
 
             string temp = Path.Combine(Path.GetTempPath(), "lowbeam_zoomstill_" + Guid.NewGuid().ToString("N") + ".jpg");
-            string seconds = (snap.PositionMilliseconds / 1000d).ToString("0.###", CultureInfo.InvariantCulture);
-            ProcessStartInfo info = new()
+            double rawSec = Math.Max(0, snap.PositionMilliseconds / 1000d);
+            double clampedSec = snap.LengthMilliseconds > 250
+                ? Math.Min(rawSec, Math.Max(0, (snap.LengthMilliseconds - 200) / 1000d))
+                : rawSec;
+
+            async Task GrabFrameAtAsync(double targetSec)
             {
-                FileName = ffmpeg.FfmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            foreach (string a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-ss", seconds, "-i", media, "-frames:v", "1", "-vf", StillFilter(), "-q:v", "3", temp })
-            {
-                info.ArgumentList.Add(a);
+                string seconds = targetSec.ToString("0.###", CultureInfo.InvariantCulture);
+                ProcessStartInfo info = new()
+                {
+                    FileName = ffmpeg.FfmpegPath,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true
+                };
+                foreach (string a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-ss", seconds, "-i", media, "-frames:v", "1", "-vf", StillFilter(), "-q:v", "3", temp })
+                {
+                    info.ArgumentList.Add(a);
+                }
+
+                using Process process = new() { StartInfo = info };
+                process.Start();
+                Task<string> err = process.StandardError.ReadToEndAsync();
+                using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
+                await process.WaitForExitAsync(timeout.Token);
+                await err;
             }
 
-            using Process process = new() { StartInfo = info };
-            process.Start();
-            Task<string> err = process.StandardError.ReadToEndAsync();
-            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
-            await process.WaitForExitAsync(timeout.Token);
-            await err;
+            await GrabFrameAtAsync(clampedSec);
+            if (!File.Exists(temp) && clampedSec > 0.05)
+            {
+                await GrabFrameAtAsync(0.0);
+            }
             if (File.Exists(temp))
             {
                 BitmapImage image = new();

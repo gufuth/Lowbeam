@@ -92,26 +92,31 @@ def _write_srt_atomic(path: str, cues: list[tuple[float, float, str]], best_effo
     if parent:
         os.makedirs(parent, exist_ok=True)
     tmp_path = f"{path}.tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8", newline="") as f:
-        f.write("\r\n\r\n".join(lines))
-        if lines:
-            f.write("\r\n")
-    for attempt in range(5):
-        try:
-            os.replace(tmp_path, path)
-            return True
-        except OSError:
-            if attempt < 4:
-                time.sleep(0.04)
-            elif best_effort:
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-                return False
-            else:
-                raise
-    return False
+    moved = False
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="") as f:
+            f.write("\r\n\r\n".join(lines))
+            if lines:
+                f.write("\r\n")
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, path)
+                moved = True
+                return True
+            except OSError:
+                if attempt < 4:
+                    time.sleep(0.04)
+                elif best_effort:
+                    return False
+                else:
+                    raise
+        return False
+    finally:
+        if not moved and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def _load_16k_mono(input_path: str) -> np.ndarray:
@@ -144,12 +149,15 @@ def _load_16k_mono(input_path: str) -> np.ndarray:
 
 
 def _load_model() -> WhisperModel:
+    last_err = ""
     for local_only in (True, False):
         for compute in ("float16", "int8_float16"):
             try:
                 return WhisperModel("large-v3", device="cuda", compute_type=compute, local_files_only=local_only)
-            except Exception:
+            except Exception as exc:
+                last_err = f"{type(exc).__name__}: {exc}"
                 continue
+    print(f"WARNING_CPU_FALLBACK|{last_err[:120]}", flush=True)
     return WhisperModel("large-v3", device="cpu", compute_type="int8")
 
 

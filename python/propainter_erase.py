@@ -99,7 +99,7 @@ def main() -> int:
             if os.path.isfile(sam2_script) and os.path.isdir(sam2_model):
                 masks_dir = os.path.join(tmp, "sam2_masks")
                 os.makedirs(masks_dir, exist_ok=True)
-                print("PROGRESS 18 Tracking moving object (SAM 2.1)…", flush=True)
+                print("PROGRESS 18|Tracking moving object (SAM 2.1)…", flush=True)
                 sam2_cmd = [
                     sys.executable, sam2_script,
                     "--video", clip_mp4,
@@ -117,26 +117,32 @@ def main() -> int:
                 sam2_err: list[str] = []
                 t_err = threading.Thread(target=_drain, args=(sam2_proc.stderr, sam2_err), daemon=True)
                 t_err.start()
-                if sam2_proc.stdout is not None:
-                    for sline in iter(sam2_proc.stdout.readline, ""):
-                        sline = sline.strip()
-                        if sline.startswith("SAM2_PROGRESS "):
-                            parts = sline.split(" ", 2)
-                            try:
-                                spct = float(parts[1])
-                                mapped = 18.0 + (spct / 100.0) * 22.0
-                                print(f"PROGRESS {mapped:.0f}", flush=True)
-                            except Exception:
-                                pass
-                sam2_rc = sam2_proc.wait()
-                t_err.join(timeout=5)
+                try:
+                    if sam2_proc.stdout is not None:
+                        for sline in iter(sam2_proc.stdout.readline, ""):
+                            sline = sline.strip()
+                            if sline.startswith("SAM2_PROGRESS "):
+                                parts = sline.split(" ", 2)
+                                try:
+                                    spct = float(parts[1])
+                                    mapped = 18.0 + (spct / 100.0) * 22.0
+                                    print(f"PROGRESS {mapped:.0f}|Tracking object ({spct:.0f}%)…", flush=True)
+                                except Exception:
+                                    pass
+                    sam2_rc = sam2_proc.wait()
+                finally:
+                    if sam2_proc.poll() is None:
+                        try:
+                            sam2_proc.kill()
+                        except OSError:
+                            pass
+                    t_err.join(timeout=5)
                 if sam2_rc == 0 and any(f.endswith(".png") for f in os.listdir(masks_dir)):
                     mask_arg = masks_dir
                 else:
-                    # Graceful fallback to static mask if SAM 2 failed unexpectedly.
-                    print("PROGRESS 35", flush=True)
+                    print("PROGRESS 35|Using static mask fallback…", flush=True)
 
-        print("PROGRESS 42", flush=True)
+        print("PROGRESS 42|Erasing object with ProPainter…", flush=True)
         pp_cmd = [
             py_exe,
             os.path.join(PROPAINTER_DIR, "inference_propainter.py"),
@@ -152,21 +158,38 @@ def main() -> int:
             pp_cmd,
             cwd=PROPAINTER_DIR,
             stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             text=True,
             errors="replace",
         )
         out_lines: list[str] = []
-        err_lines: list[str] = []
-        t1 = threading.Thread(target=_drain, args=(proc.stdout, out_lines), daemon=True)
-        t2 = threading.Thread(target=_drain, args=(proc.stderr, err_lines), daemon=True)
-        t1.start()
-        t2.start()
-        rc = proc.wait()
-        t1.join(timeout=5)
-        t2.join(timeout=5)
+        last_pct = 42
+        import re as _re
+        pct_re = _re.compile(r"(\d{1,3})%\|")
+        try:
+            if proc.stdout is not None:
+                for raw_line in iter(proc.stdout.readline, ""):
+                    line = raw_line.strip()
+                    if line:
+                        out_lines.append(line)
+                        if len(out_lines) > 80:
+                            del out_lines[:40]
+                    m = pct_re.search(line)
+                    if m:
+                        sub = min(100, max(0, int(m.group(1))))
+                        mapped = min(83, max(last_pct, 42 + int(round(sub * 0.41))))
+                        if mapped > last_pct:
+                            last_pct = mapped
+                            print(f"PROGRESS {mapped}|Erasing object ({sub}%)…", flush=True)
+            rc = proc.wait()
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
         if rc != 0:
-            tail = "\n".join((err_lines or out_lines)[-12:])
+            tail = "\n".join(out_lines[-12:])
             raise RuntimeError(f"ProPainter failed (rc={rc}): {tail}")
 
         inpaint_mp4 = os.path.join(pp_out, "clip", "inpaint_out.mp4")
@@ -178,19 +201,26 @@ def main() -> int:
         if not os.path.isfile(inpaint_mp4):
             raise RuntimeError("ProPainter did not produce inpaint_out.mp4.")
 
-        print("PROGRESS 85", flush=True)
+        print("PROGRESS 85|Muxing final video…", flush=True)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         tmp_out = out_path + ".part.mp4"
-        mux_cmd = [
-            FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-            "-i", inpaint_mp4, "-i", clip_mp4,
-            "-map", "0:v:0", "-map", "1:a?",
-            "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
-            "-c:a", "copy", "-movflags", "+faststart", tmp_out,
-        ]
-        subprocess.run(mux_cmd, check=True)
-        shutil.move(tmp_out, out_path)
-        print("PROGRESS 100", flush=True)
+        try:
+            mux_cmd = [
+                FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                "-i", inpaint_mp4, "-i", clip_mp4,
+                "-map", "0:v:0", "-map", "1:a?",
+                "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", "-movflags", "+faststart", tmp_out,
+            ]
+            subprocess.run(mux_cmd, check=True)
+            shutil.move(tmp_out, out_path)
+        finally:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
+        print("PROGRESS 100|Done", flush=True)
     return 0
 
 

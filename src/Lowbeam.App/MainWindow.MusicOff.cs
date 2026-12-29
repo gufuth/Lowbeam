@@ -18,6 +18,7 @@ public partial class MainWindow
     private bool _stemMusicOn = true;
     private string? _stemMedia;
     private int _originalAudioTrackId = -1;
+    private CancellationTokenSource? _stemsCts;
 
     private static string VoiceStemTitleFor(string engine) => $"{VoiceStemTitle} [{engine}]";
     private static string MusicStemTitleFor(string engine) => $"{MusicStemTitle} [{engine}]";
@@ -33,7 +34,8 @@ public partial class MainWindow
         bool IsNativeTrack(TrackInfo t) => t.Id >= 0
             && !t.Name.Contains(VoiceStemTitle, StringComparison.Ordinal)
             && !t.Name.Contains(MusicStemTitle, StringComparison.Ordinal)
-            && !t.Name.Contains("Voice Rescue", StringComparison.Ordinal);
+            && !t.Name.Contains("Voice Rescue", StringComparison.Ordinal)
+            && !t.Name.Contains("SAM-Audio (", StringComparison.Ordinal);
         if (curId >= 0 && tracks.FirstOrDefault(t => t.Id == curId && IsNativeTrack(t)) is { } curNative)
         {
             _originalAudioTrackId = curNative.Id;
@@ -95,7 +97,10 @@ public partial class MainWindow
         {
             double seconds = (_engine.Read()?.LengthMilliseconds ?? 0) / 1000d;
             _stemsBusy = true;
-            using CancellationTokenSource cancellation = new();
+            _stemsCts?.Cancel();
+            _stemsCts?.Dispose();
+            CancellationTokenSource cancellation = new();
+            _stemsCts = cancellation;
             ActionStatusText.Text = "Splitting voice from music & singing…";
             RefreshStemUi();
             HeavyJob(true);
@@ -118,6 +123,11 @@ public partial class MainWindow
             finally
             {
                 _stemsBusy = false;
+                if (ReferenceEquals(_stemsCts, cancellation))
+                {
+                    _stemsCts = null;
+                }
+                cancellation.Dispose();
                 HeavyJob(false);
             }
         }
@@ -191,17 +201,27 @@ public partial class MainWindow
             return;
         }
 
-        if (_liveVoiceRescueOn)
+        bool keepVoiceRescue = _liveVoiceRescueOn && _stemVoiceOn && !_stemMusicOn;
+        _samAudioLiveActive = false;
+        _samAudioLiveWavPath = null;
+        if (_liveVoiceRescueOn && !keepVoiceRescue)
         {
             _liveVoiceRescueOn = false;
+            _liveVoiceRescueWavPath = null;
             SyncLiveVoiceRescueUi();
         }
         _engine.SetStemMix(v.Id, m.Id, _stemVoiceOn, _stemMusicOn, o.Id);
         RefreshStemUi();
+        if (keepVoiceRescue)
+        {
+            ActionStatusText.Text = "Music off + Live Voice Rescue: chaining cleaned vocal track…";
+            _ = ToggleLiveVoiceRescueAsync(true);
+            return;
+        }
         ActionStatusText.Text = (_stemVoiceOn, _stemMusicOn) switch
         {
             (true, true) => "Voice and music on: original sound",
-            (true, false) => "Music off: voices only (toggle Live Voice Rescue again to combine both)",
+            (true, false) => "Music off: voices only",
             (false, true) => "Voice off: music only",
             _ => "Voice and music both off",
         };
@@ -216,9 +236,12 @@ public partial class MainWindow
         {
             _stemVoiceOn = true;
             _stemMusicOn = true;
+            _samAudioLiveActive = false;
+            _samAudioLiveWavPath = null;
             if (_liveVoiceRescueOn)
             {
                 _liveVoiceRescueOn = false;
+                _liveVoiceRescueWavPath = null;
                 SyncLiveVoiceRescueUi();
             }
             _engine.SetAudioTrack(orig.Id);

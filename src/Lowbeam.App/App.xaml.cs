@@ -32,23 +32,7 @@ public partial class App : Application
 
     private static void WriteCrashLog(string source, Exception? error)
     {
-        try
-        {
-            string folder = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Lowbeam",
-                "Logs");
-            Directory.CreateDirectory(folder);
-            File.AppendAllText(
-                Path.Combine(folder, "crash.log"),
-                $"{DateTimeOffset.Now:u} [{source}]{Environment.NewLine}{error}{Environment.NewLine}{Environment.NewLine}");
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
+        LowbeamLog.Crash(source, error);
     }
 
     private void InstallCrashHandlers()

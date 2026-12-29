@@ -116,22 +116,34 @@ def main() -> int:
                 mf_proc = subprocess.Popen(
                     [sys.executable, mf_script, "--input", wav_in, "--output", mf_wav],
                     stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
                     text=True,
+                    errors="replace",
                 )
-                assert mf_proc.stdout is not None
-                for mf_line in mf_proc.stdout:
-                    mf_line = mf_line.strip()
-                    if mf_line.startswith("PROGRESS "):
+                mf_tail: list[str] = []
+                try:
+                    assert mf_proc.stdout is not None
+                    for mf_line in mf_proc.stdout:
+                        mf_line = mf_line.strip()
+                        if mf_line:
+                            mf_tail.append(mf_line)
+                            if len(mf_tail) > 40:
+                                del mf_tail[:20]
+                        if mf_line.startswith("PROGRESS "):
+                            try:
+                                sub_pct = float(mf_line.split()[1].split("|")[0])
+                                mapped = 20 + int(round((sub_pct / 100.0) * 25.0))
+                                print(f"PROGRESS {mapped}", flush=True)
+                            except (ValueError, IndexError):
+                                pass
+                    if mf_proc.wait() != 0:
+                        raise RuntimeError(f"MossFormer2 pre-clean failed: {' | '.join(mf_tail[-6:])}")
+                finally:
+                    if mf_proc.poll() is None:
                         try:
-                            sub_pct = float(mf_line.split()[1])
-                            mapped = 20 + int(round((sub_pct / 100.0) * 25.0))
-                            print(f"PROGRESS {mapped}", flush=True)
-                        except (ValueError, IndexError):
+                            mf_proc.kill()
+                        except OSError:
                             pass
-                mf_err = mf_proc.stderr.read() if mf_proc.stderr is not None else ""
-                if mf_proc.wait() != 0:
-                    raise RuntimeError(f"MossFormer2 pre-clean failed: {mf_err.strip()}")
                 if os.path.isfile(mf_wav):
                     work_in = mf_wav
 
@@ -212,7 +224,7 @@ def main() -> int:
                         w[-ov_out:] *= np.linspace(1.0, 0.0, ov_out, dtype=np.float32)
                 out_acc[out_s:out_e] += seg_out * w
                 wt_acc[out_s:out_e] += w
-                pct = min(80, 30 + int(((idx + 1) / len(starts)) * 50))
+                pct = min(82, 46 + int(((idx + 1) / len(starts)) * 36))
                 print(f"PROGRESS {pct}", flush=True)
             target_out_len = int(round(total_len * (float(new_sr) / float(sr))))
             mask = wt_acc[:target_out_len] > 1e-6
@@ -272,15 +284,36 @@ def main() -> int:
                 shutil.move(tmp_out, out_path)
             finally:
                 if os.path.exists(tmp_out):
-                    os.remove(tmp_out)
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
         else:
             if out_path.lower().endswith(".wav"):
-                shutil.copy2(wav_out, out_path)
+                tmp_wav = out_path + ".part.wav"
+                try:
+                    shutil.copy2(wav_out, tmp_wav)
+                    shutil.move(tmp_wav, out_path)
+                finally:
+                    if os.path.exists(tmp_wav):
+                        try:
+                            os.remove(tmp_wav)
+                        except OSError:
+                            pass
             else:
-                subprocess.run(
-                    [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", wav_out, "-c:a", "aac", "-b:a", "192k", out_path],
-                    check=True,
-                )
+                tmp_aud = out_path + ".part.m4a"
+                try:
+                    subprocess.run(
+                        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", wav_out, "-c:a", "aac", "-b:a", "192k", tmp_aud],
+                        check=True,
+                    )
+                    shutil.move(tmp_aud, out_path)
+                finally:
+                    if os.path.exists(tmp_aud):
+                        try:
+                            os.remove(tmp_aud)
+                        except OSError:
+                            pass
         print("PROGRESS 100", flush=True)
     return 0
 

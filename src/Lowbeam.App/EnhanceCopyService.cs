@@ -41,7 +41,7 @@ internal static class EnhanceCopyService
         new("clean", "Clean this frame", "Removes noise and grain from the picture on screen. Saves a PNG.", "clean", "", "", "restormer.py"),
         new("deblur", "Fix motion blur", "Sharpens motion blur in the picture on screen using Restormer. Saves a PNG.", "deblurred", "", "", "restormer.py"),
         new("faces", "Fix faces in this frame", "Restores blurry or damaged faces in the picture on screen. Saves a PNG.", "faces", "", "", "pmrf_faces.py"),
-        new("colour", "Colour this frame", "Adds colour to a black and white picture on screen. Saves a PNG.", "coloured", "", "", "ddcolor.py"),
+        new("colour", "Colorize this frame", "Adds natural color to a black-and-white frame on screen. Saves a PNG.", "colorized", "", "", "ddcolor.py"),
         new("cutout", "Remove the background", "Cuts the person or object out of the picture on screen and saves a PNG with a see-through background.", "no background", "", "", "birefnet_cutout.py"),
         // Sound: splits voices + effects from music & singing, keeping both as separate sound tracks.
         new("stems", "Remove music & singing (keep voices)", "Takes music and singing out while keeping spoken dialogue and natural room sound, and saves a new copy.", "voice and music", "", "", "audio_separate.py"),
@@ -1403,9 +1403,17 @@ internal static class EnhanceCopyService
     /// <summary>Removes work folders this feature left behind (crash, forced close), only its own, only old ones.</summary>
     private static void SweepStale()
     {
+        string[] shortLivedPrefixes =
+        [
+            "lowbeam_enh_*", "lowbeam_prev_*", "lowbeam_samaudio_*", "lowbeam_sam2fx_*",
+            "lowbeam_mat2_*", "lowbeam_vdub_*", "lowbeam_fw_*", "lb_gemini_asr_*",
+            "lowbeam_diar_*", "lowbeam_darkir_*", "lowbeam_darkir_img_*", "lowbeam_lavasr_*",
+            "lowbeam_moss_*", "lowbeam_propainter_*", "lowbeam_resemble_*", "lowbeam_prep_*",
+            "lowbeam_df_*", "lowbeam_sr_*"
+        ];
         try
         {
-            foreach (string pattern in new[] { "lowbeam_enh_*", "lowbeam_prev_*" })
+            foreach (string pattern in shortLivedPrefixes)
             {
                 foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), pattern))
                 {
@@ -1421,12 +1429,12 @@ internal static class EnhanceCopyService
         SweepLongLived();
     }
 
-    /// <summary>Tandem and SeedVR2 work folders legitimately run for hours, so only clear them after a full day.</summary>
+    /// <summary>Tandem, long stem separation, and SeedVR2 work folders legitimately run for hours, so only clear them after a full day.</summary>
     private static void SweepLongLived()
     {
         try
         {
-            foreach (string pattern in new[] { "lowbeam_pipe_*", "lowbeam_seedvr2_*" })
+            foreach (string pattern in new[] { "lowbeam_pipe_*", "lowbeam_seedvr2_*", "lowbeam_sep_*", "lowbeam_stream_*" })
             {
                 foreach (string folder in Directory.GetDirectories(Path.GetTempPath(), pattern))
                 {
@@ -1618,8 +1626,10 @@ internal static class EnhanceCopyService
         string stderr = await errors;
         if (process.ExitCode != 0)
         {
-            string tail = stderr.Trim();
-            if (tail.Length > 160) { tail = tail[^160..]; }
+            string fullErr = stderr.Trim();
+            string logErr = fullErr.Length > 4000 ? fullErr[^4000..] : fullErr;
+            LowbeamLog.JobFailure(Path.GetFileNameWithoutExtension(file), $"Process exited with code {process.ExitCode}", logErr);
+            string tail = fullErr.Length > 220 ? fullErr[^220..] : fullErr;
             throw new InvalidOperationException($"{Path.GetFileNameWithoutExtension(file)} stopped with an error. {tail}");
         }
 
@@ -2403,7 +2413,8 @@ internal static class EnhanceCopyService
         FfmpegRuntimeValidation ffmpeg,
         Action<string> status,
         CancellationToken cancellation,
-        bool useCloudGpu = false)
+        bool useCloudGpu = false,
+        string? lookFilter = null)
     {
         List<string> ordered = OrderPipelineTools(selectedToolIds);
         if (ordered.Count == 0)
@@ -2433,6 +2444,7 @@ internal static class EnhanceCopyService
         if (ordered.Count == 1)
         {
             string singleId = ordered[0];
+            string singleResult;
             if (singleId == "darkir")
             {
                 double darkSec = Math.Clamp(Math.Round(durationSeconds), 1, DarkIrCopyService.MaxSeconds);
@@ -2440,10 +2452,19 @@ internal static class EnhanceCopyService
                     media, startSeconds, darkSec,
                     TimeSpan.FromSeconds(Math.Max(0, startSeconds)).ToString(startSeconds >= 3600 ? "h\\:mm\\:ss" : "m\\:ss", CultureInfo.InvariantCulture),
                     cancellation, useCloudGpu: useCloudGpu).ConfigureAwait(false);
-                return dr.OutputPath;
+                singleResult = dr.OutputPath;
             }
-            EnhanceTool singleTool = Tools.First(t => t.Id == singleId);
-            return await CreateAsync(singleTool, media, startSeconds, durationSeconds, ffmpeg, status, cancellation, useCloudGpu).ConfigureAwait(false);
+            else
+            {
+                EnhanceTool singleTool = Tools.First(t => t.Id == singleId);
+                singleResult = await CreateAsync(singleTool, media, startSeconds, durationSeconds, ffmpeg, status, cancellation, useCloudGpu).ConfigureAwait(false);
+            }
+
+            if (!string.IsNullOrWhiteSpace(lookFilter) && lookFilter != "null" && File.Exists(singleResult))
+            {
+                await ApplyLookFilterInPlaceAsync(ffmpeg.FfmpegPath, singleResult, lookFilter, durationSeconds, status, cancellation).ConfigureAwait(false);
+            }
+            return singleResult;
         }
 
         string pipeWork = Path.Combine(Path.GetTempPath(), "lowbeam_pipe_" + Guid.NewGuid().ToString("N"));
@@ -2541,11 +2562,81 @@ internal static class EnhanceCopyService
                 TryDelete(currentPath);
             }
 
+            if (!string.IsNullOrWhiteSpace(lookFilter) && lookFilter != "null" && File.Exists(target))
+            {
+                await ApplyLookFilterInPlaceAsync(ffmpeg.FfmpegPath, target, lookFilter, durationSeconds, status, cancellation).ConfigureAwait(false);
+            }
+
             return target;
         }
         finally
         {
             RemoveFolder(pipeWork);
+        }
+    }
+
+    private static async Task ApplyLookFilterInPlaceAsync(
+        string ffmpegPath,
+        string videoPath,
+        string lookFilter,
+        double durationSeconds,
+        Action<string> status,
+        CancellationToken cancellation)
+    {
+        string ext = Path.GetExtension(videoPath);
+        if (ext.Equals(".wav", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".mka", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".flac", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(ext)) ext = ".mp4";
+        string tmpOut = Path.Combine(Path.GetDirectoryName(videoPath)!, "." + Path.GetFileNameWithoutExtension(videoPath) + ".look.part" + ext);
+        string vf = $"{lookFilter},scale=trunc(iw/2)*2:trunc(ih/2)*2";
+        status("Applying your Look color fixes…");
+        try
+        {
+            int rc = await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Apply Look color fixes",
+                Path.GetFileName(videoPath),
+                async (ctx, ct) =>
+                {
+                    string[] nvenc =
+                    [
+                        "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                        "-i", videoPath, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-vf", vf,
+                        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                        "-c:a", "copy", "-movflags", "+faststart", tmpOut
+                    ];
+                    int code = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                        ctx, ffmpegPath, nvenc, Math.Max(1.0, durationSeconds), "Applying Look color fixes (NVENC)…", ct).ConfigureAwait(false);
+                    if (code != 0 && !ct.IsCancellationRequested)
+                    {
+                        TryDelete(tmpOut);
+                        string[] cpu =
+                        [
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                            "-i", videoPath, "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-vf", vf,
+                            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                            "-c:a", "copy", "-movflags", "+faststart", tmpOut
+                        ];
+                        code = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                            ctx, ffmpegPath, cpu, Math.Max(1.0, durationSeconds), "Applying Look color fixes (CPU)…", ct).ConfigureAwait(false);
+                    }
+                    return code;
+                },
+                cancellation).ConfigureAwait(false);
+
+            if (rc == 0 && File.Exists(tmpOut) && new FileInfo(tmpOut).Length > 1024)
+            {
+                File.Move(tmpOut, videoPath, overwrite: true);
+            }
+        }
+        finally
+        {
+            TryDelete(tmpOut);
         }
     }
 }

@@ -23,11 +23,16 @@ public partial class MainWindow
             {
                 _statusFade!.Stop();
                 string text = ActionStatusText.Text;
-                bool problem = text.Contains("could not", StringComparison.OrdinalIgnoreCase)
+                bool keepVisible = text.Contains("could not", StringComparison.OrdinalIgnoreCase)
                     || text.Contains("not available", StringComparison.OrdinalIgnoreCase)
                     || text.Contains("did not", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("failed", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("stalled", StringComparison.OrdinalIgnoreCase)
+                    || text.Contains("...", StringComparison.Ordinal)
+                    || text.Contains('…')
+                    || text.Contains('%')
                     || text.StartsWith("Open a video", StringComparison.Ordinal);
-                if (text.Length > 0 && !problem)
+                if (text.Length > 0 && !keepVisible)
                 {
                     _statusFade.Start();
                 }
@@ -96,6 +101,22 @@ public partial class MainWindow
         if (SoundInspectorVoicesValueText is not null)
         {
             SoundInspectorVoicesValueText.Text = Math.Round(PicVoices.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        SyncLookCarryOverUi();
+    }
+
+    private bool HasActiveLookAdjustments => ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook) != "null";
+
+    private void SyncLookCarryOverUi()
+    {
+        Visibility vis = HasActiveLookAdjustments ? Visibility.Visible : Visibility.Collapsed;
+        if (ClipIncludeLookCheck is not null)
+        {
+            ClipIncludeLookCheck.Visibility = vis;
+        }
+        if (EnhIncludeLookCheck is not null)
+        {
+            EnhIncludeLookCheck.Visibility = vis;
         }
     }
 

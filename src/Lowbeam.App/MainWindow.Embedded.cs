@@ -192,6 +192,18 @@ public partial class MainWindow
         if (MediaRegistry.IsImage(mediaPath))
         {
             _engine?.Pause();
+            _autoTranscriptCancellation?.Cancel();
+            _transcriptionCancellation?.Cancel();
+            _stemsCts?.Cancel();
+            _voiceDubCts?.Cancel();
+            _studioFxCts?.Cancel();
+            _hdrExportCts?.Cancel();
+            _propainterCts?.Cancel();
+            _samAudioCts?.Cancel();
+            _soundAudioEnhanceCts?.Cancel();
+            _enhCancellation?.Cancel();
+            _samAudioLiveActive = false;
+            _samAudioLiveWavPath = null;
             OpenPictureInPicturesMode(mediaPath);
             return true;
         }
@@ -237,6 +249,7 @@ public partial class MainWindow
             _subsGenerated = false;
             if (mediaChanged)
             {
+                _stemsCts?.Cancel();
                 _voiceDubCts?.Cancel();
                 _studioFxCts?.Cancel();
                 _hdrExportCts?.Cancel();
@@ -244,6 +257,8 @@ public partial class MainWindow
                 _samAudioCts?.Cancel();
                 _soundAudioEnhanceCts?.Cancel();
                 _enhCancellation?.Cancel();
+                _samAudioLiveActive = false;
+                _samAudioLiveWavPath = null;
                 _hardToHearResult = null;
                 _hardToHearBookmark = null;
                 HardToHearReviewPanel.Visibility = Visibility.Collapsed;

@@ -27,6 +27,8 @@ internal sealed class GpuJobItem
     internal double? ProgressPercent { get; set; }
     internal string? EtaText { get; set; }
     internal string? ResultPath { get; set; }
+    internal bool IsStalledWarning { get; set; }
+    internal DateTime LastProgressUtc { get; set; } = DateTime.UtcNow;
     internal CancellationTokenSource LinkedCts { get; }
 
     internal void Cancel()
@@ -150,11 +152,29 @@ internal sealed class GpuJobContext : IDisposable
     private readonly ConcurrentDictionary<int, byte> _pids = new();
     private readonly Win32JobObject _jobObject = new();
     private readonly Stopwatch _stopwatch = Stopwatch.StartNew();
+    private readonly object _statusGate = new();
+    private string _lastRawStatus = "Working…";
+    private DateTime _lastActivityUtc = DateTime.UtcNow;
+    private DateTime _lastGpuProbeUtc = DateTime.MinValue;
+    private bool _lastGpuActive = true;
+    private int _loggedStall;
+    private int _tickBusy;
+    private volatile bool _completed;
 
     internal GpuJobContext(GpuJobCoordinator owner, GpuJobItem item)
     {
         _owner = owner;
         _item = item;
+    }
+
+    internal double ElapsedSeconds => _stopwatch.Elapsed.TotalSeconds;
+
+    internal void MarkCompleted()
+    {
+        lock (_statusGate)
+        {
+            _completed = true;
+        }
     }
 
     internal static string FormatDurationShort(double seconds)
@@ -169,31 +189,148 @@ internal sealed class GpuJobContext : IDisposable
 
     internal void ReportProgress(double? percent, string status)
     {
-        double elapsed = _stopwatch.Elapsed.TotalSeconds;
-        if (percent is double p)
+        lock (_statusGate)
         {
-            double clamped = Math.Clamp(p, 0, 100);
-            _item.ProgressPercent = clamped;
-            bool statusHasEta = status.Contains(" left", StringComparison.OrdinalIgnoreCase);
-            if (!statusHasEta && clamped >= 3.0 && clamped < 99.5 && elapsed >= 2.0)
+            if (_completed) return;
+            _lastActivityUtc = DateTime.UtcNow;
+            _item.LastProgressUtc = _lastActivityUtc;
+            _item.IsStalledWarning = false;
+            _loggedStall = 0;
+            _lastRawStatus = string.IsNullOrWhiteSpace(status) ? "Working…" : status.Trim();
+            double elapsed = _stopwatch.Elapsed.TotalSeconds;
+            if (percent is double p)
             {
-                double remaining = elapsed * (100.0 - clamped) / clamped;
-                _item.EtaText = $"~{FormatDurationShort(remaining)} left";
-                _item.Status = $"{Math.Round(clamped):0}% · {_item.EtaText} · {status}";
+                double clamped = Math.Clamp(p, 0, 100);
+                _item.ProgressPercent = clamped;
+                bool statusHasEta = _lastRawStatus.Contains(" left", StringComparison.OrdinalIgnoreCase);
+                if (!statusHasEta && clamped >= 3.0 && clamped < 99.5 && elapsed >= 2.0)
+                {
+                    double remaining = elapsed * (100.0 - clamped) / clamped;
+                    _item.EtaText = $"~{FormatDurationShort(remaining)} left";
+                    _item.Status = $"{Math.Round(clamped):0}% · {_item.EtaText} · {_lastRawStatus}";
+                }
+                else
+                {
+                    _item.EtaText = null;
+                    _item.Status = $"{Math.Round(clamped):0}% · {_lastRawStatus}";
+                }
             }
             else
             {
-                _item.EtaText = null;
-                _item.Status = $"{Math.Round(clamped):0}% · {status}";
+                _item.ProgressPercent = null;
+                _item.EtaText = elapsed >= 2.0 ? $"{FormatDurationShort(elapsed)} elapsed" : null;
+                _item.Status = _item.EtaText is not null ? $"{_lastRawStatus} ({_item.EtaText})" : _lastRawStatus;
             }
         }
-        else
-        {
-            _item.ProgressPercent = null;
-            _item.EtaText = elapsed >= 2.0 ? $"{FormatDurationShort(elapsed)} elapsed" : null;
-            _item.Status = _item.EtaText is not null ? $"{status} ({_item.EtaText})" : status;
-        }
         _owner.NotifyUpdated(_item);
+    }
+
+    internal void TickHeartbeat()
+    {
+        if (_completed || Interlocked.CompareExchange(ref _tickBusy, 1, 0) != 0)
+        {
+            return;
+        }
+        try
+        {
+            DateTime now = DateTime.UtcNow;
+            double silentSeconds;
+            bool needGpuProbe;
+            lock (_statusGate)
+            {
+                if (_completed || _item.State != "working")
+                {
+                    return;
+                }
+                silentSeconds = (now - _lastActivityUtc).TotalSeconds;
+                if (silentSeconds < 12.0)
+                {
+                    return;
+                }
+                needGpuProbe = silentSeconds >= 45.0 && (now - _lastGpuProbeUtc).TotalSeconds >= 15.0;
+            }
+
+            bool? probedGpuActive = needGpuProbe ? ProbeGpuActiveQuick() : null;
+
+            lock (_statusGate)
+            {
+                if (_completed || _item.State != "working")
+                {
+                    return;
+                }
+                if (probedGpuActive is bool active)
+                {
+                    _lastGpuProbeUtc = DateTime.UtcNow;
+                    _lastGpuActive = active;
+                }
+                double elapsed = _stopwatch.Elapsed.TotalSeconds;
+                silentSeconds = (DateTime.UtcNow - _lastActivityUtc).TotalSeconds;
+                if (silentSeconds < 12.0)
+                {
+                    return;
+                }
+                string pctPrefix = _item.ProgressPercent is double p ? $"{Math.Round(p):0}% · " : string.Empty;
+                if (silentSeconds >= 45.0)
+                {
+                    if (silentSeconds >= 120.0 && !_lastGpuActive)
+                    {
+                        _item.IsStalledWarning = true;
+                        _item.Status = $"{pctPrefix}Possibly stalled ({FormatDurationShort(silentSeconds)} silent, GPU idle) — Cancel or Open Log";
+                        if (Interlocked.Exchange(ref _loggedStall, 1) == 0)
+                        {
+                            LowbeamLog.Job("Watchdog", $"Job '{_item.Name}' ({_item.Detail}) silent for {Math.Round(silentSeconds)}s with GPU idle at {_item.ProgressPercent?.ToString("0") ?? "?"}% ({_lastRawStatus}).");
+                        }
+                    }
+                    else
+                    {
+                        _item.IsStalledWarning = false;
+                        string gpuState = _lastGpuActive ? "GPU active" : "CPU/disk busy";
+                        _item.Status = $"{pctPrefix}Still working ({gpuState} · {FormatDurationShort(elapsed)}) · {_lastRawStatus}";
+                    }
+                }
+                else
+                {
+                    _item.Status = $"{pctPrefix}{FormatDurationShort(elapsed)} · {_lastRawStatus}";
+                }
+            }
+            _owner.NotifyUpdated(_item);
+        }
+        finally
+        {
+            Volatile.Write(ref _tickBusy, 0);
+        }
+    }
+
+    private static bool ProbeGpuActiveQuick()
+    {
+        try
+        {
+            using Process proc = new()
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = "nvidia-smi",
+                    Arguments = "--query-gpu=utilization.gpu --format=csv,noheader,nounits",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+            };
+            if (!proc.Start()) return true;
+            if (!proc.WaitForExit(1500))
+            {
+                try { proc.Kill(); } catch { }
+                return true;
+            }
+            string raw = proc.StandardOutput.ReadToEnd().Trim();
+            string first = raw.Split(['\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+            return int.TryParse(first.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int util) ? util >= 5 : true;
+        }
+        catch
+        {
+            return true;
+        }
     }
 
     internal void TrackProcess(Process process)
@@ -394,7 +531,10 @@ internal sealed partial class GpuJobCoordinator
             WriteLockHolder(name, detail);
             item.State = "working";
             item.Status = "Starting…";
+            item.IsStalledWarning = false;
+            item.LastProgressUtc = DateTime.UtcNow;
             NotifyUpdated(item);
+            LowbeamLog.Job("JobStart", $"{name} | {detail}");
 
             if (Interlocked.Increment(ref _activeCount) == 1)
             {
@@ -402,28 +542,38 @@ internal sealed partial class GpuJobCoordinator
             }
             activeIncremented = true;
 
+            using Timer heartbeat = new(_ => context.TickHeartbeat(), null, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5));
             T result = await work(context, item.LinkedCts.Token).ConfigureAwait(false);
+            context.MarkCompleted();
             item.State = "done";
+            item.IsStalledWarning = false;
             item.ProgressPercent = 100;
             item.ResultPath = resultPathSelector?.Invoke(result);
-            item.Status = "100% · Done";
+            item.Status = $"100% · Done ({GpuJobContext.FormatDurationShort(context.ElapsedSeconds)})";
             NotifyUpdated(item);
+            LowbeamLog.Job("JobDone", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s | out={item.ResultPath ?? "(in-memory)"}");
             return result;
         }
         catch (OperationCanceledException)
         {
+            context.MarkCompleted();
             context.KillOwnedProcesses();
             item.State = "stopped";
+            item.IsStalledWarning = false;
             item.Status = "Cancelled";
             NotifyUpdated(item);
+            LowbeamLog.Job("JobCancelled", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s");
             throw;
         }
         catch (Exception ex)
         {
+            context.MarkCompleted();
             context.KillOwnedProcesses();
             item.State = "failed";
+            item.IsStalledWarning = false;
             item.Status = $"Failed: {ex.Message}";
             NotifyUpdated(item);
+            LowbeamLog.JobFailure("JobFailed", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s", ex: ex);
             throw;
         }
         finally
@@ -552,11 +702,17 @@ internal sealed partial class GpuJobCoordinator
         ctx.TrackProcess(process);
 
         Task<string> stdOutTask = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        Queue<string> errTail = new(24);
         Task drainErr = Task.Run(async () =>
         {
             string? line;
             while ((line = await process.StandardError.ReadLineAsync(CancellationToken.None).ConfigureAwait(false)) is not null)
             {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    if (errTail.Count >= 24) errTail.Dequeue();
+                    errTail.Enqueue(line.Trim());
+                }
                 Match m = FfmpegTimeRegex().Match(line);
                 if (m.Success && totalDurationSeconds > 0.1 && TimeSpan.TryParse(m.Groups[1].Value, CultureInfo.InvariantCulture, out TimeSpan ts))
                 {
@@ -570,6 +726,10 @@ internal sealed partial class GpuJobCoordinator
         {
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
             await Task.WhenAll(stdOutTask, drainErr).ConfigureAwait(false);
+            if (process.ExitCode != 0)
+            {
+                LowbeamLog.JobFailure("FFmpeg", $"{statusLabel} exited with code {process.ExitCode}", string.Join(" | ", errTail.TakeLast(8)));
+            }
             return process.ExitCode;
         }
         catch (OperationCanceledException)

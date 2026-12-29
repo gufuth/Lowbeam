@@ -417,12 +417,25 @@ public partial class MainWindow
         }
 
         _clipSavingNow = true;
+        string lookVf = (!audioOnly && ClipIncludeLookCheck?.IsChecked == true && HasActiveLookAdjustments)
+            ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook)
+            : "null";
+        bool applyLook = lookVf != "null";
+        if (applyLook && presetTag is "copy" or "smart_cut")
+        {
+            // Applying live Look color fixes requires a fast GPU encode pass rather than raw bitstream copy.
+            presetTag = "h264_nvenc";
+        }
+        string videoVf = applyLook
+            ? $"{lookVf},scale=trunc(iw/2)*2:trunc(ih/2)*2"
+            : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+
         ActionStatusText.Text = presetTag switch
         {
             "smart_cut" => "Smart Cutting (exact start + lossless body)…",
             "gif" => "Making looping GIF…",
             "webp" => "Making looping WebP…",
-            _ => "Trimming…"
+            _ => applyLook ? "Trimming with Look color fixes…" : "Trimming…"
         };
         string? extraSaveNote = null;
         try
@@ -492,18 +505,24 @@ public partial class MainWindow
                 try
                 {
                     if (File.Exists(partOutput)) { File.Delete(partOutput); }
+                    string gifVf = applyLook
+                        ? $"{lookVf},fps=15,scale='min(720,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3"
+                        : "fps=15,scale='min(720,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3";
+                    string webpVf = applyLook
+                        ? $"{lookVf},fps=15,scale='min(720,iw)':-1:flags=lanczos"
+                        : "fps=15,scale='min(720,iw)':-1:flags=lanczos";
                     string[] animArgs = presetTag == "gif"
                         ? [
                             "-hide_banner", "-loglevel", "error", "-y",
                             "-ss", ssArg, "-t", tArg, "-i", media,
-                            "-vf", "fps=15,scale='min(720,iw)':-1:flags=lanczos,split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3",
+                            "-vf", gifVf,
                             "-loop", "0", partOutput
                         ]
                         : [
                             "-hide_banner", "-loglevel", "error", "-y",
                             "-ss", ssArg, "-t", tArg, "-i", media,
                             "-vcodec", "libwebp",
-                            "-vf", "fps=15,scale='min(720,iw)':-1:flags=lanczos",
+                            "-vf", webpVf,
                             "-lossless", "0", "-compression_level", "4", "-q:v", "75", "-loop", "0", "-an",
                             partOutput
                         ];
@@ -543,14 +562,14 @@ public partial class MainWindow
                             ? [
                                 "-hide_banner", "-loglevel", "error", "-stats", "-y",
                                 "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                "-vf", videoVf,
                                 "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
                                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
                             ]
                             : [
                                 "-hide_banner", "-loglevel", "error", "-stats", "-y",
                                 "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                "-vf", videoVf,
                                 "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
                                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
                             ];
@@ -564,7 +583,7 @@ public partial class MainWindow
                             [
                                 "-hide_banner", "-loglevel", "error", "-stats", "-y",
                                 "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                "-vf", videoVf,
                                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
                                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
                             ];
@@ -596,7 +615,8 @@ public partial class MainWindow
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             try { if (File.Exists(output)) File.Delete(output); } catch { }
-            ActionStatusText.Text = "Trim failed. Your video was not changed.";
+            LowbeamLog.JobFailure("Trim", $"Trim failed for {Path.GetFileName(media)}", ex: exception);
+            ActionStatusText.Text = $"Trim failed: {exception.Message}";
         }
         finally
         {

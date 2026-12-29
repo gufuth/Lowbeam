@@ -440,6 +440,8 @@ public partial class MainWindow
         }
         if (_pictureZoomFactor <= 0.001)
         {
+            PictureScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            PictureScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
             PictureMainImage.Stretch = Stretch.Uniform;
             PictureMainImage.LayoutTransform = _pictureRotationDeg == 0
                 ? Transform.Identity
@@ -452,6 +454,8 @@ public partial class MainWindow
             return;
         }
 
+        PictureScrollViewer.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        PictureScrollViewer.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         PictureMainImage.Stretch = Stretch.None;
         TransformGroup group = new();
         if (_pictureRotationDeg != 0)

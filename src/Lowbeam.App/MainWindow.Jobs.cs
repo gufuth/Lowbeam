@@ -13,6 +13,7 @@ public sealed class JobRow : INotifyPropertyChanged
     private string _status = "Starting…";
     private string _state = "working";
     private string? _resultPath;
+    private bool _stalledWarning;
 
     public JobRow(string name, string detail, Action? cancel)
     {
@@ -26,6 +27,21 @@ public sealed class JobRow : INotifyPropertyChanged
     public Action? Cancel { get; }
 
     public string Status { get => _status; set { _status = value; Raise(nameof(Status)); } }
+
+    public bool StalledWarning
+    {
+        get => _stalledWarning;
+        set
+        {
+            if (_stalledWarning != value)
+            {
+                _stalledWarning = value;
+                Raise(nameof(StalledWarning));
+                Raise(nameof(StateBrush));
+                Raise(nameof(Icon));
+            }
+        }
+    }
 
     /// <summary>working, done, stopped or failed.</summary>
     public string State
@@ -52,7 +68,7 @@ public sealed class JobRow : INotifyPropertyChanged
         "done" => "✓",
         "failed" => "!",
         "stopped" => "–",
-        _ => "…",
+        _ => StalledWarning ? "⚠" : "…",
     };
 
     public Brush StateBrush => State switch
@@ -60,7 +76,9 @@ public sealed class JobRow : INotifyPropertyChanged
         "done" => new SolidColorBrush(Color.FromRgb(0x52, 0xC4, 0x8A)),
         "failed" => new SolidColorBrush(Color.FromRgb(0xE0, 0x6B, 0x58)),
         "stopped" => new SolidColorBrush(Color.FromRgb(0xA8, 0x99, 0x8B)),
-        _ => new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC)),
+        _ => StalledWarning
+            ? new SolidColorBrush(Color.FromRgb(0xE6, 0xA8, 0x45))
+            : new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC)),
     };
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -97,6 +115,7 @@ public partial class MainWindow
                 {
                     row.State = item.State;
                     row.Status = item.Status;
+                    row.StalledWarning = item.IsStalledWarning;
                     row.ResultPath = item.ResultPath;
                     SyncActiveInlineProgress(item);
                     RefreshJobsTray();
@@ -121,7 +140,10 @@ public partial class MainWindow
         {
             EnhProgress.IsIndeterminate = !hasPct;
             if (hasPct) EnhProgress.Value = pct;
-            if (EnhStatus is not null && !string.IsNullOrWhiteSpace(line)) EnhStatus.Text = line;
+            if (EnhStatus is not null && !string.IsNullOrWhiteSpace(line))
+            {
+                EnhStatus.Text = line;
+            }
         }
         if (AudioEnhProgress is not null && AudioEnhProgress.Visibility == Visibility.Visible)
         {
@@ -155,13 +177,17 @@ public partial class MainWindow
         JobsHeader.Text = running == 0 ? "Jobs · all finished" : $"Jobs · {running} active";
         if (running > 0 && _jobs.FirstOrDefault(j => j.State is "working" or "queued") is { } active)
         {
-            GpuStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC));
-            GpuStatusText.Text = $"GPU Active · {active.Name}";
+            GpuStatusDot.Fill = active.StalledWarning
+                ? new SolidColorBrush(Color.FromRgb(0xE6, 0xA8, 0x45))
+                : new SolidColorBrush(Color.FromRgb(0x5E, 0xA8, 0xDC));
+            GpuStatusText.Text = active.StalledWarning
+                ? $"⚠ Check job · {active.Name}"
+                : $"Working · {active.Name}";
         }
         else
         {
             GpuStatusDot.Fill = new SolidColorBrush(Color.FromRgb(0x52, 0xC4, 0x8A));
-            GpuStatusText.Text = "GPU Idle · 0 MB VRAM";
+            GpuStatusText.Text = "GPU Ready · 0 active";
         }
         string arrow = JobsDrawer.Visibility == Visibility.Visible ? "▾" : "▴";
         GpuJobsCountText.Text = $"Jobs ({_jobs.Count}) {arrow}";
@@ -224,6 +250,14 @@ public partial class MainWindow
         if ((sender as FrameworkElement)?.DataContext is JobRow row && row.State is not ("working" or "queued"))
         {
             _jobs.Remove(row);
+        }
+    }
+
+    private void OpenLogsFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (!LowbeamLog.OpenLogsFolder())
+        {
+            ShowToast($"Logs folder: {LowbeamLog.LogsDirectory}", null);
         }
     }
 }

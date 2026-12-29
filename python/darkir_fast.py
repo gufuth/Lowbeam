@@ -27,13 +27,28 @@ FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
 def probe_video(path: str) -> tuple[int, int, str, int]:
     cmd = [
         FFPROBE, "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=width,height,r_frame_rate,nb_frames:format=duration",
+        "-show_entries", "stream=width,height,r_frame_rate,nb_frames:stream_tags=rotate:stream_side_data=rotation:format=duration",
         "-of", "json", path,
     ]
     r = subprocess.run(cmd, capture_output=True, text=True, check=True)
     data = json.loads(r.stdout)
     st = data["streams"][0]
     w, h = int(st["width"]), int(st["height"])
+    rot = 0
+    tags = st.get("tags") or {}
+    if "rotate" in tags:
+        try:
+            rot = int(round(float(tags["rotate"])))
+        except (ValueError, TypeError):
+            rot = 0
+    for sd in st.get("side_data_list") or []:
+        if "rotation" in sd:
+            try:
+                rot = int(round(float(sd["rotation"])))
+            except (ValueError, TypeError):
+                pass
+    if abs(rot) % 180 == 90:
+        w, h = h, w
     fps = st.get("r_frame_rate", "30")
     num, den = (fps.split("/") + ["1"])[:2]
     fps_val = float(num) / max(1.0, float(den))
@@ -242,6 +257,14 @@ def run_pipe(inp: str, out: str, use_nvenc: bool = True) -> None:
             dec_err_thread.join(timeout=5)
             enc_err_thread.join(timeout=5)
             del model
+            import gc as _gc
+            _gc.collect()
+            try:
+                import torch.distributed as _dist
+                if _dist.is_available() and _dist.is_initialized():
+                    _dist.destroy_process_group()
+            except Exception:
+                pass
             torch.cuda.empty_cache()
 
         if use_nvenc and enc_rc != 0 and (pipe_exc is None or isinstance(pipe_exc, (BrokenPipeError, OSError))):

@@ -198,6 +198,10 @@ public partial class MainWindow
             EnhFxPanel.Visibility = fx ? Visibility.Visible : Visibility.Collapsed;
         }
         EnhFramePanel.Visibility = (!clip && !fx) ? Visibility.Visible : Visibility.Collapsed;
+        if (StudioRangeBar is not null)
+        {
+            StudioRangeBar.Visibility = (clip || fx) ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private Button[] EnhButtons => [EnhVoicesButton, EnhLavaSrButton, EnhResembleButton, EnhMossFormerButton, EnhStemsButton, EnhCleanButton, EnhDeblurButton, EnhFacesButton, EnhColourButton, EnhCutoutButton];
@@ -469,10 +473,13 @@ public partial class MainWindow
                 return;
             }
 
+            string? lookVf = (EnhIncludeLookCheck?.IsChecked == true && HasActiveLookAdjustments)
+                ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook)
+                : null;
             string result = await EnhanceCopyService.CreatePipelineAsync(
                 selected, media, start, durationSec, isWholeVideo, ffmpeg,
                 message => Dispatcher.BeginInvoke(() => EnhStatus.Text = message),
-                cancellation.Token, useCloudGpu: useCloud);
+                cancellation.Token, useCloudGpu: useCloud, lookFilter: lookVf);
             _enhStackResult = result;
             RememberCopy(result, selected.Count == 1 ? selected[0] : $"{selected.Count}× Tandem AI");
             EnhStatus.Text = $"Ready: {Path.GetFileName(result)}. Your original is untouched.";

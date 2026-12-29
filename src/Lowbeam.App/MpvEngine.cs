@@ -212,15 +212,7 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     private static void WriteLog(IEnumerable<string> lines)
     {
-        try
-        {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Lowbeam");
-            Directory.CreateDirectory(dir);
-            File.AppendAllLines(Path.Combine(dir, "mpv.log"), lines.Select(line => $"{DateTime.Now:s} {line}"));
-        }
-        catch (IOException)
-        {
-        }
+        LowbeamLog.Mpv(lines);
     }
 
     private static string? NormalizeMediaPath(string? path)

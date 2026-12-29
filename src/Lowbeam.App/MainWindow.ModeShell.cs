@@ -119,7 +119,17 @@ public partial class MainWindow
         WatchInspectorPanel.Visibility = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
         PicturesInspectorPanel.Visibility = mode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
         SoundInspectorPanel.Visibility = mode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
-        WatchQuickActionsPanel.Visibility = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+        WatchQuickActionsPanel.Visibility = Visibility.Collapsed;
+
+        // Hide video-only transport controls in Sound Mode so audio playback stays clean and uncluttered.
+        Visibility videoOnlyVis = mode == AppMode.Watch ? Visibility.Visible : Visibility.Collapsed;
+        if (ZoomButton is not null) ZoomButton.Visibility = videoOnlyVis;
+        if (ScreenshotTransportButton is not null) ScreenshotTransportButton.Visibility = videoOnlyVis;
+        if (MiniPlayerButton is not null) MiniPlayerButton.Visibility = videoOnlyVis;
+        if (FocusModeButton is not null) FocusModeButton.Visibility = videoOnlyVis;
+        if (FullscreenButton is not null) FullscreenButton.Visibility = videoOnlyVis;
+        if (FrameBackButton is not null) FrameBackButton.Visibility = videoOnlyVis;
+        if (FrameForwardButton is not null) FrameForwardButton.Visibility = videoOnlyVis;
 
         PicturesStage.Visibility = mode == AppMode.Pictures ? Visibility.Visible : Visibility.Collapsed;
         SoundStage.Visibility = mode == AppMode.Sound ? Visibility.Visible : Visibility.Collapsed;
@@ -833,8 +843,56 @@ public partial class MainWindow
         RefreshSamAudioUi();
     }
 
+    private bool _samAudioLiveActive;
+    private string? _samAudioLiveWavPath;
+    private bool _samAudioSizeLoaded;
+
+    private static string SamAudioSizePrefPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Lowbeam",
+        "sam-audio-size.txt");
+
+    private string? GetActiveCleanedAudioPathForSubtitles(string mediaPath)
+    {
+        if (!string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        if (_samAudioLiveActive && !string.IsNullOrWhiteSpace(_samAudioLiveWavPath) && File.Exists(_samAudioLiveWavPath))
+        {
+            return _samAudioLiveWavPath;
+        }
+        if (_liveVoiceRescueOn && !string.IsNullOrWhiteSpace(_liveVoiceRescueWavPath) && File.Exists(_liveVoiceRescueWavPath))
+        {
+            return _liveVoiceRescueWavPath;
+        }
+        return null;
+    }
+
     private void RefreshSamAudioUi()
     {
+        if (!_samAudioSizeLoaded && SettingsSamAudioSizeCombo is not null)
+        {
+            _samAudioSizeLoaded = true;
+            try
+            {
+                if (File.Exists(SamAudioSizePrefPath))
+                {
+                    string savedSize = File.ReadAllText(SamAudioSizePrefPath).Trim().ToLowerInvariant();
+                    for (int i = 0; i < SettingsSamAudioSizeCombo.Items.Count; i++)
+                    {
+                        if (SettingsSamAudioSizeCombo.Items[i] is System.Windows.Controls.ComboBoxItem item &&
+                            string.Equals(item.Tag as string, savedSize, StringComparison.OrdinalIgnoreCase))
+                        {
+                            SettingsSamAudioSizeCombo.SelectedIndex = i;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
         bool hasToken = HuggingFaceTokenStore.HasToken();
         if (SettingsHfTokenStatusText is not null)
         {
@@ -845,8 +903,27 @@ public partial class MainWindow
         if (SoundSamAudioSetupBanner is not null) SoundSamAudioSetupBanner.Visibility = setupVis;
     }
 
-    private string SelectedSamAudioSize() =>
-        (SettingsSamAudioSizeCombo?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? "base";
+    private void SettingsSamAudioSizeCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (!_samAudioSizeLoaded) return;
+        string size = SelectedSamAudioSize();
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(SamAudioSizePrefPath)!);
+            DurableFile.WriteAllText(SamAudioSizePrefPath, size);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private string SelectedSamAudioSize()
+    {
+        if (!_samAudioSizeLoaded)
+        {
+            RefreshSamAudioUi();
+        }
+        return (SettingsSamAudioSizeCombo?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string ?? "base";
+    }
 
     private void SamAudioPresetChip_Click(object sender, RoutedEventArgs e)
     {
@@ -945,7 +1022,8 @@ public partial class MainWindow
         System.Windows.Controls.ComboBox? modeCombo = soundMode ? SoundSamAudioModeCombo : WatchSamAudioModeCombo;
         bool isolate = string.Equals((modeCombo?.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Tag as string, "isolate", StringComparison.Ordinal);
         string size = SelectedSamAudioSize();
-        (double startSec, double durSec) = ResolveScopeRange(_audioEnhanceScope);
+        // Apply Live always processes the full track so live playback & subtitle harmony stay aligned to 0:00.
+        (double startSec, double durSec) = liveAttach ? (0.0, 0.0) : ResolveScopeRange(_audioEnhanceScope);
 
         void SetSamAudioStatus(string text)
         {
@@ -986,10 +1064,29 @@ public partial class MainWindow
                 if (added is not null)
                 {
                     _engine.SetAudioTrack(added.Id);
+                    _samAudioLiveActive = true;
+                    _samAudioLiveWavPath = outPath;
+                    // Keep other live audio toggles honest so they never lie about which track is active.
+                    if (!_stemMusicOn || !_stemVoiceOn)
+                    {
+                        _stemMusicOn = true;
+                        _stemVoiceOn = true;
+                        RefreshStemUi();
+                    }
+                    if (_liveVoiceRescueOn)
+                    {
+                        _liveVoiceRescueOn = false;
+                        _liveVoiceRescueWavPath = null;
+                        SyncLiveVoiceRescueUi();
+                    }
                 }
                 string okMsg = $"Live SAM-Audio active: {(isolate ? "only" : "erased")} \"{prompt}\". Switch tracks anytime.";
                 SetSamAudioStatus(okMsg);
                 ShowToast(okMsg, null);
+                if (_samAudioLiveActive && (_autoSubtitles || _subsGenerated))
+                {
+                    RegenerateSubtitles($"SAM-Audio live active: refreshing subtitles from cleaned audio…");
+                }
             }
             else
             {
@@ -1324,12 +1421,8 @@ public partial class MainWindow
         }
         RefreshSoundModeButtons();
         ActionStatusText.Text = _liveNoiseReduction
-            ? "Live background noise reduction ON."
-            : "Live background noise reduction OFF.";
-        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
-        {
-            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
-        }
+            ? "Live hiss filter ON (instant, 0% GPU)."
+            : "Live hiss filter OFF.";
     }
 
     private void LiveUpscaler_Click(object sender, RoutedEventArgs e)

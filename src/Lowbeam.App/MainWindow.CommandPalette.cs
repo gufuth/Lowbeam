@@ -66,6 +66,7 @@ public partial class MainWindow
             new("View", "Focus Mode (Tab)", "Auto-hide controls while watching", () => ToggleFocusMode()),
             new("View", "Fullscreen (F11)", "Toggle monitor fullscreen", () => SetFullscreen(!_fullscreen)),
             new("System", "Settings & Local AI Health (Ctrl+7)", "Inspect CUDA Python, whisper, llama-server, and file associations", () => SettingsRailButton_Click(SettingsRailButton, new RoutedEventArgs())),
+            new("System", "Open Logs Folder", "View rotating job, FFmpeg, mpv, and crash logs in File Explorer", () => OpenLogsFolder_Click(this, new RoutedEventArgs())),
         ]);
 
         if (_transcriptDocument is { Cues.Count: > 0 } doc)

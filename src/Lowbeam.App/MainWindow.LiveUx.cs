@@ -163,6 +163,7 @@ public partial class MainWindow
     private bool _liveVoiceRescueOn;
     private bool _liveVoiceRescueBusy;
     private int _preVoiceRescueTrackId = -1;
+    private string? _liveVoiceRescueWavPath;
     private CancellationTokenSource? _liveVoiceRescueCts;
     private const string VoiceRescueTrackTitle = "Voice Rescue (48 kHz)";
 
@@ -196,6 +197,7 @@ public partial class MainWindow
         _liveVoiceRescueOn = false;
         _liveVoiceRescueBusy = false;
         _preVoiceRescueTrackId = -1;
+        _liveVoiceRescueWavPath = null;
         SyncLiveVoiceRescueUi();
     }
 
@@ -230,6 +232,7 @@ public partial class MainWindow
         if (!wantOn)
         {
             _liveVoiceRescueOn = false;
+            _liveVoiceRescueWavPath = null;
             // Restore harmonious audio track: vocal stem if Music Off is active, otherwise the track playing before rescue.
             (TrackInfo? v, TrackInfo? m, TrackInfo? orig) = StemTracks();
             if (!_stemMusicOn && v is not null && m is not null && orig is not null)
@@ -268,10 +271,16 @@ public partial class MainWindow
         {
             _engine.SetAudioTrack(already.Id);
             _liveVoiceRescueOn = true;
+            _samAudioLiveActive = false;
+            _samAudioLiveWavPath = null;
             SyncLiveVoiceRescueUi();
             ActionStatusText.Text = vocalStem is not null
                 ? "Live Voice Rescue ON (harmonized with Music Off)"
                 : "Live Voice Rescue ON (48 kHz crisp voice)";
+            if (_autoSubtitles || _subsGenerated)
+            {
+                RegenerateSubtitles("Live Voice Rescue ON: refreshing subtitles from crisp 48 kHz voice…");
+            }
             return;
         }
 
@@ -310,10 +319,17 @@ public partial class MainWindow
             {
                 _engine.SetAudioTrack(added.Id);
                 _liveVoiceRescueOn = true;
+                _liveVoiceRescueWavPath = wavPath;
+                _samAudioLiveActive = false;
+                _samAudioLiveWavPath = null;
                 ActionStatusText.Text = vocalStem is not null
                     ? "Live Voice Rescue ON — 48 kHz crisp voice + Music Off active inside this video"
                     : "Live Voice Rescue ON — 48 kHz crisp voice active inside this video";
                 ShowToast("Live Voice Rescue (48 kHz) is now active on this video — toggle off anytime.", null);
+                if (_autoSubtitles || _subsGenerated)
+                {
+                    RegenerateSubtitles("Live Voice Rescue ON: refreshing subtitles from crisp 48 kHz voice…");
+                }
             }
             else
             {
