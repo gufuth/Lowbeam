@@ -73,6 +73,7 @@ public partial class MainWindow
         ActionStatusText.Text = now is null
             ? $"{what} timing needs a film playing (and the main player engine)"
             : $"{what} timing {(now >= 0 ? "+" : "")}{now:0.0}s";
+        RefreshTimingReadout();
     }
 
     private void NudgeSubtitleSize(double delta)

@@ -419,6 +419,7 @@ public partial class MainWindow
             return;
         }
         bool useCloud = CloudGpuService.IsCloudEnabledAndReady() && selected.Any(id => id is "sharper" or "smoother" or "darkir");
+        bool allCloud = useCloud && selected.All(CloudGpuService.IsSupportedTool);
         foreach (string id in selected)
         {
             if (id == "darkir")
@@ -440,7 +441,8 @@ public partial class MainWindow
                 }
             }
         }
-        if (!TryBeginGpuWorkflow("Studio AI Pipeline", out string? busyReason))
+        bool holdsLocalGpuLock = !allCloud;
+        if (holdsLocalGpuLock && !TryBeginGpuWorkflow("Studio AI Pipeline", out string? busyReason))
         {
             EnhStatus.Text = busyReason!;
             ActionStatusText.Text = EnhStatus.Text;
@@ -473,9 +475,17 @@ public partial class MainWindow
                 return;
             }
 
-            string? lookVf = (EnhIncludeLookCheck?.IsChecked == true && HasActiveLookAdjustments)
-                ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook)
-                : null;
+            bool deflicker = EnhDeflickerCheck?.IsChecked == true;
+            bool deinterlace = EnhDeinterlaceCheck?.IsChecked == true;
+            bool ivtc = EnhIvtcCheck?.IsChecked == true;
+            string builtFilter = ColorCastAnalyzer.BuildFfmpegFilter(
+                EnhIncludeLookCheck?.IsChecked == true ? CurrentLook : PictureLook.Neutral,
+                EnhIncludeLookCheck?.IsChecked == true ? _activeLutPath : null,
+                _activeLutStrength,
+                deflicker: deflicker,
+                deinterlace: deinterlace,
+                ivtc: ivtc);
+            string? lookVf = builtFilter != "null" ? builtFilter : null;
             string result = await EnhanceCopyService.CreatePipelineAsync(
                 selected, media, start, durationSec, isWholeVideo, ffmpeg,
                 message => Dispatcher.BeginInvoke(() => EnhStatus.Text = message),
@@ -502,7 +512,10 @@ public partial class MainWindow
         finally
         {
             _enhCancellation = null;
-            EndGpuWorkflow("Studio AI Pipeline");
+            if (holdsLocalGpuLock)
+            {
+                EndGpuWorkflow("Studio AI Pipeline");
+            }
             EnhProgress.Visibility = Visibility.Collapsed;
             ResetEnhButtons();
             UpdateEnhStackButtonUi();
@@ -659,7 +672,7 @@ public partial class MainWindow
             EnhStatus.Text = missing; _musicOffAuto = false; ActionStatusText.Text = missing;
             return;
         }
-        if (!TryBeginGpuWorkflow(tool.Label, out string? busyReason))
+        if (!useCloud && !TryBeginGpuWorkflow(tool.Label, out string? busyReason))
         {
             EnhStatus.Text = busyReason!; _musicOffAuto = false; ActionStatusText.Text = busyReason!;
             return;
@@ -748,7 +761,10 @@ public partial class MainWindow
         finally
         {
             _enhCancellation = null;
-            EndGpuWorkflow(tool.Label);
+            if (!useCloud)
+            {
+                EndGpuWorkflow(tool.Label);
+            }
             EnhProgress.Visibility = Visibility.Collapsed;
             if (AudioEnhProgress is not null) AudioEnhProgress.Visibility = Visibility.Collapsed;
             ResetEnhButtons();
@@ -781,14 +797,14 @@ public partial class MainWindow
             EnhStatus.Text = "Play a video first.";
             return;
         }
+        bool useCloud = CloudGpuService.IsCloudEnabledAndReady();
         string? ppBusy = null;
-        if (_enhCancellation is not null || !TryBeginGpuWorkflow("ProPainter Erase", out ppBusy))
+        if (_enhCancellation is not null || (!useCloud && !TryBeginGpuWorkflow("ProPainter Erase", out ppBusy)))
         {
             EnhStatus.Text = ppBusy ?? "Another GPU job is already running. One graphics-card job at a time.";
             return;
         }
 
-        bool useCloud = CloudGpuService.IsCloudEnabledAndReady();
         if (!useCloud)
         {
             string compProPainter = Path.Combine(LowbeamPaths.AppDataRoot, "Components", "ProPainter", "inference_propainter.py");
@@ -807,7 +823,7 @@ public partial class MainWindow
         FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
         if (!ffmpeg.Ready)
         {
-            EndGpuWorkflow("ProPainter Erase");
+            if (!useCloud) EndGpuWorkflow("ProPainter Erase");
             EnhStatus.Text = "FFmpeg is not ready on this PC.";
             return;
         }
@@ -993,7 +1009,10 @@ public partial class MainWindow
         finally
         {
             _propainterCts = null;
-            EndGpuWorkflow("ProPainter Erase");
+            if (!useCloud)
+            {
+                EndGpuWorkflow("ProPainter Erase");
+            }
             EnhProPainterButton.IsEnabled = true;
             EnhProgress.Visibility = Visibility.Collapsed;
             try { if (File.Exists(framePath)) File.Delete(framePath); } catch (IOException) { }
@@ -1385,6 +1404,92 @@ public partial class MainWindow
             SetStudioFxButtonsState(null);
             EnhProgress.Visibility = Visibility.Collapsed;
             try { if (maskPath is not null && File.Exists(maskPath)) File.Delete(maskPath); } catch (IOException) { }
+        }
+    }
+
+    private CancellationTokenSource? _cloudHeavyVideoCts;
+
+    private async void EnhCloudHeavyVideo_Click(object sender, RoutedEventArgs e)
+    {
+        if (_cloudHeavyVideoCts is not null)
+        {
+            _cloudHeavyVideoCts.Cancel();
+            EnhStatus.Text = "Cancelling Cloud Colab heavy video job…";
+            return;
+        }
+        if (_ownedMediaPath is not { } media || _lastReport?.Status != ProbeStatus.Ready || MediaRegistry.IsAudio(media))
+        {
+            EnhStatus.Text = "Play a video first.";
+            return;
+        }
+        if (!CloudGpuService.IsCloudEnabledAndReady())
+        {
+            string msg = "SeedVR2 7B, STAR, and FlashVSR run on Google Colab (24–48 GB VRAM). Set up rclone + your Colab URL in Settings → Cloud GPU & Logs.";
+            EnhStatus.Text = msg;
+            ShowToast(msg, null);
+            return;
+        }
+
+        string toolId = (EnhCloudHeavyModelCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? "seedvr2_7b";
+        string label = toolId switch
+        {
+            "star" => "STAR Diffusion Rescue",
+            "flashvsr" => "FlashVSR Diffusion Upscale",
+            _ => "SeedVR2 7B Rescue"
+        };
+
+        var (startSec, durSec) = ResolveScopeRange(_videoEnhanceScope);
+        string dir = Path.GetDirectoryName(media) ?? string.Empty;
+        string stem = Path.GetFileNameWithoutExtension(media);
+        string outPath = Path.Combine(dir, $"{stem} ({toolId} cloud).mp4");
+        for (int n = 2; File.Exists(outPath); n++) outPath = Path.Combine(dir, $"{stem} ({toolId} cloud {n}).mp4");
+
+        FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+        if (!ffmpeg.Ready)
+        {
+            EnhStatus.Text = "FFmpeg is not ready on this PC.";
+            return;
+        }
+
+        using CancellationTokenSource cts = new();
+        _cloudHeavyVideoCts = cts;
+        if (EnhCloudHeavyRunBtn is not null) EnhCloudHeavyRunBtn.Content = "Cancel";
+        EnhStatus.Text = $"Sending {label} to Google Colab (local RTX stays 100% free)…";
+        try
+        {
+            string saved = await CloudGpuService.RunCloudVideoJobAsync(
+                toolId,
+                label,
+                media,
+                startSec,
+                Math.Clamp(durSec, 1.0, EnhanceCopyService.MaxVideoSeconds),
+                outPath,
+                maskPath: null,
+                ffmpeg,
+                msg => Dispatcher.BeginInvoke(() => EnhStatus.Text = msg),
+                cts.Token);
+            RememberCopy(saved, $"{label} (Cloud Colab)");
+            RefreshRecentCopies();
+            EnhStatus.Text = $"Cloud Colab finished (0 MB local VRAM): {Path.GetFileName(saved)}";
+            if (string.Equals(_ownedMediaPath, media, StringComparison.OrdinalIgnoreCase))
+            {
+                OfferWatchCompare(saved, _videoEnhanceScope == EnhanceScopeMode.WholeVideo);
+            }
+            ShowToast($"Cloud Colab ready: {Path.GetFileName(saved)}", saved);
+        }
+        catch (OperationCanceledException)
+        {
+            EnhStatus.Text = $"{label} (Cloud) cancelled.";
+        }
+        catch (Exception ex)
+        {
+            EnhStatus.Text = $"{label} (Cloud) failed: {ex.Message}";
+            ShowToast(EnhStatus.Text, null);
+        }
+        finally
+        {
+            _cloudHeavyVideoCts = null;
+            if (EnhCloudHeavyRunBtn is not null) EnhCloudHeavyRunBtn.Content = "Send to Colab";
         }
     }
 }

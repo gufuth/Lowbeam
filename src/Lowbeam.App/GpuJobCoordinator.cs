@@ -484,10 +484,95 @@ internal sealed partial class GpuJobCoordinator
     }
 
     private static readonly AsyncLocal<bool> _inGpuJobScope = new();
+    private readonly SemaphoreSlim _cloudGate = new(2, 2);
 
     internal bool IsCurrentFlowHoldingGate => _inGpuJobScope.Value;
 
     internal bool IsBusy => Volatile.Read(ref _activeCount) > 0;
+
+    /// <summary>
+    /// Tracks a Cloud GPU (Google Colab) job in the same Jobs card (with live %, elapsed timer, Cancel,
+    /// and Win32JobObject/RegisterProcess child cleanup for local rclone/ffmpeg helpers) WITHOUT acquiring
+    /// the local GPU lock (_inProcessGate / CrossProcessMutex) so local RTX 4070 SUPER stays 100% free.
+    /// </summary>
+    internal async Task<T> EnqueueCloudAsync<T>(
+        string name,
+        string detail,
+        Func<GpuJobContext, CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken = default,
+        Func<T, string?>? resultPathSelector = null)
+    {
+        GpuJobItem item = new(name, detail, cancellationToken);
+        lock (_jobsGate)
+        {
+            _jobs.Insert(0, item);
+            while (_jobs.Count > 20)
+            {
+                GpuJobItem? old = _jobs.LastOrDefault(j => j.State is not ("queued" or "working"));
+                if (old is null) break;
+                _jobs.Remove(old);
+            }
+        }
+        JobAdded?.Invoke(item);
+
+        bool cloudAcquired = false;
+        GpuJobContext context = new(this, item);
+        try
+        {
+            await _cloudGate.WaitAsync(item.LinkedCts.Token).ConfigureAwait(false);
+            cloudAcquired = true;
+
+            item.State = "working";
+            item.Status = "Starting cloud job…";
+            item.IsStalledWarning = false;
+            item.LastProgressUtc = DateTime.UtcNow;
+            NotifyUpdated(item);
+            LowbeamLog.Job("CloudJobStart", $"{name} | {detail}");
+
+            T result = await work(context, item.LinkedCts.Token).ConfigureAwait(false);
+            context.MarkCompleted();
+            item.State = "done";
+            item.IsStalledWarning = false;
+            item.ProgressPercent = 100;
+            item.ResultPath = resultPathSelector?.Invoke(result);
+            item.Status = $"100% · Done ({GpuJobContext.FormatDurationShort(context.ElapsedSeconds)}, 0 MB local VRAM)";
+            NotifyUpdated(item);
+            LowbeamLog.Job("CloudJobDone", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s | out={item.ResultPath ?? "(in-memory)"}");
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            context.MarkCompleted();
+            context.KillOwnedProcesses();
+            item.State = "stopped";
+            item.IsStalledWarning = false;
+            item.Status = "Cancelled";
+            NotifyUpdated(item);
+            LowbeamLog.Job("CloudJobCancelled", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            context.MarkCompleted();
+            context.KillOwnedProcesses();
+            item.State = "failed";
+            item.IsStalledWarning = false;
+            item.Status = $"Failed: {ex.Message}";
+            NotifyUpdated(item);
+            LowbeamLog.JobFailure("CloudJobFailed", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", CultureInfo.InvariantCulture)}s", ex: ex);
+            throw;
+        }
+        finally
+        {
+            context.KillOwnedProcesses();
+            context.Dispose();
+            if (cloudAcquired)
+            {
+                _cloudGate.Release();
+            }
+            item.DisposeTokens();
+        }
+    }
 
     internal async Task<T> EnqueueAsync<T>(
         string name,

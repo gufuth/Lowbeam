@@ -52,6 +52,9 @@ public partial class MainWindow
             SyncSubEngineCombo();
             SyncStemEngineCombos();
             SyncCloudGpuUi();
+            RefreshPresetCombos();
+            RefreshTimingReadout();
+            UpdateActiveAudioChainPill();
             SetDrawerOpen(_inspectorOpen);
             SyncToggleInspectorPill();
         }
@@ -461,7 +464,7 @@ public partial class MainWindow
         "Lowbeam",
         "stem-engine.txt");
 
-    internal static string NormalizeStemEngine(string? engine) => engine is "bandit_v2" or "bandit_dnr" or "bandit_roformer_unison" or "bs_roformer" or "sub_roformer" or "sc_former" or "mel_band_roformer"
+    internal static string NormalizeStemEngine(string? engine) => engine is "bandit_v2" or "bandit_dnr" or "bandit_roformer_unison" or "bs_roformer" or "sub_roformer" or "sc_former" or "mel_band_roformer" or "stem_fission_small" or "stem_fission_large"
         ? engine
         : "bandit_v2";
 
@@ -858,6 +861,10 @@ public partial class MainWindow
         {
             return null;
         }
+        if (_metaDeReverbLiveActive && !string.IsNullOrWhiteSpace(_metaDeReverbLiveWavPath) && File.Exists(_metaDeReverbLiveWavPath))
+        {
+            return _metaDeReverbLiveWavPath;
+        }
         if (_samAudioLiveActive && !string.IsNullOrWhiteSpace(_samAudioLiveWavPath) && File.Exists(_samAudioLiveWavPath))
         {
             return _samAudioLiveWavPath;
@@ -1066,6 +1073,8 @@ public partial class MainWindow
                     _engine.SetAudioTrack(added.Id);
                     _samAudioLiveActive = true;
                     _samAudioLiveWavPath = outPath;
+                    _lastSamAudioPrompt = prompt;
+                    UpdateActiveAudioChainPill();
                     // Keep other live audio toggles honest so they never lie about which track is active.
                     if (!_stemMusicOn || !_stemVoiceOn)
                     {
@@ -1178,6 +1187,11 @@ public partial class MainWindow
                 WatchCloudGpuToggle.IsChecked = settings.Enabled;
             }
 
+            if (PictureCloudGpuToggle is not null)
+            {
+                PictureCloudGpuToggle.IsChecked = settings.Enabled;
+            }
+
             if (SettingsCloudGpuEnabledToggle is not null)
             {
                 SettingsCloudGpuEnabledToggle.IsChecked = settings.Enabled;
@@ -1270,6 +1284,23 @@ public partial class MainWindow
         }
 
         ApplyCloudGpuEnabled(SettingsCloudGpuEnabledToggle.IsChecked == true);
+    }
+
+    private void SettingsCloudGpuNotebookUrlBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_syncingCloudGpuUi || SettingsCloudGpuNotebookUrlBox is null) return;
+        string url = SettingsCloudGpuNotebookUrlBox.Text?.Trim() ?? string.Empty;
+        CloudGpuSettings current = CloudGpuSettingsStore.Load();
+        if (!string.Equals(current.NotebookUrl, url, StringComparison.Ordinal))
+        {
+            CloudGpuSettingsStore.Save(current with { NotebookUrl = url });
+            if (SettingsStatusText is not null)
+            {
+                SettingsStatusText.Text = string.IsNullOrWhiteSpace(url)
+                    ? "Cleared Colab worker URL."
+                    : "Saved Colab worker notebook URL.";
+            }
+        }
     }
 
     private async void SettingsTestCloudGpu_Click(object sender, RoutedEventArgs e)
@@ -1449,7 +1480,7 @@ public partial class MainWindow
         }
         System.Windows.Media.Brush gold = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xED, 0xBF, 0x58));
         System.Windows.Media.Brush normal = (System.Windows.Media.Brush)FindResource("TextBrush");
-        foreach (System.Windows.Controls.Button? b in new[] { LiveUpscaleOffBtn, LiveUpscaleCrispBtn, LiveUpscaleArtCnnBtn })
+        foreach (System.Windows.Controls.Button? b in new[] { LiveUpscaleOffBtn, LiveUpscaleCrispBtn, LiveUpscaleCinemaBtn, LiveUpscaleArtCnnBtn })
         {
             if (b is not null)
             {
@@ -1459,6 +1490,7 @@ public partial class MainWindow
         ActionStatusText.Text = status ?? mode switch
         {
             "crisp" => "Live upscaler: Crisp Live ON (0 MB extra GPU memory)",
+            "cinema" => "Live upscaler: Cinema Live (KrigBilateral + SSimSuperRes) ON",
             "artcnn" => "Live upscaler: ArtCNN ON",
             _ => "Live upscaler: Off"
         };

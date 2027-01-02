@@ -1082,6 +1082,8 @@
                 </Button>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="TopBarInfoBtn" WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource ChromeButton}" Width="30" Height="28" Margin="0,0,4,0" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="11.5" FontWeight="SemiBold" Content="i" Click="TopBarInfoBtn_Click" ToolTip="Media Info HUD (Ctrl+I / Shift+I)" AutomationProperties.Name="Toggle Media Info HUD" />
+                    <Button x:Name="TopBarShortcutsBtn" WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource ChromeButton}" Width="30" Height="28" Margin="0,0,6,0" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="11.5" FontWeight="SemiBold" Content="?" Click="TopBarShortcutsBtn_Click" ToolTip="Keyboard Shortcuts (?)" AutomationProperties.Name="Show Keyboard Shortcuts" />
                     <Button x:Name="ToggleInspectorButton" WindowChrome.IsHitTestVisibleInChrome="True" Height="28" Padding="10,0" Margin="0,0,6,0" Click="ToggleInspector_Click" Cursor="Hand" ToolTip="Show or hide right tools panel" AutomationProperties.Name="Toggle right inspector panel">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
@@ -1243,9 +1245,11 @@
                             </Border>
                         </Grid>
                         <Border x:Name="VideoStage" Grid.Row="1" Margin="0" Background="Black" BorderThickness="0" Visibility="Collapsed" />
+                        <Image x:Name="VideoFrozenBackdropImage" Grid.Row="1" Stretch="Uniform" Visibility="Collapsed" IsHitTestVisible="False" Opacity="0.55" />
 
                         <!-- Pictures Mode Center Stage (Photo viewer, Before/After slider, Strength blend bar, Erase-Object brush canvas, folder filmstrip, EXIF & Save Copy) -->
-                        <Grid x:Name="PicturesStage" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource CanvasBrush}" Margin="16,12">
+                        <Grid x:Name="PicturesStage" Grid.Row="1" Visibility="Collapsed" Background="{StaticResource CanvasBrush}" Margin="16,12"
+                              PreviewMouseRightButtonUp="PicturesStage_PreviewMouseRightButtonUp">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
@@ -1343,10 +1347,12 @@
                             </Border>
 
                             <ListBox x:Name="PicturesFilmstrip" Grid.Row="2" Height="74" Margin="0,10,0,0" Background="Transparent" BorderThickness="0"
+                                     SelectionMode="Extended"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                      SelectionChanged="PicturesFilmstrip_SelectionChanged">
                                 <ListBox.ItemsPanel>
-                                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                    <ItemsPanelTemplate><VirtualizingStackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
                                 </ListBox.ItemsPanel>
                                 <ListBox.ItemContainerStyle>
                                     <Style TargetType="ListBoxItem">
@@ -1428,7 +1434,9 @@
                             <WrapPanel Grid.Row="2" Margin="0,12,0,12">
                                 <Button x:Name="SoundModeVoicesBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Voices: ON" Click="SoundVoice_Click" ToolTip="Turn spoken dialogue on or off." />
                                 <Button x:Name="SoundModeMusicBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Music: ON" Click="SoundMusic_Click" ToolTip="Turn background music on or off." />
-                                <Button x:Name="SoundModeNoiseBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Background Noise: Original" Click="SoundModeNoise_Click" ToolTip="Remove hiss, hum, fan, and room noise live." />
+                                <Button x:Name="SoundModeNoiseBtn" Style="{StaticResource QuickActionRectButton}" Height="32" Margin="0,0,8,4" Content="Background Noise: Original" Click="SoundModeNoise_Click" ToolTip="Softens steady fan hum and background hiss live (instant, 0% GPU)." />
+                                <ToggleButton x:Name="SoundWaveformSelectToggle" Style="{StaticResource SoftToggleButton}" Height="32" Margin="0,0,6,4" Content="Drag-Select Range" Click="SoundWaveformSelectToggle_Click" ToolTip="Toggle dragging on the waveform between scrubbing and marking a start/end range (or hold Shift+Drag anytime; scroll wheel zooms 1×–16×)." />
+                                <Button x:Name="SoundWaveformResetZoomBtn" Style="{StaticResource SoftButton}" Height="32" Padding="10,0" Margin="0,0,0,4" Content="1× Zoom" Click="SoundWaveformResetZoom_Click" ToolTip="Reset waveform zoom back to the whole track." />
                             </WrapPanel>
                             <Border Grid.Row="3" Background="#181B20" BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
                                 <Grid>
@@ -1596,9 +1604,11 @@
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="DetectedShotsButton" Style="{StaticResource ShelfTab}" Click="DetectedShotsButton_Click" ToolTip="Find scene changes on this PC" AutomationProperties.Name="Show scene changes" Content="Every scene" />
+                                        <Button x:Name="ChaptersScenesButton" Style="{StaticResource ShelfTab}" Click="ChaptersScenesButton_Click" ToolTip="Show native or AI-detected chapters (jump with Ctrl+PgUp / Ctrl+PgDn)" Content="Chapters" />
+                                        <Button x:Name="DetectedShotsButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="DetectedShotsButton_Click" ToolTip="Find scene changes on this PC" AutomationProperties.Name="Show scene changes" Content="Every scene" />
                                         <Button x:Name="BookmarksScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="BookmarksScenesButton_Click" ToolTip="Show moments you saved for this video" AutomationProperties.Name="Show bookmarks" Content="Bookmarks" />
                                         <Button x:Name="OverviewScenesButton" Style="{StaticResource ShelfTab}" Margin="4,0,0,0" Click="OverviewScenesButton_Click" ToolTip="Show twelve evenly spaced moments" AutomationProperties.Name="Show scene overview" Content="Evenly spaced" />
+                                        <Button x:Name="DetectChaptersAiBtn" Style="{StaticResource ShelfTab}" Margin="6,0,0,0" Click="RunTransNetV2Chapters_Click" ToolTip="Scan exact shot cuts on your graphics card (TransNetV2, &lt;1 GB VRAM) and place clickable gold chapter ticks on the timeline." Content="AI Chapters (TransNetV2)" />
                                         <Button Style="{StaticResource ShelfTab}" Margin="6,0,0,0" Click="GlobalSearchPill_Click" ToolTip="Type what a scene looks like (for example: 'red car' or 'beach at sunset') to jump right to it. Runs on your PC (Ctrl+K)." AutomationProperties.Name="Visual scene search AI" Content="Visual Search (AI)" />
                                         <TextBlock x:Name="ScenesSubtitleText" Visibility="Collapsed" Margin="12,0,0,0" MaxWidth="150" Text="" Foreground="#b09a82" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                     </StackPanel>
@@ -1850,6 +1860,39 @@
             </Border>
         </Border>
 
+        <!-- Keyboard Shortcut Cheat Sheet Overlay (?) -->
+        <Border x:Name="ShortcutSheetOverlay" Grid.Row="1" Grid.Column="1" Panel.ZIndex="72" Visibility="Collapsed"
+                Background="#CC0B0807" MouseLeftButtonDown="ShortcutSheetBackdrop_Click">
+            <Border Width="640" MaxHeight="480" VerticalAlignment="Center"
+                    Background="#181B20" BorderBrush="#E6BC6A" BorderThickness="1" CornerRadius="10" Padding="18">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <TextBlock Text="KEYBOARD SHORTCUTS" Foreground="{StaticResource PrimaryBrush}" FontSize="12" FontWeight="Bold" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Style="{StaticResource ToolButton}" Width="28" Height="28" Content="&#xE8BB;" Click="ShortcutSheetClose_Click" ToolTip="Close (Esc)" />
+                    </Grid>
+                    <UniformGrid Grid.Row="1" Rows="1" Columns="3">
+                        <StackPanel Margin="0,0,12,0">
+                            <TextBlock Text="PLAYBACK" Foreground="#5EA8DC" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Foreground="{StaticResource TextBrush}" FontSize="11.5" LineHeight="22" TextWrapping="Wrap"
+                                       Text="Space · Play / Pause&#x0a;J / K / L · Shuttle speed&#x0a;, / . · Prev / Next frame (hold)&#x0a;← / → · Seek 5s (Shift: 30s)&#x0a;↑ / ↓ · Volume ±5%&#x0a;[ / ] · Speed ±0.25× (Bksp: 1×)&#x0a;M · Mute · R · Repeat&#x0a;F / F11 · Fullscreen · Tab · Focus" />
+                        </StackPanel>
+                        <StackPanel Margin="6,0,6,0">
+                            <TextBlock Text="TRIM, COMPARE &amp; FRAME" Foreground="#E6BC6A" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Foreground="{StaticResource TextBrush}" FontSize="11.5" LineHeight="22" TextWrapping="Wrap"
+                                       Text="I / O · Mark Start / End&#x0a;Ctrl+C · Copy Frame / Photo&#x0a;S · Save PNG Screenshot&#x0a;Z / + / - / 0 · Zoom Box&#x0a;\ (Hold) · Peek Original&#x0a;Ctrl+PgUp/PgDn · Chapters&#x0a;PgUp / PgDn · Prev / Next File&#x0a;Right-Click · Context Menu" />
+                        </StackPanel>
+                        <StackPanel Margin="12,0,0,0">
+                            <TextBlock Text="TOOLS &amp; NAVIGATION" Foreground="#52C48A" FontSize="10" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Foreground="{StaticResource TextBrush}" FontSize="11.5" LineHeight="22" TextWrapping="Wrap"
+                                       Text="Ctrl+K · Command Palette&#x0a;Ctrl+I / Shift+I · Media Info&#x0a;? · This Shortcut Sheet&#x0a;Ctrl+O · Open File&#x0a;Ctrl+2 · Library &amp; Playlists&#x0a;Ctrl+3 · Up Next Queue&#x0a;Ctrl+4 · Scenes · Ctrl+5 · Recent&#x0a;Ctrl+7 · Settings · Esc · Close" />
+                        </StackPanel>
+                    </UniformGrid>
+                </Grid>
+            </Border>
+        </Border>
+
         <!-- Docked 332px Right Inspector (Grid.Column=3, strictly outside VideoStage cell — zero HwndHost airspace bugs) -->
         <Border x:Name="SideDrawer" Grid.Row="1" Grid.RowSpan="2" Grid.Column="3" Visibility="Visible" Background="#14161A" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
             <Grid>
@@ -1892,7 +1935,7 @@
                         <UniformGrid Rows="1" Columns="5">
                             <RadioButton x:Name="InspectorTabLook" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Look" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabAudioSubs" GroupName="WatchInspectorTabs" IsChecked="True" Style="{StaticResource InspectorTabButton}" Content="Audio" Checked="WatchInspectorTab_Changed" />
-                            <RadioButton x:Name="InspectorTabText" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Text" Checked="WatchInspectorTab_Changed" />
+                            <RadioButton x:Name="InspectorTabText" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Subs" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabCutAi" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Studio" Checked="WatchInspectorTab_Changed" />
                             <RadioButton x:Name="InspectorTabFrame" GroupName="WatchInspectorTabs" Style="{StaticResource InspectorTabButton}" Content="Frame" Checked="WatchInspectorTab_Changed" />
                         </UniformGrid>
@@ -1902,11 +1945,34 @@
                         <StackPanel>
                             <!-- TAB 1: LOOK -->
                             <StackPanel x:Name="LookTabContent" Visibility="Collapsed">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="LookPresetCombo" Height="28" FontSize="11" SelectionChanged="LookPresetCombo_SelectionChanged" ToolTip="Pick a built-in or saved Look preset." />
+                                    <Button x:Name="LookPresetSaveBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="8,0" Margin="4,0,0,0" FontSize="11" Content="Save" Click="SaveLookPreset_Click" ToolTip="Save current Look sliders &amp; LUT as a reusable preset." />
+                                    <Button x:Name="LookPresetDeleteBtn" Grid.Column="2" Style="{StaticResource SoftButton}" Height="28" Padding="7,0" Margin="4,0,0,0" FontSize="11" Content="✕" Click="DeleteLookPreset_Click" ToolTip="Delete selected custom Look preset." />
+                                </Grid>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                                     <Button x:Name="PicCompareButton" Style="{StaticResource SoftButton}" Height="30" PreviewMouseLeftButtonDown="PicCompare_Down" PreviewMouseLeftButtonUp="PicCompare_Up" ToolTip="Hold to see the original picture, let go to see yours again.">Hold to see original</Button>
-                                    <Button x:Name="PicResetButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="30" Padding="12,0" Margin="6,0,0,0" Click="PicReset_Click" ToolTip="Puts every slider back to untouched.">Reset</Button>
+                                    <Button x:Name="PicResetButton" Grid.Column="1" Style="{StaticResource SoftButton}" Height="30" Padding="12,0" Margin="6,0,0,0" Click="PicReset_Click" ToolTip="Puts every slider and LUT back to untouched.">Reset</Button>
                                 </Grid>
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="WatchLutNameText" Text="No .cube LUT loaded" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <Button x:Name="WatchLutPickBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="8,0" Margin="6,0,0,0" FontSize="10.5" Content="Load .cube…" Click="PickCubeLut_Click" ToolTip="Load any cinema .cube 3D LUT — plays live on GPU (0 MB extra VRAM) and carries into exports." />
+                                            <Button x:Name="WatchLutClearBtn" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource SoftButton}" Height="24" Padding="6,0" Margin="4,0,0,0" FontSize="10.5" Content="✕" Click="ClearCubeLut_Click" ToolTip="Clear active 3D LUT." />
+                                        </Grid>
+                                        <StackPanel x:Name="PicLutStrengthRow" Visibility="Collapsed" Margin="0,6,0,0">
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="LUT Intensity" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
+                                                <TextBlock x:Name="PicLutStrengthValueText" Grid.Column="1" Text="100%" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                            </Grid>
+                                            <Slider x:Name="PicLutStrengthSlider" Minimum="0" Maximum="100" Value="100" Style="{StaticResource StudioSlider}" ValueChanged="PicLutStrengthSlider_Changed" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <TextBlock Text="LIGHT &amp; COLOR" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,10" />
@@ -1999,12 +2065,23 @@
                                             <TextBlock Text="LIVE UPSCALER" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
                                             
                                         </StackPanel>
-                                        <UniformGrid Rows="1" Columns="3" Margin="0,0,0,6">
-                                            <Button x:Name="LiveUpscaleOffBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Tag="off" Content="Off" Foreground="#EDBF58" Click="LiveUpscaler_Click" />
-                                            <Button x:Name="LiveUpscaleCrispBtn" Style="{StaticResource SoftButton}" Height="28" Margin="2,0,2,0" Tag="crisp" Content="Crisp Live" Click="LiveUpscaler_Click" ToolTip="Sharpens soft edges and fine detail live while playing — works on any graphics card with 0 extra GPU memory." />
-                                            <Button x:Name="LiveUpscaleArtCnnBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
+                                        <UniformGrid Rows="1" Columns="4" Margin="0,0,0,6">
+                                            <Button x:Name="LiveUpscaleOffBtn" Style="{StaticResource SoftButton}" Height="28" Padding="2,0" FontSize="11" Margin="0,0,2,0" Tag="off" Content="Off" Foreground="#EDBF58" Click="LiveUpscaler_Click" />
+                                            <Button x:Name="LiveUpscaleCrispBtn" Style="{StaticResource SoftButton}" Height="28" Padding="2,0" FontSize="11" Margin="2,0,2,0" Tag="crisp" Content="Crisp" Click="LiveUpscaler_Click" ToolTip="Sharpens soft edges and fine detail live while playing — works on any graphics card with 0 extra GPU memory." />
+                                            <Button x:Name="LiveUpscaleCinemaBtn" Style="{StaticResource SoftButton}" Height="28" Padding="2,0" FontSize="11" Margin="2,0,2,0" Tag="cinema" Content="Cinema" Click="LiveUpscaler_Click" ToolTip="Live-action KrigBilateral + SSimSuperRes shaders for cleaner chroma and crisp film/live-action upscaling (0 MB AI VRAM)." />
+                                            <Button x:Name="LiveUpscaleArtCnnBtn" Style="{StaticResource SoftButton}" Height="28" Padding="2,0" FontSize="11" Margin="2,0,0,0" Tag="artcnn" Content="ArtCNN" Click="LiveUpscaler_Click" />
                                         </UniformGrid>
-                                        <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,4" Click="PicRtx_Click" ToolTip="Uses your NVIDIA graphics card to sharpen blurry or low-res video live as it plays — no waiting and no new file saved.">RTX sharper picture: off</Button>
+                                        <Button x:Name="PicRtxButton" Style="{StaticResource SoftButton}" HorizontalAlignment="Stretch" Height="30" Margin="0,2,0,6" Click="PicRtx_Click" ToolTip="Uses your NVIDIA graphics card to sharpen blurry or low-res video live as it plays — no waiting and no new file saved.">RTX sharper picture: off</Button>
+                                        <Grid Margin="0,2,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Live Deinterlace (fix DVD/TV comb lines)" Foreground="{StaticResource TextBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <CheckBox x:Name="WatchLiveDeinterlaceToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchLiveDeinterlaceToggle_Click" ToolTip="Turns on live bwdif deinterlacing to remove horizontal comb lines on interlaced TV/DVD rips." />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="RTX Video HDR (HDR display only)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <CheckBox x:Name="WatchRtxHdrToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchRtxHdrToggle_Click" ToolTip="Opt-in NVIDIA RTX Video HDR tone expansion for SDR clips on Windows HDR displays (auto-off in Split-Wipe)." />
+                                        </Grid>
                                         <TextBlock x:Name="PicRtxStatus" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="10" Text="Needs Super Resolution switched on in the NVIDIA app." />
                                     </StackPanel>
                                 </Border>
@@ -2038,6 +2115,15 @@
                                     </StackPanel>
                                 </Border>
                                 <StackPanel x:Name="AudioLivePanel" Visibility="Visible">
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="AudioPresetCombo" Height="28" FontSize="11" SelectionChanged="AudioPresetCombo_SelectionChanged" ToolTip="Pick a built-in or saved Audio preset." />
+                                    <Button x:Name="AudioPresetSaveBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="8,0" Margin="4,0,0,0" FontSize="11" Content="Save" Click="SaveAudioPreset_Click" ToolTip="Save current audio settings as a reusable preset." />
+                                    <Button x:Name="AudioPresetDeleteBtn" Grid.Column="2" Style="{StaticResource SoftButton}" Height="28" Padding="7,0" Margin="4,0,0,0" FontSize="11" Content="✕" Click="DeleteAudioPreset_Click" ToolTip="Delete selected custom Audio preset." />
+                                </Grid>
+                                <Border Background="#12161D" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,0,10">
+                                    <TextBlock x:Name="WatchAudioChainBadgeText" Text="Audio chain: Original" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" />
+                                </Border>
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                                     <StackPanel>
                                         <Grid Margin="0,0,0,10">
@@ -2226,15 +2312,22 @@
                                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
-                                                <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit v2, Unison, or Bandit+ DnR to strip BOTH music and singing. BS-RoFormer strips instruments only and leaves singing in.">
+                                                <ComboBox x:Name="WatchStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="WatchStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit v2, Unison, or Meta Stem-Fission to separate music/singing from speech.">
                                                     <ComboBoxItem Content="Dialogue Only · Best No Singing (Bandit v2 48k)" Tag="bandit_v2" IsSelected="True" />
                                                     <ComboBoxItem Content="Unison · No Singing + Beat Scrub (Bandit v2 + BS)" Tag="bandit_roformer_unison" />
+                                                    <ComboBoxItem Content="Meta Stem-Fission Fast (4 GB · MIT)" Tag="stem_fission_small" />
+                                                    <ComboBoxItem Content="Meta Stem-Fission Studio (7 GB · MIT)" Tag="stem_fission_large" />
                                                     <ComboBoxItem Content="Classic No Singing (Bandit+ DnR)" Tag="bandit_dnr" />
                                                     <ComboBoxItem Content="Instruments Only · Keeps Singing (BS-RoFormer)" Tag="bs_roformer" />
                                                     <ComboBoxItem Content="Warm Vocals · Keeps Singing (Mel-Band)" Tag="mel_band_roformer" />
                                                     <ComboBoxItem Content="Studio 4-Track · Keeps Singing (SubRoformer)" Tag="sub_roformer" />
                                                     <ComboBoxItem Content="Fast · Keeps Singing (SC-Former)" Tag="sc_former" />
                                                 </ComboBox>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Fix clipped/distorted peaks (De-Clip · 0% GPU)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                    <CheckBox x:Name="WatchDeClipToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchDeClipToggle_Click" ToolTip="Runs FFmpeg adeclip before rescue/export to repair blown-out phone/concert audio peaks." />
+                                                </Grid>
                                             </StackPanel>
                                         </Expander>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
@@ -2323,6 +2416,15 @@
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhVoicesButton" Tag="voices" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Fast cleanup that removes steady hiss, fan noise, and traffic while keeping real voices natural — never invents fake words.">Save noise-free copy</Button></Grid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhLavaSrButton" Tag="lavasr" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Makes muffled, distant, or phone-recorded voices sound crisp and clear in a saved copy — without inventing gibberish."><TextBlock Text="Rescue Muffled Voice (48 kHz)" TextTrimming="CharacterEllipsis" /></Button></Grid>
                                         <Grid Margin="0,0,0,6"><Button x:Name="EnhMossFormerButton" Tag="mossformer" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="Enh_Click" ToolTip="Heavy-duty cleanup for hollow room echo, bathroom reverb, or noisy old recordings — keeps real speech intact."><TextBlock Text="Archival De-Reverb (MossFormer2)" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                        <Border Background="#12161D" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,0,0,6">
+                                            <StackPanel>
+                                                <TextBlock Text="META STUDIO DE-REVERB (MIT · 0 MB IDLE)" Foreground="#5EA8DC" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                <UniformGrid Rows="1" Columns="2">
+                                                    <Button x:Name="WatchMetaDeReverbLiveBtn" Style="{StaticResource SoftButton}" BorderBrush="#3B6E94" Height="28" Margin="0,0,3,0" Content="Apply Live" Click="MetaStudioDeReverbLive_Click" ToolTip="Strips room echo with Meta dereverb-v1-Large live inside this video and feeds cleaned speech to Subtitles." />
+                                                    <Button x:Name="WatchMetaDeReverbCopyBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" Content="Save Copy" Click="MetaStudioDeReverbCopy_Click" ToolTip="Saves an echo-free copy using your Whole / Marked / 10s range above." />
+                                                </UniformGrid>
+                                            </StackPanel>
+                                        </Border>
                                         <Expander Header="Advanced · Studio Voice Polish (Resemble AI)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,2,0,4">
                                             <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,6,0,0">
                                                 <StackPanel>
@@ -2392,7 +2494,7 @@
                                             <Button x:Name="PicLen30" Tag="30" Click="PicLen_Click">30s</Button>
                                             <Button x:Name="PicLen60" Tag="60" Click="PicLen_Click">60s</Button>
                                         </UniformGrid>
-                                        <CheckBox x:Name="WatchCloudGpuToggle" Visibility="Collapsed" Content="Use Cloud GPU (Colab) for heavy video" Margin="0,0,0,8" Foreground="{StaticResource TextBrush}" FontSize="11" AutomationProperties.Name="Use Cloud GPU for heavy video jobs" Click="WatchCloudGpuToggle_Click" ToolTip="Configure Colab Cloud GPU inside Settings." />
+                                        <CheckBox x:Name="WatchCloudGpuToggle" Visibility="Visible" Content="Run heavy jobs on Cloud GPU (Google Colab)" Margin="0,0,0,8" Foreground="#8EC5ED" FontSize="11" AutomationProperties.Name="Use Cloud GPU for heavy video jobs" Click="WatchCloudGpuToggle_Click" ToolTip="OFF runs locally on your PC GPU. ON offloads heavy video jobs to your Google Colab worker without blocking local playback/subtitles." />
                                         <ProgressBar x:Name="EnhProgress" Height="3" Minimum="0" Maximum="100" Margin="0,0,0,6" IsIndeterminate="True" BorderThickness="0" Background="#21252C" Foreground="#5EA8DC" Visibility="Collapsed" />
                                         <TextBlock x:Name="EnhStatus" Margin="0,0,0,6" TextWrapping="Wrap" Foreground="{StaticResource DimTextBrush}" FontSize="11" Text="">
                                             <TextBlock.Style>
@@ -2489,6 +2591,13 @@
                                                     <TextBlock Text="Removes background hiss and hum (DeepFilterNet3)" FontSize="10.5" Foreground="#9CA3AF" TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
                                             </CheckBox>
+                                            <Expander Header="More video cleanup fixes (0% AI VRAM)" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,2,0,6">
+                                                <StackPanel Margin="0,6,0,2">
+                                                    <CheckBox x:Name="EnhDeflickerCheck" Foreground="{StaticResource TextBrush}" FontSize="11" Margin="0,0,0,4" Content="Deflicker (fix fluorescent / timelapse flicker)" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Smooths brightness pulsing from LED/fluorescent lights or timelapses via FFmpeg deflicker." />
+                                                    <CheckBox x:Name="EnhDeinterlaceCheck" Foreground="{StaticResource TextBrush}" FontSize="11" Margin="0,0,0,4" Content="Deinterlace DVD / TV footage (bwdif)" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Removes horizontal comb lines from interlaced TV/DVD video." />
+                                                    <CheckBox x:Name="EnhIvtcCheck" Foreground="{StaticResource TextBrush}" FontSize="11" Content="Inverse Telecine 29.97 → 23.976 fps (IVTC)" Checked="EnhStackCheck_Changed" Unchecked="EnhStackCheck_Changed" ToolTip="Restores progressive 24p cinema cadence from 3:2 pulldown DVDs (fieldmatch + decimate)." />
+                                                </StackPanel>
+                                            </Expander>
                                             <CheckBox x:Name="EnhIncludeLookCheck" Visibility="Collapsed" IsChecked="True" Margin="2,4,0,8" Foreground="#E6BC6A" FontSize="11" Content="Include my Look color fixes" ToolTip="Automatically bakes your active Look sliders (color cast, shadows, warmth, tint, brightness) into this saved copy." />
                                             <Button x:Name="EnhPreviewFrameBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" IsEnabled="False" Click="EnhPreviewFrame_Click" Margin="0,2,0,6" ToolTip="Tests your checked fast fixes on this single frame in ~1–2 seconds with a Before/After slider before waiting on the full clip.">
                                                 <TextBlock Text="Preview 1 Frame (~1s)" TextTrimming="CharacterEllipsis" />
@@ -2497,7 +2606,35 @@
                                                 <TextBlock x:Name="EnhRunStackButtonText" Text="Pick 1 or more fixes above" TextTrimming="CharacterEllipsis" />
                                             </Button>
                                             <Border Height="1" Background="#262B33" Margin="0,0,0,8" />
-                                            <Grid Margin="0,0,0,4"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix freezes, broken audio, wrong playback speed, or unplayable MP4/MOV files."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Grid Margin="0,0,0,8"><Button x:Name="WatchRepairVideoButton" Style="{StaticResource ToolRow}" Height="36" HorizontalAlignment="Stretch" Click="OpenVideoRepair_Click" ToolTip="Fix freezes, broken audio, wrong playback speed, or unplayable MP4/MOV files."><TextBlock Text="Repair Corrupted Video…" TextTrimming="CharacterEllipsis" /></Button></Grid>
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,8" Margin="0,0,0,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="HEAVY CLOUD VIDEO MODELS (COLAB 24–48 GB)" Foreground="#8EC5ED" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <ComboBox x:Name="EnhCloudHeavyModelCombo" Height="28" FontSize="11" Margin="0,0,6,0" SelectedIndex="0" ToolTip="24–48 GB diffusion video rescuers that run on your Google Colab GPU without blocking your local RTX card.">
+                                                            <ComboBoxItem Content="SeedVR2 7B · Detail Rescue" Tag="seedvr2_7b" IsSelected="True" />
+                                                            <ComboBoxItem Content="STAR · Heavy Diffusion" Tag="star" />
+                                                            <ComboBoxItem Content="FlashVSR · Fast Diffusion" Tag="flashvsr" />
+                                                        </ComboBox>
+                                                        <Button x:Name="EnhCloudHeavyRunBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="Send to Colab" Click="EnhCloudHeavyVideo_Click" ToolTip="Uploads your selected range to Google Drive inbox and runs the chosen 24–48 GB video model on Colab in parallel with local playback." />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="9,8">
+                                                <StackPanel>
+                                                    <TextBlock Text="SHRINK VIDEO BY QUALITY (VMAF + 10-BIT AV1)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                        <ComboBox x:Name="VmafTargetCombo" Height="28" FontSize="11" Margin="0,0,6,0" SelectedIndex="1" ToolTip="Binary-searches the smallest 10-bit AV1 file that still scores above your chosen visual quality (VMAF).">
+                                                            <ComboBoxItem Content="VMAF 95 · Transparent" Tag="95" />
+                                                            <ComboBoxItem Content="VMAF 92 · Balanced" Tag="92" IsSelected="True" />
+                                                            <ComboBoxItem Content="VMAF 88 · Smallest" Tag="88" />
+                                                        </ComboBox>
+                                                        <Button x:Name="VmafShrinkRunBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="Shrink Copy" Click="VmafShrinkRun_Click" ToolTip="Measures VMAF on sample windows and encodes the smallest 10-bit AV1 copy that keeps that exact visual quality." />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
                                         </StackPanel>
                                         <StackPanel x:Name="EnhFxPanel" Visibility="Collapsed">
                                             <Grid Margin="0,0,0,8"><Button x:Name="EnhProPainterButton" Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Click="EnhProPainter_Click" ToolTip="Paint over a logo, watermark, or moving person/object to erase it cleanly across the clip (SAM 2.1 + ProPainter)."><TextBlock Text="Erase Moving Object" TextTrimming="CharacterEllipsis" /></Button></Grid>
@@ -2704,17 +2841,10 @@
 
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                                     <StackPanel>
-                                        <TextBlock Text="SUBTITLE &amp; AUDIO TIMING" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
-                                        <UniformGrid Rows="1" Margin="0,0,0,6">
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="0,0,3,0" Click="MoreSubEarlier_Click" Content="Subs -0.1s" />
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="3,0,3,0" Click="MoreSubLater_Click" Content="Subs +0.1s" />
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="3,0,3,0" Click="MoreSubSmaller_Click" Content="A-" />
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="3,0,0,0" Click="MoreSubBigger_Click" Content="A+" />
-                                        </UniformGrid>
-                                        <UniformGrid Rows="1">
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="0,0,3,0" Click="MoreAudioEarlier_Click" Content="Audio -0.1s" />
-                                            <Button Style="{StaticResource SoftButton}" Height="26" Margin="3,0,0,0" Click="MoreAudioLater_Click" Content="Audio +0.1s" />
-                                        </UniformGrid>
+                                        <TextBlock Text="CAPTURE &amp; COMPARE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" Margin="0,0,0,8" />
+                                        <Button x:Name="FrameCopyClipboardBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" Margin="0,0,0,6" Content="Copy Frame to Clipboard (Ctrl+C)" Click="CopyFrameButton_Click" ToolTip="Copies the current frame right to your clipboard so you can paste it anywhere." />
+                                        <Button x:Name="FrameSendToPicturesBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" Margin="0,0,0,6" Content="Send Frame to Pictures Mode" Click="SendCurrentFrameToPictures_Click" ToolTip="Captures this frame as a full-res PNG and opens it in Pictures Mode for crop, erase, upscale, or Kandinsky rescue." />
+                                        <Button x:Name="FrameCompareVideoBtn" Style="{StaticResource QuickActionRectButton}" Height="30" HorizontalAlignment="Stretch" Content="Compare with Another Video…" Click="CompareWithAnotherVideo_Click" ToolTip="Pick any second video file on your PC to compare side-by-side frame-accurately." />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -2731,16 +2861,53 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <Grid Grid.Row="0" Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
-                                <TextBlock x:Name="WatchTextEngineBadgeText" Text="Whisper Large-v3 · Auto-detect" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,5" Margin="0,0,6,0">
+                                    <TextBlock x:Name="WatchTextEngineBadgeText" Text="Whisper Large-v3 · Auto-detect" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </Border>
+                                <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="↻ Redo" Click="RedoSubtitles_Click" ToolTip="Re-generate subtitles using the active engine and language." />
+                            </Grid>
+                            <Border x:Name="WatchSubsCleanedBadge" Visibility="Collapsed" Background="#121A22" BorderBrush="#2A3E52" BorderThickness="1" CornerRadius="5" Padding="7,3" Margin="0,6,0,0">
+                                <TextBlock Text="Using cleaned voice audio for subtitles &amp; sync" Foreground="#8EC5ED" FontSize="10" FontWeight="SemiBold" />
                             </Border>
-                            <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="28" Padding="10,0" Content="↻ Redo" Click="RedoSubtitles_Click" ToolTip="Re-generate subtitles using the active engine and language." />
-                        </Grid>
+                            <Expander Header="Sync, Dual Subs &amp; Styling" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,6,0,0">
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="7" Padding="10" Margin="0,5,0,0">
+                                    <StackPanel>
+                                        <Button x:Name="WatchAlassAutoSyncBtn" Style="{StaticResource QuickActionRectButton}" Height="28" HorizontalAlignment="Stretch" Margin="0,0,0,8" Content="Auto-Sync Subtitles (alass)" Click="AlassAutoSyncSubs_Click" ToolTip="Automatically aligns drifted or cut subtitles (sidecar or embedded MKV/MP4) to the actual speech and saves a clean .synced.srt copy." />
+                                        <TextBlock Text="Second subtitle track (top of screen)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="WatchDualSubCombo" Height="26" FontSize="11" Margin="0,0,0,8" SelectionChanged="WatchDualSubCombo_SelectionChanged" ToolTip="Show a second language subtitle at the top of the video at the same time (dual subtitles)." />
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="SubDelayReadoutText" Text="Subs +0.0s" Foreground="{StaticResource PrimaryBrush}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                            <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="7,0" Margin="4,0,0,0" FontSize="10.5" Content="-0.1s" Click="MoreSubEarlier_Click" />
+                                            <Button Grid.Column="2" Style="{StaticResource SoftButton}" Height="24" Padding="7,0" Margin="3,0,0,0" FontSize="10.5" Content="+0.1s" Click="MoreSubLater_Click" />
+                                            <Button x:Name="ResetSubDelayBtn" Grid.Column="3" Style="{StaticResource SoftButton}" Height="24" Padding="6,0" Margin="3,0,0,0" FontSize="10.5" Content="0s" Click="ResetSubDelay_Click" ToolTip="Reset subtitle timing to 0.0s" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="AudioDelayReadoutText" Text="Audio +0.0s" Foreground="#5EA8DC" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" Typography.NumeralAlignment="Tabular" />
+                                            <Button Grid.Column="1" Style="{StaticResource SoftButton}" Height="24" Padding="7,0" Margin="4,0,0,0" FontSize="10.5" Content="-0.1s" Click="MoreAudioEarlier_Click" />
+                                            <Button Grid.Column="2" Style="{StaticResource SoftButton}" Height="24" Padding="7,0" Margin="3,0,0,0" FontSize="10.5" Content="+0.1s" Click="MoreAudioLater_Click" />
+                                            <Button x:Name="ResetAudioDelayBtn" Grid.Column="3" Style="{StaticResource SoftButton}" Height="24" Padding="6,0" Margin="3,0,0,0" FontSize="10.5" Content="0s" Click="ResetAudioDelay_Click" ToolTip="Reset audio timing to 0.0s" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Size" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                            <Slider x:Name="SubStyleSizeSlider" Grid.Column="1" Minimum="28" Maximum="72" Value="44" Style="{StaticResource StudioSlider}" ValueChanged="SubStyle_Changed" />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,4"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Pos" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                            <Slider x:Name="SubStylePosSlider" Grid.Column="1" Minimum="60" Maximum="100" Value="96" Style="{StaticResource StudioSlider}" ValueChanged="SubStyle_Changed" />
+                                        </Grid>
+                                        <CheckBox x:Name="SubStyleBoxToggle" Content="Dark subtitle background box" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Click="SubStyle_Changed" />
+                                    </StackPanel>
+                                </Border>
+                            </Expander>
+                        </StackPanel>
 
                         <UniformGrid Grid.Row="1" Rows="1" Columns="3" Margin="0,0,0,8">
                             <Button x:Name="WatchTextModeOriginalBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" Content="Original" Click="SoundTranscriptOriginal_Click" />
@@ -2894,10 +3061,11 @@
                             <StackPanel x:Name="PictureRestoreTabContent" Visibility="Visible">
                                 <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
                                     <TextBlock Text="RESTORE &amp; UPSCALE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which photo tool to pick:&#x0a;• Fix Blurry Faces: Best for soft portraits and group shots — keeps the real person's face natural.&#x0a;• Balanced 2×: Crisp everyday photo sharpening and enlarging.&#x0a;• Fast 4×: Very fast 4× enlargement (also keeps see-through backgrounds).&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, ruined, or badly blurred photos (~20–30s on your graphics card).&#x0a;Tip: Use the Strength slider at the bottom afterward to blend back toward the original photo.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Which photo tool to pick:&#x0a;• Fix Blurry Faces: Best for soft portraits and group shots — keeps the real person's face natural.&#x0a;• Balanced 2×: Crisp everyday photo sharpening and enlarging.&#x0a;• Fast 4×: Very fast 4× enlargement (also keeps see-through backgrounds).&#x0a;• Heavy AI Rescue (Kandinsky 2.0): Best for tiny, ruined, or badly blurred photos (runs local or on Colab Cloud GPU).&#x0a;Tip: Use the Strength slider at the bottom afterward to blend back toward the original photo.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
+                                <CheckBox x:Name="PictureCloudGpuToggle" Content="Run heavy photo rescues on Cloud GPU (Colab)" Foreground="#8EC5ED" FontSize="11" Margin="2,0,0,8" Click="PictureCloudGpuToggle_Click" ToolTip="OFF runs locally. ON sends Kandinsky 2×/4× and FaithDiff SDXL to your Google Colab GPU without tying up your local PC." />
                                 <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,8" HorizontalAlignment="Stretch" Tag="faces" Click="PictureAiTool_Click" ToolTip="Sharpens blurry faces in portraits and group photos right on your PC while keeping the person looking like themselves (PMRF).">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE77B;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Blurry Faces" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
@@ -2937,7 +3105,8 @@
                                         </Grid>
                                         <Slider x:Name="PictureKandinskyCreativitySlider" Minimum="0" Maximum="8" Value="2" IsSnapToTickEnabled="True" TickFrequency="1" Style="{StaticResource StudioSlider}" ValueChanged="PictureKandinskyCreativity_Changed" Margin="0,2,0,4" />
                                         <TextBlock x:Name="PictureKandinskyCreativityHintText" Text="Safe on real faces — sticks closely to original pixels." TextWrapping="Wrap" FontSize="10.5" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,0,10" />
-                                        <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds lost photo detail right on your PC with Kandinsky 2.0 (~20–30s). Original is never changed." />
+                                        <Button x:Name="PictureKandinskyRunBtn" Style="{StaticResource PrimaryButton}" Height="34" Content="Run Heavy AI Rescue" Tag="kandinsky" Click="PictureAiTool_Click" ToolTip="Rebuilds lost photo detail locally or on Colab Cloud GPU. Original is never changed." />
+                                        <Button x:Name="PictureFaithDiffCloudBtn" Style="{StaticResource SoftButton}" Height="30" Margin="0,6,0,0" Content="FaithDiff SDXL Rescue (Cloud Colab)" Click="PictureFaithDiffCloud_Click" ToolTip="Heavy SDXL photo restoration routed to your Google Colab GPU (0 MB local VRAM)." />
                                     </StackPanel>
                                 </Border>
                                 <!-- EDIT PHOTO BY PROMPT (Local AI · OmniGen-v1) -->
@@ -2969,9 +3138,25 @@
                                 <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Tag="clean" Click="PictureAiTool_Click" ToolTip="Cleans up grainy or noisy low-light photos right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Clean Grain &amp; Noise" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens shaky-hand or moving-subject blur right on your PC.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,10" HorizontalAlignment="Stretch" Tag="deblur" Click="PictureAiTool_Click" ToolTip="Sharpens shaky-hand or moving-subject blur right on your PC.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE945;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Fix Motion Blur" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="10">
+                                    <StackPanel>
+                                        <TextBlock Text="BATCH FOLDER QUEUE (MULTI-SELECT)" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <ComboBox x:Name="PictureBatchRecipeCombo" Height="28" FontSize="11" Margin="0,0,0,6" SelectedIndex="0" ToolTip="Ctrl+click multiple photos in the filmstrip (or click Run to pick files) and apply one recipe across all of them.">
+                                            <ComboBoxItem Content="Strip Privacy Info (EXIF)" Tag="strip_exif" IsSelected="True" />
+                                            <ComboBoxItem Content="Auto-Straighten Horizons (CPU)" Tag="straighten" />
+                                            <ComboBoxItem Content="Fix Blurry Faces (PMRF)" Tag="faces" />
+                                            <ComboBoxItem Content="Upscale &amp; Sharpen" Tag="upscale" />
+                                            <ComboBoxItem Content="Clean Grain &amp; Noise" Tag="clean" />
+                                            <ComboBoxItem Content="Fix Motion Blur" Tag="deblur" />
+                                            <ComboBoxItem Content="Remove Background" Tag="cutout" />
+                                            <ComboBoxItem Content="Colorize Photos" Tag="colour" />
+                                        </ComboBox>
+                                        <Button x:Name="PictureBatchRunBtn" Style="{StaticResource SoftButton}" Height="30" HorizontalAlignment="Stretch" Content="Run Batch Queue" Click="PictureBatchQueue_Click" ToolTip="Runs the selected recipe across all selected filmstrip photos (or lets you pick a batch of files)." />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
 
                             <!-- TAB 2: EDIT & COLOR -->
@@ -2994,9 +3179,41 @@
                                 <Button x:Name="PictureCopyTextBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="PictureCopyText_Click" ToolTip="Reads any visible words in this photo right on your PC and copies them to your clipboard.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Copy Text (OCR)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,14" HorizontalAlignment="Stretch" Click="PictureStripExif_Click" ToolTip="Saves a clean copy with hidden GPS location, phone model, and camera details wiped out. Quality stays identical.">
+                                <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,10" HorizontalAlignment="Stretch" Click="PictureStripExif_Click" ToolTip="Saves a clean copy with hidden GPS location, phone model, and camera details wiped out. Quality stays identical.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE72E;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Strip Privacy Info (EXIF)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
+
+                                <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                                    <StackPanel>
+                                        <TextBlock Text="CROP, STRAIGHTEN, HDR FUSION &amp; DEDUPE" Foreground="{StaticResource MutedTextBrush}" FontSize="9.5" FontWeight="Bold" Margin="0,0,0,6" />
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <ComboBox x:Name="PictureCropRatioCombo" Height="26" FontSize="11" Margin="0,0,6,0" SelectedIndex="0">
+                                                <ComboBoxItem Content="16:9 Widescreen" Tag="16:9" IsSelected="True" />
+                                                <ComboBoxItem Content="4:5 Portrait" Tag="4:5" />
+                                                <ComboBoxItem Content="1:1 Square" Tag="1:1" />
+                                                <ComboBoxItem Content="3:2 Classic" Tag="3:2" />
+                                                <ComboBoxItem Content="Original Aspect" Tag="free" />
+                                            </ComboBox>
+                                            <Button x:Name="PictureApplyCropBtn" Grid.Column="1" Style="{StaticResource SoftButton}" Height="26" Padding="10,0" FontSize="11" Content="Crop Copy" Click="PictureApplyCrop_Click" ToolTip="Saves a cropped copy preserving EXIF &amp; color profile." />
+                                        </Grid>
+                                        <Grid Margin="0,0,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Crop Zoom Margin" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                            <TextBlock Text="0–45%" Foreground="{StaticResource DimTextBrush}" FontSize="10" />
+                                        </Grid>
+                                        <Slider x:Name="PictureCropZoomSlider" Minimum="0" Maximum="45" Value="0" Style="{StaticResource StudioSlider}" Margin="0,0,0,6" />
+                                        <Grid Margin="0,0,0,2"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                            <TextBlock Text="Straighten Angle (0° = Auto Horizon)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                            <TextBlock x:Name="PictureStraightenValueText" Grid.Column="1" Text="0.0°" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                        </Grid>
+                                        <Slider x:Name="PictureStraightenSlider" Minimum="-15" Maximum="15" Value="0" TickFrequency="0.5" Style="{StaticResource StudioSlider}" ValueChanged="PictureStraightenSlider_Changed" Margin="0,0,0,6" />
+                                        <Button x:Name="PictureAutoStraightenBtn" Style="{StaticResource SoftButton}" Height="28" HorizontalAlignment="Stretch" Margin="0,0,0,6" Content="Auto-Straighten Horizon (Hough · 0% GPU)" Click="PictureAutoStraighten_Click" ToolTip="Detects tilted horizon lines automatically (or uses your angle slider above) and saves a clean straightened copy." />
+                                        <UniformGrid Rows="1" Columns="2">
+                                            <Button x:Name="PictureExposureFusionBtn" Style="{StaticResource SoftButton}" Height="28" Margin="0,0,3,0" FontSize="11" Content="HDR Fuse (2+)" Click="PictureExposureFusion_Click" ToolTip="Merges 2+ bracketed exposures (Ctrl+click in filmstrip or pick files) via OpenCV Mertens Exposure Fusion." />
+                                            <Button x:Name="PictureFindDuplicatesBtn" Style="{StaticResource SoftButton}" Height="28" Margin="3,0,0,0" FontSize="11" Content="Find Duplicates" Click="PictureFindDuplicates_Click" ToolTip="Scans the current photo folder for visual duplicate / burst shots (view-only, never deletes files)." />
+                                        </UniformGrid>
+                                    </StackPanel>
+                                </Border>
 
                                 <Border Background="#181B20" BorderBrush="#262B33" BorderThickness="1" CornerRadius="8" Padding="12">
                                     <StackPanel>
@@ -3225,15 +3442,23 @@
                                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     </Border>
                                                 </StackPanel>
-                                                <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit v2, Unison, or Bandit+ DnR to strip BOTH music and singing. BS-RoFormer strips instruments only and leaves singing in.">
+                                                <ComboBox x:Name="SoundStemEngineCombo" HorizontalAlignment="Stretch" SelectionChanged="SoundStemEngineCombo_SelectionChanged" ToolTip="Pick Bandit v2, Unison, or Meta Stem-Fission to strip music/singing from speech.">
                                                     <ComboBoxItem Content="Dialogue Only · Best No Singing (Bandit v2 48k)" Tag="bandit_v2" IsSelected="True" />
                                                     <ComboBoxItem Content="Unison · No Singing + Beat Scrub (Bandit v2 + BS)" Tag="bandit_roformer_unison" />
+                                                    <ComboBoxItem Content="Meta Stem-Fission Fast (4 GB · MIT)" Tag="stem_fission_small" />
+                                                    <ComboBoxItem Content="Meta Stem-Fission Studio (7 GB · MIT)" Tag="stem_fission_large" />
                                                     <ComboBoxItem Content="Classic No Singing (Bandit+ DnR)" Tag="bandit_dnr" />
                                                     <ComboBoxItem Content="Instruments Only · Keeps Singing (BS-RoFormer)" Tag="bs_roformer" />
                                                     <ComboBoxItem Content="Warm Vocals · Keeps Singing (Mel-Band)" Tag="mel_band_roformer" />
                                                     <ComboBoxItem Content="Studio 4-Track · Keeps Singing (SubRoformer)" Tag="sub_roformer" />
                                                     <ComboBoxItem Content="Fast · Keeps Singing (SC-Former)" Tag="sc_former" />
                                                 </ComboBox>
+                                                <Grid Margin="0,8,0,0">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Fix clipped peaks (De-Clip · 0% GPU)" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" />
+                                                    <CheckBox x:Name="SoundDeClipToggle" Grid.Column="1" Style="{StaticResource AiToggleSwitch}" Click="WatchDeClipToggle_Click" />
+                                                </Grid>
+                                                <TextBlock x:Name="SoundAudioChainBadgeText" Text="Audio chain: Original" Foreground="#8EC5ED" FontSize="10.5" TextWrapping="Wrap" Margin="0,6,0,0" />
                                             </StackPanel>
                                         </Expander>
                                         <Button Style="{StaticResource SoftButton}" Height="30" Content="Audio &amp; Subtitle Tracks…" Click="TracksButton_Click" ToolTip="Choose embedded audio or subtitle tracks." />
@@ -3322,8 +3547,30 @@
                                 <Button Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="ClipButton_Click" ToolTip="Open the Trim Bar to mark a start and end and save a new audio clip.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C6;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Trim &amp; Save Audio Copy" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
-                                <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Saves a tighter copy with long silent pauses (over 0.6 seconds) cut out, leaving your original untouched.">
+                                <Button x:Name="SoundTrimSilenceBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="RemoveDeadAir_Click" ToolTip="Saves a tighter copy with long silent pauses cut out using your threshold sliders below, leaving your original untouched.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE762;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Remove Dead Air (Export)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Expander Header="Live Silence Threshold Preview" Foreground="{StaticResource MutedTextBrush}" FontSize="11" IsExpanded="False" Margin="0,0,0,8">
+                                    <Border Background="#121418" BorderBrush="#262B33" BorderThickness="1" CornerRadius="6" Padding="8,7" Margin="0,4,0,0">
+                                        <StackPanel>
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Silence level" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                                <TextBlock x:Name="SoundSilenceDbValueText" Grid.Column="1" Text="-35 dB" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                            </Grid>
+                                            <Slider x:Name="SoundSilenceDbSlider" Minimum="-40" Maximum="-20" Value="-35" Style="{StaticResource StudioSlider}" ValueChanged="SilenceThresholdSlider_Changed" Margin="0,2,0,6" ToolTip="Louder threshold (-20 dB) cuts more pauses; quieter (-40 dB) only cuts true silence. Highlights preview live on the waveform." />
+                                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                <TextBlock Text="Min gap length" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" />
+                                                <TextBlock x:Name="SoundSilenceMinValueText" Grid.Column="1" Text="0.6s" Foreground="{StaticResource PrimaryBrush}" FontSize="10.5" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
+                                            </Grid>
+                                            <Slider x:Name="SoundSilenceMinSlider" Minimum="0.3" Maximum="2.0" Value="0.6" TickFrequency="0.1" IsSnapToTickEnabled="True" Style="{StaticResource StudioSlider}" ValueChanged="SilenceThresholdSlider_Changed" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </Border>
+                                </Expander>
+                                <Button x:Name="SoundAlassAutoSyncBtn" Style="{StaticResource ToolRow}" Height="36" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="AlassAutoSyncSubs_Click" ToolTip="Auto-syncs an existing subtitle track to this recording's speech using alass (.synced.srt).">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8AB;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource PrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Auto-Sync Subtitles (alass)" VerticalAlignment="Center" /></StackPanel>
+                                </Button>
+                                <Button x:Name="SoundMetaDeReverbBtn" Style="{StaticResource ToolRow}" Height="36" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="MetaStudioDeReverbCopy_Click" ToolTip="Removes heavy room echo using Meta's MIT dereverb-v1-Large model and saves a clean copy.">
+                                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F5;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock Text="Meta Studio De-Reverb (MIT)" VerticalAlignment="Center" /></StackPanel>
                                 </Button>
                                 <Button x:Name="SoundLavaSrBtn" Style="{StaticResource ToolRow}" Height="38" Margin="0,0,0,6" HorizontalAlignment="Stretch" Click="SoundLavaSr_Click" ToolTip="Makes muffled, distant, or phone-recorded voices crisp in a saved copy — fast and never invents gibberish.">
                                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE767;" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{StaticResource CoolSupportBrush}" VerticalAlignment="Center" Margin="0,0,10,0" /><TextBlock x:Name="SoundLavaSrBtnText" Text="Rescue Muffled Voice (48 kHz)" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" /></StackPanel>
@@ -4368,39 +4615,59 @@
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Border Padding="24,12" Background="{StaticResource RaisedSurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
-                    <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Settings" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
-                                <Button Style="{StaticResource InfoButton}" Click="InfoButton_Click" AutomationProperties.Name="About Lowbeam settings">
-                                    <Button.ToolTip>
-                                        <ToolTip>
-                                            <StackPanel MaxWidth="290">
-                                                <TextBlock Text="About Settings" FontWeight="Bold" Foreground="{StaticResource TextBrush}" />
-                                                <TextBlock Margin="0,5,0,0" TextWrapping="Wrap" Text="Only things Lowbeam can check are shown. Windows decides which app is your default." />
-                                            </StackPanel>
-                                        </ToolTip>
-                                    </Button.ToolTip>
-                                </Button>
+                <Border Padding="24,12,24,0" Background="{StaticResource RaisedSurfaceBrush}" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="Settings" Foreground="{StaticResource TextBrush}" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" />
+                                    <Button Style="{StaticResource InfoButton}" Click="InfoButton_Click" AutomationProperties.Name="About Lowbeam settings">
+                                        <Button.ToolTip>
+                                            <ToolTip>
+                                                <StackPanel MaxWidth="290">
+                                                    <TextBlock Text="About Settings" FontWeight="Bold" Foreground="{StaticResource TextBrush}" />
+                                                    <TextBlock Margin="0,5,0,0" TextWrapping="Wrap" Text="Only things Lowbeam can check are shown. Windows decides which app is your default." />
+                                                </StackPanel>
+                                            </ToolTip>
+                                        </Button.ToolTip>
+                                    </Button>
+                                </StackPanel>
+                                <TextBlock Margin="0,4,0,0" Text="How Lowbeam works on this PC" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
                             </StackPanel>
-                            <TextBlock Margin="0,5,0,0" Text="How Lowbeam works on this PC" Foreground="{StaticResource MutedTextBrush}" FontSize="11" />
-                        </StackPanel>
-                        <Button Grid.Column="1" Style="{StaticResource ToolButton}" Content="&#xE8BB;" Click="CloseSettingsButton_Click" ToolTip="Close Settings (Esc)" AutomationProperties.Name="Close Settings" />
-                    </Grid>
+                            <Button Grid.Column="1" Style="{StaticResource ToolButton}" Content="&#xE8BB;" Click="CloseSettingsButton_Click" ToolTip="Close Settings (Esc)" AutomationProperties.Name="Close Settings" />
+                        </Grid>
+                        <UniformGrid Rows="1" Columns="3" MaxWidth="460" HorizontalAlignment="Left">
+                            <RadioButton x:Name="SettingsTabGeneral" GroupName="SettingsSubTabs" IsChecked="True" Style="{StaticResource InspectorTabButton}" Padding="10,8" Content="General &amp; Files" Checked="SettingsSubTab_Changed" />
+                            <RadioButton x:Name="SettingsTabEngines" GroupName="SettingsSubTabs" Style="{StaticResource InspectorTabButton}" Padding="10,8" Content="AI Engines &amp; Keys" Checked="SettingsSubTab_Changed" />
+                            <RadioButton x:Name="SettingsTabCloud" GroupName="SettingsSubTabs" Style="{StaticResource InspectorTabButton}" Padding="10,8" Content="Cloud GPU &amp; Logs" Checked="SettingsSubTab_Changed" />
+                        </UniformGrid>
+                    </StackPanel>
                 </Border>
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="24,18">
                     <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource LowbeamScrollBar}" /></ScrollViewer.Resources>
                     <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" MinWidth="280" />
-                            <ColumnDefinition Width="18" />
-                            <ColumnDefinition Width="*" MinWidth="280" />
-                        </Grid.ColumnDefinitions>
-
+                    <StackPanel x:Name="SettingsTabGeneralPanel" Visibility="Visible">
+                        <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="PLAYBACK MEMORY &amp; CACHE" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
+                                <TextBlock Text="Auto-Resume &amp; Managed Disk Cache" Margin="0,6,0,12" Foreground="{StaticResource TextBrush}" FontSize="16" FontWeight="SemiBold" />
+                                <CheckBox x:Name="SettingsAutoResumeToggle" IsChecked="True" Content="Remember playback position, speed, Look, and LUT per file automatically" Foreground="{StaticResource TextBrush}" FontSize="12" Margin="0,0,0,12" Click="SettingsAutoResumeToggle_Click" />
+                                <TextBlock x:Name="SettingsCacheUsageText" Text="Calculating cache size…" Foreground="{StaticResource MutedTextBrush}" FontSize="11" Margin="0,0,0,8" />
+                                <WrapPanel>
+                                    <TextBlock Text="Auto-prune cap:" Foreground="{StaticResource MutedTextBrush}" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,4" />
+                                    <ComboBox x:Name="SettingsCacheCapCombo" Width="110" Height="30" Margin="0,0,10,4" SelectionChanged="SettingsCacheCapCombo_SelectionChanged">
+                                        <ComboBoxItem Content="2 GB" Tag="2" />
+                                        <ComboBoxItem Content="4 GB" Tag="4" />
+                                        <ComboBoxItem Content="8 GB" Tag="8" IsSelected="True" />
+                                        <ComboBoxItem Content="16 GB" Tag="16" />
+                                        <ComboBoxItem Content="32 GB" Tag="32" />
+                                    </ComboBox>
+                                    <Button x:Name="SettingsClearCacheBtn" Style="{StaticResource SoftButton}" Height="30" Padding="13,0" Margin="0,0,0,4" Content="Clear Temporary Cache" Click="SettingsClearCacheBtn_Click" ToolTip="Deletes temporary stems, scenes, and old job folders. Never deletes your media or saved subtitles." />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                         <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -4429,13 +4696,14 @@
                                     <Button x:Name="RegisterFileAssociationButton" Style="{StaticResource SoftButton}" Margin="0,0,8,4" Padding="13,0" Click="RegisterFileAssociationButton_Click" AutomationProperties.Name="Register Lowbeam with Windows Open with">Register</Button>
                                     <Button x:Name="RemoveFileAssociationButton" Style="{StaticResource SoftButton}" Margin="0,0,8,4" Padding="13,0" Click="RemoveFileAssociationButton_Click" AutomationProperties.Name="Remove Lowbeam Windows registration">Remove</Button>
                                     <Button x:Name="OpenWindowsDefaultsButton" Style="{StaticResource SoftButton}" Margin="0,0,8,4" Padding="13,0" Click="OpenWindowsDefaultsButton_Click" AutomationProperties.Name="Open Windows default apps settings">Make default…</Button>
-                                    <Button x:Name="OpenMpvUserConfButton" Style="{StaticResource SoftButton}" Margin="0,0,8,4" Padding="13,0" Click="OpenMpvUserConf_Click" ToolTip="Optional power-user playback settings file — opens in Notepad.">mpv-user.conf…</Button>
-                                    <Button x:Name="SettingsOpenLogsButton" Style="{StaticResource SoftButton}" Margin="0,0,0,4" Padding="13,0" Click="OpenLogsFolder_Click" ToolTip="Open rotating job, FFmpeg, mpv, and crash logs in File Explorer.">Open Logs Folder</Button>
+                                    <Button x:Name="OpenMpvUserConfButton" Style="{StaticResource SoftButton}" Margin="0,0,0,4" Padding="13,0" Click="OpenMpvUserConf_Click" ToolTip="Optional power-user playback settings file — opens in Notepad.">mpv-user.conf…</Button>
                                 </WrapPanel>
                             </Grid>
                         </Border>
+                    </StackPanel>
 
-                        <Border Grid.Column="2" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                    <StackPanel x:Name="SettingsTabEnginesPanel" Visibility="Collapsed">
+                        <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
 <StackPanel>
 <TextBlock Text="TOOLS" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
 <TextBlock Text="What is installed" Margin="0,7,0,16" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
@@ -4484,9 +4752,8 @@
 </Expander>
 </StackPanel>
 </Border>
-                    </Grid>
 
-                    <Border Margin="0,18,0,0" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                    <Border Margin="0,16,0,0" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -4548,8 +4815,10 @@
                             </StackPanel>
                         </Grid>
                     </Border>
+                    </StackPanel>
 
-                    <Border Margin="0,18,0,0" Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                    <StackPanel x:Name="SettingsTabCloudPanel" Visibility="Collapsed">
+                    <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6" Margin="0,0,0,16">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -4558,16 +4827,17 @@
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="CLOUD GPU OFFLOAD (COLAB VIA RCLONE)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" VerticalAlignment="Center" />
-                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Stays 100% on your PC unless you turn this ON. When enabled, heavy video jobs (Brighten dark scenes, Erase object, Bigger &amp; sharper, Smoother motion) can send clips to your Google Colab notebook instead of using your local graphics card.">
+                                    <Border Style="{StaticResource InfoBadge}" ToolTip="Stays 100% on your PC unless you turn this ON. Runs heavy 16–40 GB VRAM models (Kandinsky 2x/4x, FaithDiff, SeedVR2 7B, STAR, FlashVSR, DarkIR, ProPainter) on Google Colab without blocking your local graphics card.">
                                         <TextBlock Text="i" Foreground="#9CA3AF" FontSize="9" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                 </StackPanel>
-                                <TextBlock Text="Google Colab Cloud GPU (Optional Heavy Video Offload)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
+                                <TextBlock Text="Google Colab Cloud GPU (Heavy Video &amp; Photo Offload)" Margin="0,7,0,0" Foreground="{StaticResource TextBrush}" FontSize="18" FontWeight="SemiBold" />
                                 <TextBlock x:Name="SettingsCloudGpuStatusText" Margin="0,8,0,10" Text="Checking rclone remote…" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" />
-                                <CheckBox x:Name="SettingsCloudGpuEnabledToggle" Content="Enable Cloud GPU for DarkIR, ProPainter, Upscale &amp; Smoother" Margin="0,0,0,10" Foreground="{StaticResource TextBrush}" FontSize="12" AutomationProperties.Name="Enable Cloud GPU in settings" Click="SettingsCloudGpuEnabledToggle_Click" />
+                                <CheckBox x:Name="SettingsCloudGpuEnabledToggle" Content="Enable Cloud GPU offload (never blocks local RTX playback or subtitles)" Margin="0,0,0,10" Foreground="{StaticResource TextBrush}" FontSize="12" AutomationProperties.Name="Enable Cloud GPU in settings" Click="SettingsCloudGpuEnabledToggle_Click" />
                                 <TextBlock Text="Colab Worker Notebook URL (optional)" Foreground="{StaticResource MutedTextBrush}" FontSize="10" Margin="0,0,0,4" />
-                                <TextBox x:Name="SettingsCloudGpuNotebookUrlBox" MaxWidth="460" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" AutomationProperties.Name="Colab worker notebook URL" ToolTip="Optional: paste your Google Colab notebook link here so the Open Colab Worker button jumps straight to it." />
+                                <TextBox x:Name="SettingsCloudGpuNotebookUrlBox" MaxWidth="460" HorizontalAlignment="Stretch" Height="32" Padding="10,6" Background="#0F1012" Foreground="{StaticResource TextBrush}" BorderBrush="#2A303B" BorderThickness="1" VerticalContentAlignment="Center" LostFocus="SettingsCloudGpuNotebookUrlBox_LostFocus" AutomationProperties.Name="Colab worker notebook URL" ToolTip="Optional: paste your Google Colab notebook link here so Open Colab Worker jumps straight to it." />
                                 <WrapPanel Margin="0,10,0,0">
+                                    <Button x:Name="SettingsSetupRcloneBtn" Style="{StaticResource PrimaryButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Setup Google Drive (rclone)…" Click="SettingsSetupRclone_Click" ToolTip="Opens a one-time Google Drive sign-in window and creates your LowbeamCloud inbox/outbox folders." />
                                     <Button x:Name="SettingsTestCloudGpuButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Save &amp; Test rclone" Click="SettingsTestCloudGpu_Click" AutomationProperties.Name="Save Cloud GPU settings and test rclone" />
                                     <Button x:Name="SettingsOpenColabWorkerButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,8,4" Padding="13,0" Content="Open Colab Worker…" Click="SettingsOpenColabWorker_Click" AutomationProperties.Name="Open Lowbeam Colab Cloud Worker notebook" />
                                     <Button x:Name="SettingsOpenCloudNotebookFolderButton" Style="{StaticResource SoftButton}" Height="32" Margin="0,0,0,4" Padding="13,0" Content="Open Notebook Folder" Click="SettingsOpenCloudNotebookFolder_Click" AutomationProperties.Name="Open local Colab notebook folder" />
@@ -4575,6 +4845,15 @@
                             </StackPanel>
                         </Grid>
                     </Border>
+                    <Border Padding="20" Background="#181B20" BorderBrush="#323844" BorderThickness="1,1,1,2" CornerRadius="6">
+                        <StackPanel>
+                            <TextBlock Text="DIAGNOSTICS &amp; ROTATING LOGS" Foreground="{StaticResource MutedTextBrush}" FontSize="10" FontWeight="Bold" />
+                            <TextBlock Text="Job, FFmpeg, libmpv &amp; Crash Logs" Margin="0,6,0,8" Foreground="{StaticResource TextBrush}" FontSize="16" FontWeight="SemiBold" />
+                            <TextBlock Text="Every AI job, command line, elapsed duration, GPU peak, and error tail is written to rotating 5 MB logs." Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,12" />
+                            <Button x:Name="SettingsOpenLogsButton" Style="{StaticResource SoftButton}" Height="32" HorizontalAlignment="Left" Padding="14,0" Click="OpenLogsFolder_Click" ToolTip="Open rotating job, FFmpeg, mpv, and crash logs in File Explorer.">Open Logs Folder</Button>
+                        </StackPanel>
+                    </Border>
+                    </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -4609,7 +4888,11 @@
                                 <Border x:Name="ClipDurationPill" Background="#221E15" BorderBrush="#594826" BorderThickness="1" CornerRadius="10" Padding="7,2" Margin="0,0,8,0" VerticalAlignment="Center" ToolTip="Length of the trimmed section you will keep.">
                                     <TextBlock x:Name="ClipDurationText" Text="0:00" Foreground="#F2D08B" FontSize="11" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular" />
                                 </Border>
-                                <CheckBox x:Name="ClipLoopToggle" Content="A–B Loop" Foreground="#E6BC6A" FontSize="11" VerticalAlignment="Center" Margin="0,0,10,0" Click="ClipLoopToggle_Click" ToolTip="Loop playback continuously between Start (I) and End (O) while you review or study a moment." />
+                                <CheckBox x:Name="ClipLoopToggle" Content="A–B Loop" Foreground="#E6BC6A" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" Click="ClipLoopToggle_Click" ToolTip="Loop playback continuously between Start (I) and End (O) while you review or study a moment." />
+                                <CheckBox x:Name="ClipRemoveMiddleToggle" Content="Cut Middle" Foreground="#8EC5ED" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" Click="ClipCutMode_Click" ToolTip="OFF keeps the marked section(s). ON removes the marked middle section(s) and joins the rest cleanly." />
+                                <Button x:Name="ClipAddSegmentBtn" Style="{StaticResource SoftButton}" Height="24" Padding="7,0" Margin="0,0,4,0" FontSize="10.5" Content="+ Seg" Click="ClipAddSegment_Click" ToolTip="Queue the current In→Out range so you can mark multiple segments to keep or remove in one export." />
+                                <TextBlock x:Name="ClipSegmentsCountText" Text="0 seg" Foreground="{StaticResource MutedTextBrush}" FontSize="10.5" VerticalAlignment="Center" Margin="0,0,4,0" Typography.NumeralAlignment="Tabular" />
+                                <Button x:Name="ClipClearSegmentsBtn" Style="{StaticResource SoftButton}" Height="24" Padding="6,0" Margin="0,0,6,0" FontSize="10" Content="Clear" Click="ClipClearSegments_Click" ToolTip="Clear queued multi-segments." />
                                 <CheckBox x:Name="ClipIncludeLookCheck" Visibility="Collapsed" IsChecked="True" Content="Include Look color" Foreground="#8EC5ED" FontSize="11" VerticalAlignment="Center" ToolTip="Bakes your active Look color &amp; light sliders into this trimmed clip." />
                             </StackPanel>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -4624,7 +4907,8 @@
                                     <ComboBoxItem Content="Instant Lossless" Tag="copy" IsSelected="True" />
                                     <ComboBoxItem Content="Smart Cut (Exact + Fast)" Tag="smart_cut" />
                                     <ComboBoxItem Content="Exact Cut (H.264)" Tag="h264_nvenc" />
-                                    <ComboBoxItem Content="Compact (AV1)" Tag="av1_nvenc" />
+                                    <ComboBoxItem Content="Compact (AV1 UHQ 10-bit)" Tag="av1_nvenc" />
+                                    <ComboBoxItem Content="VMAF Shrink (AV1 Auto)" Tag="vmaf_shrink" />
                                     <ComboBoxItem Content="Looping GIF" Tag="gif" />
                                     <ComboBoxItem Content="Looping WebP" Tag="webp" />
                                 </ComboBox>

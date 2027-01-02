@@ -316,7 +316,8 @@ internal static class Program
             ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks),
             ("Final Lock Pass: rotated video pipe, Gemini VoiceDub cost guard, workflow lock, close cleanup, ToolHealth & pinned Studio UI", FinalLockPassAuditHardeningChecks),
             ("Tracks 1 & 2 Hardening: rotating LowbeamLog, stall watchdog, full cross-tool harmony, Look carry-over & whole-app UI de-clunk", Tracks1And2HardeningLogsHarmonyAndUiChecks),
-            ("360 Plan Phase 1: HDR shaders, :0.0 log format, LRU cache protecting Locked subs, LLM multiline/<think>, mpv observe_property & child subclass", Master360Phase1HardeningChecks)
+            ("360 Plan Phase 1: HDR shaders, :0.0 log format, LRU cache protecting Locked subs, LLM multiline/<think>, mpv observe_property & child subclass", Master360Phase1HardeningChecks),
+            ("360 Plan Phases 2-6: QoL/PerFileState/Presets, Shaders/3D LUT/VMAF, Harmonic Audio/alass/Stem-Fission, Pictures 1:1 Pan-Zoom/Geometry/Dedupe, Parallel Cloud GPU", Master360Phases2To6Checks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4716,6 +4717,210 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
         string hostCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "VideoSurfaceHost.cs"));
         Require(hostCs.Contains("WmRButtonDown", StringComparison.Ordinal) && hostCs.Contains("VideoRightClicked", StringComparison.Ordinal),
             "VideoSurfaceHost.cs must handle cross-thread WM_PARENTNOTIFY right-click for video context menu");
+    }
+
+    private static void Master360Phases2To6Checks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+        string tmp = Path.Combine(Path.GetTempPath(), "lowbeam_360_p26_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            // --- Phase 2: PerFileStateStore, PresetStore, Multi-Segment Keep/Remove-Middle, UI Controls ---
+            PerFileStateStore pfStore = new(Path.Combine(tmp, "per-file-state.json"));
+            string fakeVid = Path.Combine(tmp, "demo_clip.mp4");
+            pfStore.Upsert(new PerFileMediaState(fakeVid, 42_000, 120_000, 1.25, PictureLook.Neutral with { Shadows = 18 }, 0.15, -0.25, 1.1, null, 100.0, DateTimeOffset.UtcNow));
+            Require(pfStore.TryGetResumePositionMs(fakeVid) == 42_000, "PerFileStateStore must resume mid-video position");
+            pfStore.Upsert(new PerFileMediaState(fakeVid, 118_500, 120_000, 1.0, null, 0, 0, 1.0, null, 100.0, DateTimeOffset.UtcNow));
+            Require(pfStore.TryGetResumePositionMs(fakeVid) is null, "PerFileStateStore must reset near-EOF playback to start");
+
+            PresetStore presetStore = new(Path.Combine(tmp, "presets.json"));
+            presetStore.SaveLookPreset(new SavedLookPreset("Night Test", PictureLook.Neutral with { Shadows = 30, Temp = -10 }));
+            presetStore.SaveAudioPreset(new SavedAudioPreset("Clean Speech", true, 85, true, false, true, "bandit_v2"));
+            PresetStore reloadedPresets = new(Path.Combine(tmp, "presets.json"));
+            Require(reloadedPresets.GetLookPresets().Any(p => p.Name == "Night Test" && p.Look.Shadows == 30), "SavedLookPreset failed round-trip");
+            Require(reloadedPresets.GetAudioPresets().Any(p => p.Name == "Clean Speech" && p.NightMode), "SavedAudioPreset failed round-trip");
+            Require(!reloadedPresets.DeleteLookPreset("Neutral (Reset)"), "Built-in look presets must not be deletable");
+
+            var segs = new List<(long StartMs, long EndMs)> { (10_000, 20_000), (40_000, 50_000) };
+            var keepSegs = MainWindow.ComputeEffectiveSegments(segs, removeMiddle: false, durationMs: 60_000);
+            var rmSegs = MainWindow.ComputeEffectiveSegments(segs, removeMiddle: true, durationMs: 60_000);
+            Require(keepSegs.Count == 2 && keepSegs[0].StartMs == 10_000 && keepSegs[1].EndMs == 50_000, "Keep segments mismatch");
+            Require(rmSegs.Count == 3 && rmSegs[0] == (0, 10_000) && rmSegs[1] == (20_000, 40_000) && rmSegs[2] == (50_000, 60_000),
+                $"Remove-middle inverse segments mismatch (got {rmSegs.Count})");
+
+            // --- Phase 3: 3D .cube LUT Blending, Bundled Shaders, DV Guard, Composable AF, FFmpeg Filters ---
+            string cubePath = Path.Combine(tmp, "test2x2x2.cube");
+            File.WriteAllText(cubePath, string.Join('\n', [
+                "TITLE \"UnitTest\"",
+                "LUT_3D_SIZE 2",
+                "0.0 0.0 0.0",
+                "1.0 0.0 0.0",
+                "0.0 1.0 0.0",
+                "1.0 1.0 0.0",
+                "0.0 0.0 1.0",
+                "1.0 0.0 1.0",
+                "0.0 1.0 1.0",
+                "0.5 0.5 0.5"
+            ]));
+            string blendedCube = LutCubeBlender.PrepareBlendedCube(cubePath, 50.0);
+            Require(File.Exists(blendedCube), "LutCubeBlender did not create blended cube");
+            string lastLine = File.ReadAllLines(blendedCube).Last(l => !string.IsNullOrWhiteSpace(l));
+            Require(lastLine.Contains("0.75", StringComparison.Ordinal), $"Expected 50% blend of (1,1,1) & (0.5,0.5,0.5) = 0.75, got: {lastLine}");
+
+            Require(File.Exists(Path.Combine(repo, "src", "Lowbeam.App", "Shaders", "KrigBilateral.glsl")), "Missing KrigBilateral.glsl");
+            Require(File.Exists(Path.Combine(repo, "src", "Lowbeam.App", "Shaders", "SSimSuperRes.glsl")), "Missing SSimSuperRes.glsl");
+            Require(File.Exists(Path.Combine(repo, "python", "vmaf_shrink.py")), "Missing vmaf_shrink.py");
+
+            string afCombo = MpvEngine.BuildAfString(1.0, false, voiceBoost: true, voiceAmount: 80, voiceSurround: false, nightMode: true, noiseReduction: true, autoLevelVolume: true, deClip: true);
+            Require(afCombo.Contains("adeclip", StringComparison.Ordinal)
+                && afCombo.Contains("dynaudnorm", StringComparison.Ordinal)
+                && afCombo.Contains("highpass", StringComparison.Ordinal)
+                && afCombo.Contains("speechnorm", StringComparison.Ordinal)
+                && afCombo.Contains("afftdn", StringComparison.Ordinal),
+                $"MpvEngine.BuildAfString must compose all 5 live audio stages without dropping any: {afCombo}");
+
+            string ffLook = ColorCastAnalyzer.BuildFfmpegFilter(PictureLook.Neutral, cubePath, 50.0, deflicker: true, deinterlace: true, ivtc: false);
+            Require(ffLook.Contains("bwdif", StringComparison.Ordinal) && ffLook.Contains("deflicker", StringComparison.Ordinal) && ffLook.Contains("lut3d=", StringComparison.Ordinal),
+                $"BuildFfmpegFilter missing bwdif/deflicker/lut3d: {ffLook}");
+
+            // --- Phase 4: AudioPipelineService, 2-Pass Loudnorm, alass Auto-Sync, Stem-Fission, Harmony Guard ---
+            FfmpegRuntimeValidation ff = FfmpegRuntimeValidator.Validate();
+            Require(ff.Ready, "FFmpeg runtime must be ready");
+            string sampleWav = Path.Combine(tmp, "speech.wav");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5", "-ar", "48000", "-ac", "1", sampleWav);
+
+            AudioStageChain chainA = new(BaseMode: "stem", StemEngine: "stem_fission_large", DeClip: true, DeReverb: "stem_fission_dereverb", BandwidthRescue: true);
+            AudioStageChain chainB = new(BaseMode: "original");
+            string hashA = AudioPipelineService.ComputePipelineHash(sampleWav, chainA);
+            string hashB = AudioPipelineService.ComputePipelineHash(sampleWav, chainB);
+            Require(hashA != hashB && hashA.Length == 16, "AudioPipelineService.ComputePipelineHash must distinguish chains");
+            Require(chainA.ShortSummary().Contains("Meta Stem-Fission Studio", StringComparison.Ordinal) && chainA.ShortSummary().Contains("De-Clip", StringComparison.Ordinal),
+                $"Unexpected AudioStageChain.ShortSummary: {chainA.ShortSummary()}");
+
+            string loudnorm2Pass = AudioPipelineService.BuildTwoPassLoudnormFilterAsync(ff.FfmpegPath, sampleWav, includeDeClip: true, includeHighpass: true).GetAwaiter().GetResult();
+            Require(loudnorm2Pass.Contains("adeclip", StringComparison.Ordinal) && loudnorm2Pass.Contains("linear=true", StringComparison.Ordinal),
+                $"Expected 2-pass linear loudnorm + adeclip, got: {loudnorm2Pass}");
+
+            LocalTranscriptionOptions optA = new(AudioPipelineHash: hashA);
+            LocalTranscriptionOptions optB = new(AudioPipelineHash: hashB);
+            Require(optA.AudioPipelineHash != optB.AudioPipelineHash, "LocalTranscriptionOptions must carry AudioPipelineHash");
+
+            Require(SubtitleSyncService.FindAlassExe() is { } alassExe && File.Exists(alassExe), "alass-cli.exe must be present");
+            Require(MainWindow.NormalizeStemEngine("stem_fission_small") == "stem_fission_small"
+                && MainWindow.NormalizeStemEngine("stem_fission_large") == "stem_fission_large",
+                "NormalizeStemEngine must support stem_fission_small and stem_fission_large");
+            Require(!File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml.cs")).Contains("CleanAudio: _liveNoiseReduction", StringComparison.Ordinal),
+                "MainWindow.xaml.cs must not pass _liveNoiseReduction into CleanAudio (accidental GPU MossFormer2 trigger)");
+            Require(!File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.StudioVoice.cs")).Contains("CleanAudio: _liveNoiseReduction", StringComparison.Ordinal),
+                "MainWindow.StudioVoice.cs must not pass _liveNoiseReduction into CleanAudio");
+
+            // --- Phase 5: Pictures 1:1 Pan/Zoom, Crop Math, Atomic EXIF Save, Geometry/Dedupe Workers ---
+            var crop169 = MainWindow.ComputeNormalizedCropRect(1000, 1000, 16.0 / 9.0, 0.0);
+            Require(Math.Abs(crop169.W - 1.0) < 0.001 && Math.Abs(crop169.H - (9.0 / 16.0)) < 0.01, "16:9 crop math on 1:1 image mismatch");
+
+            string img1 = Path.Combine(tmp, "p1.png");
+            string img2 = Path.Combine(tmp, "p2.png");
+            RunFfmpegForTest(ff.FfmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=128x96:duration=0.1", "-frames:v", "1", img1);
+            File.Copy(img1, img2, overwrite: true);
+
+            string croppedOut = Path.Combine(tmp, "p1_crop.png");
+            RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.PhotoGeometryScript, "crop", "--input", img1, "--output", croppedOut, "--x", "0.1", "--y", "0.1", "--w", "0.8", "--h", "0.8");
+            Require(File.Exists(croppedOut) && new FileInfo(croppedOut).Length > 200, "photo_geometry.py crop failed");
+
+            string dedupeJson = Path.Combine(tmp, "dedupe.json");
+            RunProcessChecked(LowbeamPaths.VisionPython, LowbeamPaths.PythonScriptsDir,
+                LowbeamPaths.PhotoDedupeScript, "--folder", tmp, "--output", dedupeJson, "--max-distance", "6");
+            Require(File.Exists(dedupeJson) && File.ReadAllText(dedupeJson).Contains("p1.png", StringComparison.Ordinal), "photo_dedupe.py did not cluster identical PNGs");
+
+            // --- Phase 6: Cloud GPU 9-Tool Manifest, SHA-256 Verification, Non-Blocking Parallel EnqueueCloudAsync, Hardened Notebook ---
+            Require(CloudGpuService.FindRcloneExe() is not null, "rclone.exe must be discoverable");
+            foreach (string toolId in new[] { "darkir", "propainter", "sharper", "smoother", "seedvr2_7b", "star", "flashvsr", "kandinsky", "faithdiff" })
+            {
+                string m = CloudGpuService.BuildJobManifestJson("j-test", toolId, "clip.mp4", false, 12.0);
+                Require(m.Contains($"\"{toolId}\"", StringComparison.Ordinal) && !m.Contains("HF_TOKEN", StringComparison.OrdinalIgnoreCase),
+                    $"Cloud manifest invalid for {toolId}");
+            }
+            string batched = CloudGpuService.BuildBatchedJobManifestJson("j-batch", [new CloudToolSpec("darkir"), new CloudToolSpec("sharper")], "clip.mp4", false, 10.0);
+            Require(batched.Contains("\"darkir\"", StringComparison.Ordinal) && batched.Contains("\"sharper\"", StringComparison.Ordinal),
+                "BuildBatchedJobManifestJson must include all chained tools");
+
+            string payloadFile = Path.Combine(tmp, "out_verify.bin");
+            byte[] payloadBytes = new byte[2048];
+            Random.Shared.NextBytes(payloadBytes);
+            File.WriteAllBytes(payloadFile, payloadBytes);
+            string goodSha = Convert.ToHexString(SHA256.HashData(payloadBytes));
+            CloudGpuService.VerifyDownloadedOutput(payloadFile, 1024, payloadBytes.Length, goodSha);
+            bool caughtBadSha = false;
+            try { CloudGpuService.VerifyDownloadedOutput(payloadFile, 1024, payloadBytes.Length, "0000000000000000"); }
+            catch (InvalidDataException) { caughtBadSha = true; }
+            Require(caughtBadSha, "VerifyDownloadedOutput must reject SHA-256 mismatch");
+
+            // Prove EnqueueCloudAsync NEVER blocks behind a held local RTX EnqueueAsync lock!
+            using ManualResetEventSlim localGateEntered = new(false);
+            using ManualResetEventSlim releaseLocalGate = new(false);
+            Task localTask = Task.Run(() => GpuJobCoordinator.Shared.EnqueueAsync(
+                "Local RTX Hold Test", "test.mp4",
+                (ctx, ct) =>
+                {
+                    localGateEntered.Set();
+                    releaseLocalGate.Wait(TimeSpan.FromSeconds(5), ct);
+                    return Task.FromResult(1);
+                },
+                CancellationToken.None));
+            Require(localGateEntered.Wait(TimeSpan.FromSeconds(5)), "Local GPU lock did not enter");
+            try
+            {
+                int cloudResult = GpuJobCoordinator.Shared.EnqueueCloudAsync(
+                    "Parallel Cloud Test", "test.mp4",
+                    (ctx, ct) => Task.FromResult(42),
+                    CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                Require(cloudResult == 42, "EnqueueCloudAsync must execute concurrently while local GPU gate is held");
+            }
+            finally
+            {
+                releaseLocalGate.Set();
+                localTask.Wait(TimeSpan.FromSeconds(5));
+            }
+
+            string nb = File.ReadAllText(Path.Combine(repo, "colab", "lowbeam_cloud_worker.ipynb"));
+            using (JsonDocument nbDoc = JsonDocument.Parse(nb))
+            {
+                Require(nbDoc.RootElement.GetProperty("nbformat").GetInt32() == 4, "Colab notebook must be valid nbformat 4 JSON");
+            }
+            foreach (string req in new[] { "userdata.get", "cancel.flag", "output_sha256", "runtime.unassign()", "kandinsky", "faithdiff", "seedvr2_7b", "star", "flashvsr", "DarkIR_384.pt", "threading.Thread", "load_quantized_pipeline", "fd_out" })
+            {
+                Require(nb.Contains(req, StringComparison.Ordinal), $"Colab notebook missing hardened requirement: {req}");
+            }
+            Require(!nb.Contains("Placeholder hook for DarkIR", StringComparison.Ordinal), "Colab notebook must not contain DarkIR placeholder no-op");
+
+            string qolCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.Phase2QoL.cs"));
+            Require(qolCs.Contains("\"--output\"", StringComparison.Ordinal) && qolCs.Contains("\"shots_ms\"", StringComparison.Ordinal),
+                "TransNetV2 handler must pass --output and parse shots_ms JSON");
+            string silCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "SilenceDetectionService.cs"));
+            Require(!silCs.Contains("\"-45.0\"", StringComparison.Ordinal), "SilenceDetectionService must forward noiseDb instead of hardcoded -45.0");
+            string vmafPy = File.ReadAllText(Path.Combine(repo, "python", "vmaf_shrink.py"));
+            Require(vmafPy.Contains("_drain_stderr", StringComparison.Ordinal), "vmaf_shrink.py must drain stderr asynchronously");
+
+            // UI controls contract for Phases 2-6
+            string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
+            foreach (string xName in new[]
+            {
+                "TopBarInfoBtn", "ShortcutSheetOverlay", "SettingsTabGeneral", "SettingsTabEngines", "SettingsTabCloud",
+                "SettingsClearCacheBtn", "ClipRemoveMiddleToggle", "ChaptersScenesButton", "DetectChaptersAiBtn",
+                "VmafShrinkRunBtn", "EnhCloudHeavyModelCombo", "EnhCloudHeavyRunBtn",
+                "PictureCloudGpuToggle", "PictureFaithDiffCloudBtn", "PictureBatchRunBtn", "PicturesFilmstrip",
+                "VirtualizingStackPanel", "SelectionMode=\"Extended\"", "SettingsCloudGpuNotebookUrlBox_LostFocus"
+            })
+            {
+                Require(xaml.Contains(xName, StringComparison.Ordinal), $"MainWindow.xaml missing Phase 2-6 contract: {xName}");
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true); } catch { }
+        }
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

@@ -273,11 +273,13 @@ public partial class MainWindow
                     new LocalTranscriptionOptions(
                         _transcriptionLanguage,
                         RemoveMusic: _subsIgnoreMusic || !_stemMusicOn,
-                        CleanAudio: _liveNoiseReduction,
+                        CleanAudio: false,
                         RelaxedSpeechFiltering: _subsCatchQuiet,
                         SoundCaptions: false,
                         TranslateToEnglishFlag: false,
-                        Engine: _subEngine),
+                        Engine: _subEngine,
+                        PreCleanedAudioPath: GetActiveCleanedAudioPathForSubtitles(media),
+                        AudioPipelineHash: GetActiveAudioPipelineHash(media)),
                     prog,
                     cts.Token);
                 cts.Token.ThrowIfCancellationRequested();
@@ -351,7 +353,8 @@ public partial class MainWindow
                 isWhole ? 0.0 : durSec,
                 fullSec,
                 msg => Dispatcher.BeginInvoke(() => SetVoiceDubStatus(msg, 75)),
-                cts.Token);
+                cts.Token,
+                preCleanedVoicePath: GetActiveCleanedAudioPathForSubtitles(media));
 
             RememberCopy(outPath, customSwap ? "Voice swapped (Qwen3-TTS)" : "Auto-dubbed (Original voice)");
             RefreshRecentCopies();

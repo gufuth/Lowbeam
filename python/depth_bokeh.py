@@ -20,6 +20,15 @@ from transformers import AutoImageProcessor, AutoModelForDepthEstimation
 
 from _video_pipe import read_exact, run_piped_video
 
+DEFAULT_DA3_DIR = os.path.join(
+    os.environ.get("LOCALAPPDATA", ""),
+    "Lowbeam",
+    "Components",
+    "Models",
+    "DepthV3",
+    "da3-small",
+)
+
 DEFAULT_MODEL_DIR = os.path.join(
     os.environ.get("LOCALAPPDATA", ""),
     "Lowbeam",
@@ -59,13 +68,17 @@ def main() -> int:
     ap.add_argument("--seconds", type=float, default=0.0)
     ap.add_argument("--strength", choices=["light", "medium", "strong"], default="medium")
     ap.add_argument("--focus-depth", type=float, default=0.58, help="Foreground sharpness cutoff (0.35..0.78)")
-    ap.add_argument("--model-dir", default=DEFAULT_MODEL_DIR)
+    ap.add_argument("--model-dir", default=None)
     ap.add_argument("--ffmpeg", default=None)
     ap.add_argument("--ffprobe", default=None)
     args = ap.parse_args()
 
-    if not os.path.isdir(args.model_dir):
-        raise FileNotFoundError(f"Depth-Anything-V2 model folder missing: {args.model_dir}")
+    model_dir = args.model_dir
+    if not model_dir:
+        model_dir = DEFAULT_DA3_DIR if os.path.isdir(DEFAULT_DA3_DIR) else DEFAULT_MODEL_DIR
+    if not os.path.isdir(model_dir):
+        raise FileNotFoundError(f"Depth model folder missing: {model_dir}")
+    model_label = "Depth-Anything-3-Small" if "da3" in model_dir.lower() else "Depth-Anything-V2-Small"
 
     blur_radius = {"light": 17, "medium": 31, "strong": 49}[args.strength]
     focus_cut = float(np.clip(args.focus_depth, 0.30, 0.80))
@@ -75,9 +88,9 @@ def main() -> int:
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats()
 
-    print("PROGRESS=5|Loading Depth-Anything-V2…", flush=True)
-    processor = AutoImageProcessor.from_pretrained(args.model_dir, local_files_only=True)
-    model = AutoModelForDepthEstimation.from_pretrained(args.model_dir, local_files_only=True).to(device, dtype=dtype)
+    print(f"PROGRESS=5|Loading {model_label}…", flush=True)
+    processor = AutoImageProcessor.from_pretrained(model_dir, local_files_only=True)
+    model = AutoModelForDepthEstimation.from_pretrained(model_dir, local_files_only=True).to(device, dtype=dtype)
     model.eval()
 
     try:

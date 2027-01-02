@@ -40,6 +40,8 @@
 
   <ItemGroup>
     <None Update="Shaders\*.glsl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\alass\alass-cli.exe" Link="tools\alass\alass-cli.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\tools\alass\alass-cli.exe')" />
+    <None Include="..\..\tools\rclone\rclone.exe" Link="tools\rclone\rclone.exe" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\..\tools\rclone\rclone.exe')" />
   </ItemGroup>
 
   <ItemGroup>

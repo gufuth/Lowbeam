@@ -237,7 +237,10 @@ internal static class VideoRepairService
         CancellationToken ct,
         double speedFactor = 1.0,
         bool boostQuietAudio = false,
-        bool adjustAudioSpeed = true)
+        bool adjustAudioSpeed = true,
+        bool deinterlace = false,
+        bool ivtc = false,
+        bool deClip = false)
     {
         string dir = Path.GetDirectoryName(corruptedPath)!;
         string stem = Path.GetFileNameWithoutExtension(corruptedPath);
@@ -249,7 +252,7 @@ internal static class VideoRepairService
         string temp = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
 
         bool changeSpeed = Math.Abs(speedFactor - 1.0) > 0.02;
-        bool reencode = fixSpeedAndAudio || changeSpeed || boostQuietAudio;
+        bool reencode = fixSpeedAndAudio || changeSpeed || boostQuietAudio || deinterlace || ivtc || deClip;
 
         async Task<string> RunRepairCoreAsync(GpuJobContext? ctx, CancellationToken token)
         {
@@ -258,7 +261,7 @@ internal static class VideoRepairService
                 string startMsg = changeSpeed
                     ? $"Re-timing video speed ({speedFactor:0.##}×) and rebuilding sound…"
                     : reencode
-                        ? "Rebuilding timestamps, frame pacing, and clean AAC audio…"
+                        ? "Rebuilding timestamps, frame pacing, and clean 2-pass audio…"
                         : "Remuxing container and rebuilding timestamps (lossless)…";
                 status?.Invoke(startMsg);
                 ctx?.ReportProgress(10, startMsg);
@@ -270,11 +273,26 @@ internal static class VideoRepairService
                 }
                 if (boostQuietAudio)
                 {
-                    afParts.Add("highpass=f=80");
-                    afParts.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+                    status?.Invoke("Measuring loudness (EBU R128 Pass 1/2)…");
+                    ctx?.ReportProgress(18, "Measuring loudness (EBU R128 Pass 1/2)…");
+                    string twoPass = await AudioPipelineService.BuildTwoPassLoudnormFilterAsync(
+                        ffmpegPath, corruptedPath, includeDeClip: deClip, includeHighpass: true, ct: token).ConfigureAwait(false);
+                    afParts.Add(twoPass);
+                }
+                else if (deClip)
+                {
+                    afParts.Add("adeclip");
                 }
                 string afChain = string.Join(',', afParts);
                 List<string> vfParts = [];
+                if (ivtc)
+                {
+                    vfParts.Add("fieldmatch,decimate");
+                }
+                else if (deinterlace)
+                {
+                    vfParts.Add("bwdif=mode=0:parity=-1:deint=all");
+                }
                 if (changeSpeed)
                 {
                     vfParts.Add($"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS");

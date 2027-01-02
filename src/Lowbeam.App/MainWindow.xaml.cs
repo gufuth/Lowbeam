@@ -1136,6 +1136,7 @@ public partial class MainWindow : Window
 
     private async Task OpenSettingsAsync()
     {
+        _ = CaptureFrozenBackdropForModalAsync();
         CloseInfoToolTip();
         SettingsOverlay.Visibility = Visibility.Visible;
         SettingsRailButton.Tag = "Active";
@@ -1148,6 +1149,7 @@ public partial class MainWindow : Window
         RefreshToolStatus();
         RefreshGeminiKeySettingsUi();
         RefreshCloudGpuSettingsUi();
+        RefreshCacheSettingsUi();
         await UpdateGpuSettingsStatusAsync();
         RegisterFileAssociationButton.Focus();
     }
@@ -1161,6 +1163,7 @@ public partial class MainWindow : Window
         RefreshToolStatus();
         RefreshGeminiKeySettingsUi();
         RefreshCloudGpuSettingsUi();
+        RefreshCacheSettingsUi();
         await UpdateGpuSettingsStatusAsync();
     }
 
@@ -1425,11 +1428,13 @@ public partial class MainWindow : Window
                 new LocalTranscriptionOptions(
                     _transcriptionLanguage,
                     RemoveMusic: _subsIgnoreMusic || !_stemMusicOn,
-                    CleanAudio: _liveNoiseReduction,
+                    CleanAudio: false,
                     RelaxedSpeechFiltering: _subsCatchQuiet,
                     SoundCaptions: _soundCuesEnabled,
                     TranslateToEnglishFlag: _translateToEnglish,
-                    Engine: _subEngine),
+                    Engine: _subEngine,
+                    PreCleanedAudioPath: GetActiveCleanedAudioPathForSubtitles(mediaPath),
+                    AudioPipelineHash: GetActiveAudioPipelineHash(mediaPath)),
                 progress,
                 transcriptionCts.Token,
                 onPartial: path =>
@@ -4513,6 +4518,46 @@ public partial class MainWindow : Window
             e.Handled = true;
             CloseCommandPalette();
         }
+        else if (e.Key == Key.Escape && ShortcutSheetOverlay is { Visibility: Visibility.Visible })
+        {
+            e.Handled = true;
+            CloseShortcutSheet();
+        }
+        else if (e.Key == Key.Escape && _mediaInfoHud?.IsOpen == true)
+        {
+            e.Handled = true;
+            _mediaInfoHud.Hide();
+        }
+        else if (control && !shift && e.Key == Key.I && !IsTypingControlFocused)
+        {
+            e.Handled = true;
+            ToggleMediaInfoHud();
+        }
+        else if (!control && shift && e.Key == Key.I && !IsTypingControlFocused)
+        {
+            e.Handled = true;
+            ToggleMediaInfoHud();
+        }
+        else if (control && !shift && e.Key == Key.C && !IsTypingControlFocused && !AnyScreenOpen)
+        {
+            e.Handled = true;
+            CopyCurrentFrameOrPhotoToClipboard();
+        }
+        else if (!control && shift && e.Key == Key.OemQuestion && !IsTypingControlFocused)
+        {
+            e.Handled = true;
+            ToggleShortcutSheet();
+        }
+        else if (control && !shift && e.Key == Key.PageUp && !IsTypingControlFocused && !AnyScreenOpen)
+        {
+            e.Handled = true;
+            await JumpChapterAsync(-1);
+        }
+        else if (control && !shift && e.Key == Key.PageDown && !IsTypingControlFocused && !AnyScreenOpen)
+        {
+            e.Handled = true;
+            await JumpChapterAsync(1);
+        }
         else if (_activeMode == AppMode.Pictures && e.Key is Key.Oem5 or Key.OemPipe && !e.IsRepeat)
         {
             SetPictureHoldOriginal(true);
@@ -4829,6 +4874,7 @@ public partial class MainWindow : Window
     {
         if (!string.Equals(_ownedMediaPath, mediaPath, StringComparison.OrdinalIgnoreCase))
         {
+            SaveCurrentPerFileState();
             ClipClear();
         }
 
@@ -4836,6 +4882,13 @@ public partial class MainWindow : Window
         {
             OpenPictureInPicturesMode(mediaPath);
             return Task.FromResult(true);
+        }
+
+        // Per-file auto-resume memory (opt-out in Settings): if caller didn't supply an explicit resume spot,
+        // check PerFileStateStore for saved position (>5s and <95% through) and start playing seamlessly there.
+        if (restoreIntent is null && _perFileStateStore.TryGetResumePositionMs(mediaPath) is long savedPosMs)
+        {
+            restoreIntent = new RestoreIntent(savedPosMs, WasPlaying: true);
         }
 
         if (_embedded)

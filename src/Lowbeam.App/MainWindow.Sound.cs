@@ -116,6 +116,23 @@ public partial class MainWindow
                 CurrentTimeText.Text = FormatTime(targetMs);
                 PositionText.Text = $"{FormatTime(targetMs)} / {FormatTime(max)}";
             };
+            SoundWaveform.RangeSelected += (startFrac, endFrac) =>
+            {
+                long max = (long)Math.Max(0, TimelineSlider.Maximum);
+                if (max <= 500) return;
+                long sMs = Math.Clamp((long)Math.Round(startFrac * max), 0, max);
+                long eMs = Math.Clamp((long)Math.Round(endFrac * max), 0, max);
+                if (eMs - sMs < 300) return;
+                _clipMedia = _ownedMediaPath;
+                _clipIn = sMs;
+                _clipOut = eMs;
+                _audioEnhanceScope = EnhanceScopeMode.MarkedRange;
+                _videoEnhanceScope = EnhanceScopeMode.MarkedRange;
+                SoundWaveform.SetSelectionRange(startFrac, endFrac);
+                SyncEnhanceRangeUi();
+                ActionStatusText.Text = $"Selected audio range: {ClipTime(sMs)} → {ClipTime(eMs)}";
+            };
+            SoundWaveform.WaveformRightClicked += _ => ShowWaveformContextMenu();
         }
 
         SoundHeaderTitleText.Text = Path.GetFileName(mediaPath);
@@ -548,12 +565,8 @@ public partial class MainWindow
         WatchRemoveNoiseToggle.IsChecked = _liveNoiseReduction;
         RefreshSoundModeButtons();
         ActionStatusText.Text = _liveNoiseReduction
-            ? "Live background noise reduction ON."
-            : "Live background noise reduction OFF.";
-        if (_liveNoiseReduction && _ownedMediaPath is not null && (_autoSubtitles || _subsGenerated))
-        {
-            RegenerateSubtitles("Noise reduction ON: refreshing subtitles with cleaner voices…");
-        }
+            ? "Live hiss filter ON (instant, 0% GPU)."
+            : "Live hiss filter OFF.";
     }
 
     private void WatchStemEngineCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -854,7 +867,8 @@ public partial class MainWindow
                 async (ctx, ct) =>
                 {
                     ctx.ReportProgress(25, "Trimming silent pauses…");
-                    string saved = await SilenceDetectionService.ExportWithoutSilenceAsync(media, output, ffmpeg.FfmpegPath, ct);
+                    string saved = await SilenceDetectionService.ExportWithoutSilenceAsync(
+                        media, output, ffmpeg.FfmpegPath, ct, noiseDb: _silenceThresholdDb, minDurationSec: _silenceMinSec);
                     ctx.ReportProgress(100, "Done");
                     return saved;
                 });

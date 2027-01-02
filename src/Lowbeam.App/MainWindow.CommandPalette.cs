@@ -13,6 +13,7 @@ public partial class MainWindow
 
     private void OpenCommandPalette()
     {
+        _ = CaptureFrozenBackdropForModalAsync();
         BuildPaletteItems();
         CommandPaletteOverlay.Visibility = Visibility.Visible;
         UpdateVideoStageVisibility();
@@ -59,15 +60,37 @@ public partial class MainWindow
             new("Tool", "Export / Download Full Transcript", "Save transcript as .txt, .srt, .md, or .json", () => ExportTranscript_Click(SoundExportTranscriptBtn, new RoutedEventArgs())),
             new("Tool", "Repair Corrupted Video…", "Fix broken timestamps, sped-up playback, or truncated MP4/MOV via untrunc", () => OpenVideoRepair_Click(this, new RoutedEventArgs())),
             new("Tool", "Take Screenshot (S)", "Save current video frame as PNG", () => TakeScreenshot()),
+            new("Tool", "Copy Current Frame to Clipboard (Ctrl+C)", "Grab current frame or photo straight to Windows clipboard", () => CopyCurrentFrameOrPhotoToClipboard()),
+            new("Tool", "Send Video Frame to Pictures Mode", "Capture current frame and open it in Pictures Mode for photo restoration", () => SendCurrentFrameToPictures_Click(this, new RoutedEventArgs())),
+            new("Tool", "Compare with Another Video File…", "Open side-by-side sync compare with any second video", () => CompareWithAnotherVideo_Click(this, new RoutedEventArgs())),
+            new("Tool", "Load .cube 3D LUT Color Look…", "Apply a cinematic .cube 3D LUT live on GPU (0–100% strength)", () => PickCubeLut_Click(this, new RoutedEventArgs())),
+            new("Tool", "Shrink Video (VMAF Perceptual AV1)", "Target VMAF 95/92/88 with 10-bit Ada AV1 to shrink file size cleanly", () => VmafShrinkRun_Click(this, new RoutedEventArgs())),
+            new("Tool", "Auto-Sync Out-of-Sync Subtitles (alass)", "Align drifted or cut subtitles to speech automatically (.synced.srt)", () => AlassAutoSyncSubs_Click(this, new RoutedEventArgs())),
+            new("Tool", "Meta Studio De-Reverb (dereverb-v1-Large)", "Strip heavy room echo cleanly with Meta's MIT de-reverb model", () => MetaStudioDeReverbLive_Click(this, new RoutedEventArgs())),
+            new("Tool", "Detect AI Video Chapters (TransNetV2)", "Scan shot boundaries on GPU and place clickable chapter ticks on timeline", () => RunTransNetV2Chapters_Click(this, new RoutedEventArgs())),
+            new("View", "Media Info HUD (Ctrl+I / Shift+I)", "Live resolution, codec, HDR/DV profile, FPS, bitrate, hwdec & active audio chain", () => ToggleMediaInfoHud()),
+            new("View", "Keyboard Shortcut Cheat Sheet (?)", "View all playback, trim, zoom, and AI shortcuts", () => ToggleShortcutSheet()),
+            new("View", "Recent Media History (Ctrl+5)", "Jump back to any of your last 50 watched files", () => HistoryRailButton_Click(HistoryRailButton, new RoutedEventArgs())),
+            new("View", "Hard-to-Hear Speech Review", "Compare normal vs quiet-speech transcription on a saved range", () => { TranscriptRailButton_Click(TranscriptRailButton, new RoutedEventArgs()); }),
             new("View", "Up Next Queue (Ctrl+3)", "Manage queued media", () => QueueRailButton_Click(QueueRailButton, new RoutedEventArgs())),
-            new("View", "View Transcript & Translation (Text Tab)", "Read Original, English, or Both side-by-side and click any line to jump", () => { if (_activeMode == AppMode.Sound) return; SelectWatchInspectorTab(InspectorTabText); }),
+            new("View", "View Transcript & Translation (Subs Tab)", "Read Original, English, or Both side-by-side and click any line to jump", () => { if (_activeMode == AppMode.Sound) return; SelectWatchInspectorTab(InspectorTabText); }),
             new("View", "Library & Playlists (Ctrl+2)", "Browse folders and saved playlists", () => LibraryRailButton_Click(LibraryRailButton, new RoutedEventArgs())),
-            new("View", "Scenes & Bookmarks (Ctrl+4)", "Jump across detected shots and bookmarks", () => ScenesRailButton_Click(ScenesRailButton, new RoutedEventArgs())),
+            new("View", "Scenes, Chapters & Bookmarks (Ctrl+4)", "Jump across chapters, detected shots, and bookmarks", () => ScenesRailButton_Click(ScenesRailButton, new RoutedEventArgs())),
             new("View", "Focus Mode (Tab)", "Auto-hide controls while watching", () => ToggleFocusMode()),
             new("View", "Fullscreen (F11)", "Toggle monitor fullscreen", () => SetFullscreen(!_fullscreen)),
-            new("System", "Settings & Local AI Health (Ctrl+7)", "Inspect CUDA Python, whisper, llama-server, and file associations", () => SettingsRailButton_Click(SettingsRailButton, new RoutedEventArgs())),
+            new("System", "Settings & Local AI Health (Ctrl+7)", "Inspect CUDA Python, whisper, cache cap, and Cloud GPU Colab setup", () => SettingsRailButton_Click(SettingsRailButton, new RoutedEventArgs())),
+            new("System", "Clear Temporary AI Cache Now", "Free cached stems/scenes/temp jobs (never deletes saved subtitles)", () => SettingsClearCacheBtn_Click(this, new RoutedEventArgs())),
             new("System", "Open Logs Folder", "View rotating job, FFmpeg, mpv, and crash logs in File Explorer", () => OpenLogsFolder_Click(this, new RoutedEventArgs())),
         ]);
+
+        foreach ((string chTitle, long chMs) in _videoChapters.Take(100))
+        {
+            long targetMs = chMs;
+            _paletteAllItems.Add(new("Chapter", chTitle, FormatTime(targetMs), async () =>
+            {
+                await ExecuteControlAsync(new ControlRequest(ControlKind.Seek, targetMs));
+            }));
+        }
 
         if (_transcriptDocument is { Cues.Count: > 0 } doc)
         {

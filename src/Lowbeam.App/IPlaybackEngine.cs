@@ -8,6 +8,19 @@ internal interface IPlaybackEngine : IDisposable
     bool AutoLevelVolume { get => false; set { } }
     bool NoiseReduction { get => false; set { } }
     bool NightMode { get => false; set { } }
+    bool DeClip { get => false; set { } }
+    bool LiveDeinterlace { get => false; set { } }
+    bool RtxVideoHdr { get => false; set { } }
+    string? ActiveLutPath => null;
+    double ActiveLutStrength => 100.0;
+    bool SetLut(string? cubePath, double strengthPercent = 100.0) => false;
+    void SetHoldOriginalLut(bool hold) { }
+    double GetDelaySeconds(bool audio) => 0.0;
+    void ResetDelay(bool audio) { }
+    void SetSecondarySubtitleTrack(int? trackId) { }
+    void SetSubtitleStyle(int fontSize, int verticalPosPercent, bool darkBox) { }
+    IReadOnlyList<(string Title, long TimeMs)> ReadChapters() => [];
+    IReadOnlyList<(string Label, string Value)> ReadMediaInfoRows(string? activeAudioSummary = null) => [];
     long PlaybackRestartGeneration => 0;
     bool HasCompareTrack => false;
     string? LastCompareStatusNote => null;

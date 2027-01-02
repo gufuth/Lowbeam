@@ -162,6 +162,26 @@ internal static class LowbeamPaths
 
     internal static string DiarizeScript => Path.Combine(PythonScriptsDir, "diarize_speakers.py");
 
+    internal static string TransNetV2Script => Path.Combine(PythonScriptsDir, "transnetv2_shots.py");
+
+    internal static string VmafShrinkScript => Path.Combine(PythonScriptsDir, "vmaf_shrink.py");
+
+    internal static string StemFissionScript => Path.Combine(PythonScriptsDir, "stem_fission_run.py");
+
+    internal static string PhotoGeometryScript => Path.Combine(PythonScriptsDir, "photo_geometry.py");
+
+    internal static string PhotoDedupeScript => Path.Combine(PythonScriptsDir, "photo_dedupe.py");
+
+    internal static string AlassExe
+    {
+        get
+        {
+            string beside = Path.Combine(AppContext.BaseDirectory, "tools", "alass", "alass-cli.exe");
+            if (File.Exists(beside)) return beside;
+            return Path.Combine(RepoRoot, "tools", "alass", "alass-cli.exe");
+        }
+    }
+
     internal static string WhisperCppDirectory
     {
         get

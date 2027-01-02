@@ -138,9 +138,27 @@ internal static class ColorCastAnalyzer
         }
     }
 
-    internal static string BuildFfmpegFilter(PictureLook look)
+    internal static string BuildFfmpegFilter(
+        PictureLook look,
+        string? lutPath = null,
+        double lutStrength = 100.0,
+        bool deflicker = false,
+        bool deinterlace = false,
+        bool ivtc = false)
     {
         List<string> filters = [];
+        if (ivtc)
+        {
+            filters.Add("fieldmatch,decimate");
+        }
+        else if (deinterlace)
+        {
+            filters.Add("bwdif=mode=0:parity=-1:deint=all");
+        }
+        if (deflicker)
+        {
+            filters.Add("deflicker=mode=am:size=5");
+        }
         if (Math.Abs(look.Temp) > 0.5 || Math.Abs(look.Tint) > 0.5)
         {
             double temp = Math.Clamp(look.Temp / 100.0, -1.0, 1.0);
@@ -187,16 +205,30 @@ internal static class ColorCastAnalyzer
             filters.Add(FormattableString.Invariant($"unsharp=5:5:{amt:0.##}:5:5:0.0"));
         }
 
+        if (!string.IsNullOrWhiteSpace(lutPath) && File.Exists(lutPath) && lutStrength > 0.5)
+        {
+            string blended = LutCubeBlender.PrepareBlendedCube(lutPath, lutStrength);
+            filters.Add($"lut3d='{LutCubeBlender.EscapeForFfmpegFilter(blended)}'");
+        }
+
         return filters.Count == 0 ? "null" : string.Join(',', filters);
     }
 
     internal static async Task<string> ExportColorFixedVideoAsync(
-        string ffmpegPath, string mediaPath, PictureLook look, CancellationToken ct)
+        string ffmpegPath,
+        string mediaPath,
+        PictureLook look,
+        CancellationToken ct,
+        string? lutPath = null,
+        double lutStrength = 100.0,
+        bool deflicker = false,
+        bool deinterlace = false,
+        bool ivtc = false)
     {
-        string vf = BuildFfmpegFilter(look);
+        string vf = BuildFfmpegFilter(look, lutPath, lutStrength, deflicker, deinterlace, ivtc);
         if (vf == "null")
         {
-            throw new InvalidOperationException("Adjust a color, light, grain, or sharpness slider first.");
+            throw new InvalidOperationException("Adjust a color, light, LUT, grain, or sharpness control first.");
         }
 
         return await GpuJobCoordinator.Shared.EnqueueAsync(

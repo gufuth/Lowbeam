@@ -402,7 +402,8 @@ public partial class MainWindow
                     SoundCaptions: _soundCuesEnabled,
                     TranslateToEnglishFlag: _translateToEnglish,
                     Engine: _subEngine,
-                    PreCleanedAudioPath: GetActiveCleanedAudioPathForSubtitles(mediaPath)),
+                    PreCleanedAudioPath: GetActiveCleanedAudioPathForSubtitles(mediaPath),
+                    AudioPipelineHash: GetActiveAudioPipelineHash(mediaPath)),
                 progress,
                 cancellation.Token,
                 onPartial: path =>

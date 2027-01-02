@@ -73,7 +73,8 @@ internal sealed record LocalTranscriptionOptions(
     bool TranslateToEnglishFlag = false,
     bool UseFastAsr = false,
     LocalTranscriptionEngine Engine = LocalTranscriptionEngine.FasterWhisperLargeV3,
-    string? PreCleanedAudioPath = null)
+    string? PreCleanedAudioPath = null,
+    string? AudioPipelineHash = null)
 {
     internal LocalTranscriptionEngine EffectiveEngine => UseFastAsr ? LocalTranscriptionEngine.ParakeetV3 : Engine;
     internal string LanguageCode => Language switch
@@ -2350,6 +2351,14 @@ internal sealed class LocalTranscriptionService
         {
             string eng = string.IsNullOrWhiteSpace(stemEngineOverride) ? EnhanceCopyService.StemEngine : stemEngineOverride;
             parts.Add($"voices-only-stem-v5-{eng}");
+        }
+        if (!string.IsNullOrWhiteSpace(options.AudioPipelineHash))
+        {
+            parts.Add($"audio-pipe-{options.AudioPipelineHash}");
+        }
+        else if (!string.IsNullOrWhiteSpace(options.PreCleanedAudioPath))
+        {
+            parts.Add($"preclean-{Path.GetFileName(options.PreCleanedAudioPath)}");
         }
         if (options.TranslateToEnglish)
         {

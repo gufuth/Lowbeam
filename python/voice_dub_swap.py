@@ -144,8 +144,24 @@ def _extract_clean_ref_wav(src_path: str, out_wav: str, max_sec: float = 7.0, ff
     raise RuntimeError("No audible voice was found in the reference audio sample.")
 
 
+_RUBBERBAND_CHECKED = False
+_RUBBERBAND_AVAILABLE = False
+
+
+def _has_rubberband(ff: str) -> bool:
+    global _RUBBERBAND_CHECKED, _RUBBERBAND_AVAILABLE
+    if not _RUBBERBAND_CHECKED:
+        _RUBBERBAND_CHECKED = True
+        try:
+            r = subprocess.run([ff, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=10)
+            _RUBBERBAND_AVAILABLE = "rubberband" in (r.stdout or "")
+        except Exception:
+            _RUBBERBAND_AVAILABLE = False
+    return _RUBBERBAND_AVAILABLE
+
+
 def _fit_audio_to_duration(wav: np.ndarray, sr: int, target_sec: float, tmp_dir: str, idx: int, ffmpeg: str | None = None) -> np.ndarray:
-    """Time-stretch synthesized speech cleanly (chaining FFmpeg atempo up to 1.85x) so lines never collide."""
+    """Time-stretch synthesized speech cleanly (preferring FFmpeg librubberband with formant preservation, falling back to atempo)."""
     ff = ffmpeg or FFMPEG
     cur_sec = len(wav) / float(sr)
     if cur_sec <= target_sec * 1.03 or target_sec < 0.25:
@@ -156,18 +172,21 @@ def _fit_audio_to_duration(wav: np.ndarray, sr: int, target_sec: float, tmp_dir:
     in_p = os.path.join(tmp_dir, f"c_{idx}_in.wav")
     out_p = os.path.join(tmp_dir, f"c_{idx}_out.wav")
     sf.write(in_p, wav, sr, subtype="PCM_16")
-    # Build valid atempo filter chain (each stage strictly within [0.5, 2.0])
-    stages: list[str] = []
-    rem = ratio
-    while rem > 2.0:
-        stages.append("atempo=2.0")
-        rem /= 2.0
-    stages.append(f"atempo={rem:.4f}")
+    if _has_rubberband(ff):
+        af = f"rubberband=tempo={ratio:.4f}:pitch=1.0:formant=preserved"
+    else:
+        stages: list[str] = []
+        rem = ratio
+        while rem > 2.0:
+            stages.append("atempo=2.0")
+            rem /= 2.0
+        stages.append(f"atempo={rem:.4f}")
+        af = ",".join(stages)
     try:
         subprocess.run(
             [
                 ff, "-hide_banner", "-loglevel", "error", "-y",
-                "-i", in_p, "-filter:a", ",".join(stages), "-ar", str(sr), "-ac", "1", out_p,
+                "-i", in_p, "-filter:a", af, "-ar", str(sr), "-ac", "1", out_p,
             ],
             check=True,
         )

@@ -40,6 +40,8 @@ public partial class MainWindow
     private List<UIElement>? _activeEraseStroke;
     private Point _eraseLastPt;
     private DispatcherTimer? _pictureAdjustTimer;
+    private CancellationTokenSource? _pictureRenderCts;
+    private int _pictureRenderGen;
     private bool _pictureFilmstripSyncing;
     private string? _pictureFilmstripDir;
     private bool _pictureFilmstripIsExplicit;
@@ -63,6 +65,8 @@ public partial class MainWindow
         _pictureRotationDeg = 0;
         _pictureZoomFactor = 0;
         _pictureCompareMode = false;
+        PictureBeforeAfter.SetRotation(0);
+        PictureBeforeAfter.ResetZoom();
         ApplyPictureTransform();
         PictureRestoreBar.Visibility = Visibility.Collapsed;
         PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
@@ -240,7 +244,7 @@ public partial class MainWindow
             return;
         }
 
-        const int maxThumbnails = 80;
+        const int maxThumbnails = 500;
         string[] files;
         if (_pictureSequence.Count <= maxThumbnails)
         {
@@ -478,6 +482,7 @@ public partial class MainWindow
             return;
         }
         _pictureRotationDeg = (_pictureRotationDeg + 90) % 360;
+        PictureBeforeAfter.SetRotation(_pictureRotationDeg);
         ApplyPictureTransform();
     }
 
@@ -621,10 +626,40 @@ public partial class MainWindow
         double warmth = PictureWarmthSlider.Value;
         double tint = PictureTintSlider?.Value ?? 0;
         double sharp = PictureSharpnessSlider.Value;
-        BitmapSource rendered = (Math.Abs(shadows) < 0.5 && Math.Abs(warmth) < 0.5 && Math.Abs(tint) < 0.5 && Math.Abs(sharp) < 0.5)
-            ? baseSrc
-            : ApplyQuickLightAndColor(baseSrc, shadows, warmth, sharp, previewMaxDim: 1200, tint: tint);
+        bool needsPixelPass = Math.Abs(shadows) >= 0.5 || Math.Abs(warmth) >= 0.5 || Math.Abs(tint) >= 0.5 || Math.Abs(sharp) >= 0.5;
+        if (!needsPixelPass)
+        {
+            _pictureRenderCts?.Cancel();
+            ApplyRenderedPictureToUi(baseSrc);
+            return;
+        }
 
+        int gen = Interlocked.Increment(ref _pictureRenderGen);
+        _pictureRenderCts?.Cancel();
+        _pictureRenderCts?.Dispose();
+        CancellationTokenSource cts = new();
+        _pictureRenderCts = cts;
+        BitmapSource frozenBase = baseSrc;
+        if (!frozenBase.IsFrozen && frozenBase.CanFreeze) frozenBase.Freeze();
+
+        _ = Task.Run(() => ApplyQuickLightAndColor(frozenBase, shadows, warmth, sharp, previewMaxDim: 1200, tint: tint), cts.Token)
+            .ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully && !cts.IsCancellationRequested && gen == _pictureRenderGen)
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (gen == _pictureRenderGen)
+                        {
+                            ApplyRenderedPictureToUi(t.Result);
+                        }
+                    });
+                }
+            }, TaskScheduler.Default);
+    }
+
+    private void ApplyRenderedPictureToUi(BitmapSource rendered)
+    {
         PictureMainImage.Source = rendered;
         if (_enhancedPictureBitmap is not null)
         {
@@ -896,6 +931,10 @@ public partial class MainWindow
         {
             finalImg = new TransformedBitmap(finalImg, new RotateTransform(_pictureRotationDeg));
         }
+        if (finalImg.CanFreeze && !finalImg.IsFrozen)
+        {
+            finalImg.Freeze();
+        }
         return finalImg;
     }
 
@@ -928,48 +967,157 @@ public partial class MainWindow
         ShowToast("Copied photo to clipboard.", null);
     }
 
-    private void PictureSaveCopy_Click(object sender, RoutedEventArgs e)
+    private async void PictureSaveCopy_Click(object sender, RoutedEventArgs e)
     {
         if (_currentPicturePath is not { } path || _originalPictureBitmap is null)
         {
             ShowToast("Open a photo first.", null);
             return;
         }
+        if (PictureSaveCopyBtn is not null) PictureSaveCopyBtn.IsEnabled = false;
         try
         {
-            BitmapSource finalImg = BuildFinalPictureBitmap() ?? _originalPictureBitmap;
+            BitmapSource origSnap = _originalPictureBitmap;
+            if (origSnap.CanFreeze && !origSnap.IsFrozen) origSnap.Freeze();
+            BitmapSource? enhSnap = _enhancedPictureBitmap;
+            if (enhSnap is not null && enhSnap.CanFreeze && !enhSnap.IsFrozen) enhSnap.Freeze();
+            double strength = (PictureStrengthSlider?.Value ?? 100.0) / 100.0;
+            double shadows = PictureShadowsSlider.Value;
+            double warmth = PictureWarmthSlider.Value;
+            double tint = PictureTintSlider?.Value ?? 0;
+            double sharp = PictureSharpnessSlider.Value;
+            int rotDeg = _pictureRotationDeg;
+            bool hasAlphaCutout = string.Equals(_activeEnhancedLabel, "Cutout", StringComparison.OrdinalIgnoreCase);
+
+            string srcExt = Path.GetExtension(path).ToLowerInvariant();
+            string saveExt = hasAlphaCutout ? ".png" : srcExt switch
+            {
+                ".jpg" or ".jpeg" => ".jpg",
+                ".webp" => ".webp",
+                _ => ".png"
+            };
 
             string dir = Path.GetDirectoryName(path) ?? string.Empty;
             string stem = Path.GetFileNameWithoutExtension(path);
-            string target = Path.Combine(dir, $"{stem} (edited).png");
+            string target = Path.Combine(dir, $"{stem} (edited){saveExt}");
             for (int n = 2; File.Exists(target); n++)
             {
-                target = Path.Combine(dir, $"{stem} (edited {n}).png");
+                target = Path.Combine(dir, $"{stem} (edited {n}){saveExt}");
             }
 
-            string partTarget = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.png");
-            try
+            ActionStatusText.Text = $"Saving {Path.GetFileName(target)} (preserving format & EXIF)…";
+            await Task.Run(() =>
             {
-                if (File.Exists(partTarget)) File.Delete(partTarget);
-                using (FileStream fs = File.Create(partTarget))
+                BitmapSource baseSrc = enhSnap is not null
+                    ? PictureBlendService.Blend(origSnap, enhSnap, strength)
+                    : origSnap;
+                BitmapSource finalImg = Math.Abs(shadows) > 0.5 || Math.Abs(warmth) > 0.5 || Math.Abs(tint) > 0.5 || Math.Abs(sharp) > 0.5
+                    ? ApplyQuickLightAndColor(baseSrc, shadows, warmth, sharp, previewMaxDim: 0, tint: tint)
+                    : baseSrc;
+                if (rotDeg != 0)
                 {
-                    PngBitmapEncoder enc = new();
-                    enc.Frames.Add(BitmapFrame.Create(finalImg));
-                    enc.Save(fs);
+                    TransformedBitmap tb = new(finalImg, new RotateTransform(rotDeg));
+                    tb.Freeze();
+                    finalImg = tb;
                 }
-                File.Move(partTarget, target, overwrite: false);
-            }
-            finally
-            {
-                try { if (File.Exists(partTarget)) File.Delete(partTarget); } catch { }
-            }
+                SavePictureAtomicPreserveFormatAndExif(finalImg, path, target, saveExt);
+            });
+
             RememberCopy(target, "Edited photo");
             RefreshPictureFilmstripAfterOutput(path, target);
-            ShowToast($"Saved copy: {Path.GetFileName(target)}", target);
+            ActionStatusText.Text = $"Saved copy: {Path.GetFileName(target)}";
+            ShowToast($"Saved copy (format & EXIF preserved): {Path.GetFileName(target)}", target);
         }
         catch (Exception ex)
         {
             ShowToast($"Could not save photo copy: {ex.Message}", null);
+        }
+        finally
+        {
+            if (PictureSaveCopyBtn is not null) PictureSaveCopyBtn.IsEnabled = true;
+        }
+    }
+
+    internal static void SavePictureAtomicPreserveFormatAndExif(
+        BitmapSource finalImg, string sourcePath, string targetPath, string saveExt)
+    {
+        string dir = Path.GetDirectoryName(targetPath) ?? string.Empty;
+        string partTarget = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(targetPath) + ".part" + saveExt);
+        string tempPng = Path.Combine(Path.GetTempPath(), $"lowbeam_save_{Guid.NewGuid():N}.png");
+        try
+        {
+            if (File.Exists(partTarget)) File.Delete(partTarget);
+
+            // Preserve EXIF + ICC via Pillow when saving JPEG/WebP/PNG and vision python is available
+            if (saveExt is ".jpg" or ".jpeg" or ".webp" && File.Exists(LowbeamPaths.VisionPython))
+            {
+                using (FileStream fs = File.Create(tempPng))
+                {
+                    PngBitmapEncoder png = new();
+                    png.Frames.Add(BitmapFrame.Create(finalImg));
+                    png.Save(fs);
+                }
+                string pyCode = "import sys, os; from PIL import Image; " +
+                    "src, tmp_in, out_p = sys.argv[1], sys.argv[2], sys.argv[3]; " +
+                    "im = Image.open(tmp_in); kw = {}; " +
+                    "ext = os.path.splitext(out_p)[1].lower(); " +
+                    "im = im.convert('RGB') if ext in ('.jpg', '.jpeg') else im; " +
+                    "kw.update({'quality': 95, 'subsampling': 0} if ext in ('.jpg', '.jpeg') else ({'quality': 94} if ext == '.webp' else {})); " +
+                    "orig = Image.open(src) if os.path.isfile(src) else None; " +
+                    "(kw.__setitem__('exif', orig.info['exif']) if orig and 'exif' in orig.info else None); " +
+                    "(kw.__setitem__('icc_profile', orig.info['icc_profile']) if orig and 'icc_profile' in orig.info else None); " +
+                    "(orig.close() if orig else None); im.save(out_p, **kw)";
+                ProcessStartInfo psi = new()
+                {
+                    FileName = LowbeamPaths.VisionPython,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardError = true
+                };
+                foreach (string a in new[] { "-I", "-c", pyCode, sourcePath, tempPng, partTarget }) psi.ArgumentList.Add(a);
+                using Process? p = Process.Start(psi);
+                if (p is not null)
+                {
+                    _ = p.StandardError.ReadToEnd();
+                    p.WaitForExit(15_000);
+                }
+                if (File.Exists(partTarget) && new FileInfo(partTarget).Length > 128)
+                {
+                    File.Move(partTarget, targetPath, overwrite: false);
+                    return;
+                }
+            }
+
+            // Native WPF fallback (JPEG Q95 with cloned BitmapMetadata or PNG)
+            using (FileStream fs = File.Create(partTarget))
+            {
+                BitmapMetadata? meta = null;
+                if (saveExt is ".jpg" or ".jpeg" && File.Exists(sourcePath))
+                {
+                    try
+                    {
+                        using FileStream origFs = File.OpenRead(sourcePath);
+                        BitmapDecoder dec = BitmapDecoder.Create(origFs, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                        if (dec.Frames.Count > 0 && dec.Frames[0].Metadata is BitmapMetadata m)
+                        {
+                            meta = m.Clone() as BitmapMetadata;
+                        }
+                    }
+                    catch { }
+                }
+
+                BitmapEncoder enc = saveExt is ".jpg" or ".jpeg"
+                    ? new JpegBitmapEncoder { QualityLevel = 95 }
+                    : new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(finalImg, null, meta, null));
+                enc.Save(fs);
+            }
+            File.Move(partTarget, targetPath, overwrite: false);
+        }
+        finally
+        {
+            try { if (File.Exists(tempPng)) File.Delete(tempPng); } catch { }
+            try { if (File.Exists(partTarget)) File.Delete(partTarget); } catch { }
         }
     }
 
@@ -989,8 +1137,12 @@ public partial class MainWindow
         {
             _eraseStrokeHistory.Clear();
             EraseMaskCanvas.Children.Clear();
-            EraseMaskCanvas.Width = PictureMainImage.ActualWidth > 10 ? PictureMainImage.ActualWidth : _originalPictureBitmap.PixelWidth;
-            EraseMaskCanvas.Height = PictureMainImage.ActualHeight > 10 ? PictureMainImage.ActualHeight : _originalPictureBitmap.PixelHeight;
+            // Reset zoom/rotation preview alignment so brush strokes map pixel-accurately to source image dimensions
+            double w = PictureMainImage.ActualWidth > 10 ? PictureMainImage.ActualWidth : _originalPictureBitmap.PixelWidth;
+            double h = PictureMainImage.ActualHeight > 10 ? PictureMainImage.ActualHeight : _originalPictureBitmap.PixelHeight;
+            EraseMaskCanvas.Width = w;
+            EraseMaskCanvas.Height = h;
+            EraseMaskCanvas.LayoutTransform = PictureMainImage.LayoutTransform;
             EraseMaskCanvas.Visibility = Visibility.Visible;
             EraseToolbar.Visibility = Visibility.Visible;
             PictureCompareToggleBtn.Visibility = Visibility.Collapsed;
@@ -1165,7 +1317,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task RunPictureAiPythonToolAsync(string tag, string inputPath, string? maskPath)
+    private async Task RunPictureAiPythonToolAsync(string tag, string inputPath, string? maskPath, CancellationToken? externalCancellation = null, bool rethrowOnFailure = false)
     {
         string pythonExe = File.Exists(LowbeamPaths.VisionPython)
             ? LowbeamPaths.VisionPython
@@ -1230,9 +1382,18 @@ public partial class MainWindow
             ShowToast("OmniGen local photo editor weights are not installed in Components\\Models\\OmniGen.", null);
             return;
         }
+        if (tag == "kandinsky" && CloudGpuService.IsCloudEnabledAndReady())
+        {
+            await RunPictureCloudOffloadAsync(
+                "kandinsky",
+                $"Kandinsky {kandinskyScale}× Rescue (Cloud Colab)",
+                inputPath,
+                new Dictionary<string, object> { ["scale"] = kandinskyScale, ["creativity"] = kandinskyCreativity });
+            return;
+        }
         if (tag == "kandinsky" && !File.Exists(kandinskyWeights))
         {
-            ShowToast("Kandinsky ImageSR 2.0 weights are not installed in Components\\Models\\KandinskySR.", null);
+            ShowToast("Kandinsky ImageSR 2.0 weights are not installed locally — enable Cloud GPU (Colab) or install weights.", null);
             return;
         }
         if (tag == "upscale" && !useFastPulse && upscaleModel is null && !useRealEsrganFallback)
@@ -1267,16 +1428,18 @@ public partial class MainWindow
             }
             if (EraseToolbar is not null) EraseToolbar.Visibility = Visibility.Collapsed;
         }
-        using CancellationTokenSource picCts = new();
+        using CancellationTokenSource picCts = externalCancellation is CancellationToken extCt
+            ? CancellationTokenSource.CreateLinkedTokenSource(extCt)
+            : new();
         _pictureAiCts = picCts;
         SetPictureAiButtonsEnabled(false);
         if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Visible;
-        if (PictureAiProgressBar is not null)
+        if (!rethrowOnFailure && PictureAiProgressBar is not null)
         {
             PictureAiProgressBar.IsIndeterminate = true;
             PictureAiProgressBar.Value = 0;
         }
-        if (PictureAiProgressText is not null) PictureAiProgressText.Text = $"{label}…";
+        if (!rethrowOnFailure && PictureAiProgressText is not null) PictureAiProgressText.Text = $"{label}…";
         try
         {
             using (FileStream fs = File.Create(tempIn))
@@ -1424,10 +1587,12 @@ public partial class MainWindow
         }
         catch (OperationCanceledException)
         {
+            if (rethrowOnFailure) throw;
             ShowToast($"{label} cancelled.", null);
         }
         catch (Exception ex)
         {
+            if (rethrowOnFailure) throw;
             ShowToast($"{label}: {ex.Message}", null);
         }
         finally
@@ -1435,7 +1600,7 @@ public partial class MainWindow
             _pictureAiCts = null;
             EndGpuWorkflow(label);
             SetPictureAiButtonsEnabled(true);
-            if (PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Collapsed;
+            if (!rethrowOnFailure && PictureAiProgressPanel is not null) PictureAiProgressPanel.Visibility = Visibility.Collapsed;
             try { if (File.Exists(tempIn)) File.Delete(tempIn); } catch (IOException) { }
             try { if (File.Exists(outPath + ".part.png")) File.Delete(outPath + ".part.png"); } catch (IOException) { }
         }

@@ -58,15 +58,28 @@ public partial class MainWindow
     private bool AnyScreenOpen =>
         LibraryOverlay.IsVisible || HistoryOverlay.IsVisible ||
         TranscriptOverlay.IsVisible || SettingsOverlay.IsVisible ||
-        CommandPaletteOverlay.IsVisible;
+        CommandPaletteOverlay.IsVisible ||
+        (ShortcutSheetOverlay is { IsVisible: true });
 
     // The video surface is a native window and always draws above WPF, so it must step aside
     // whenever another screen or non-Watch mode is open on top of it.
     private void UpdateVideoStageVisibility()
     {
         bool watchMode = _activeMode == AppMode.Watch;
+        bool modalOverVideo = watchMode && _videoPlaying && AnyScreenOpen && !_audioOnly;
         VideoStage.Visibility = watchMode && _videoPlaying && !AnyScreenOpen && !_audioOnly ? Visibility.Visible : Visibility.Collapsed;
         AudioStage.Visibility = watchMode && _videoPlaying && !AnyScreenOpen && _audioOnly ? Visibility.Visible : Visibility.Collapsed;
+        if (VideoFrozenBackdropImage is not null)
+        {
+            if (!modalOverVideo)
+            {
+                VideoFrozenBackdropImage.Visibility = Visibility.Collapsed;
+            }
+            else if (VideoFrozenBackdropImage.Source is not null)
+            {
+                VideoFrozenBackdropImage.Visibility = Visibility.Visible;
+            }
+        }
         if (VideoStage.Visibility != Visibility.Visible)
         {
             _zoomBoxOverlay?.Hide();
@@ -106,19 +119,22 @@ public partial class MainWindow
         _videoHost = new VideoSurfaceHost();
         VideoStage.Child = _videoHost;
         _videoHost.VideoClicked += OnVideoClicked;
+        _videoHost.VideoRightClicked += (_, _) => ShowVideoContextMenu();
         _videoHost.VideoWheel += HandleVideoWheel;
         _videoHost.FilesDropped += paths => Dispatcher.BeginInvoke(() => _ = HandleDroppedPathsAsync(paths));
         EnsureFullscreenTimer();
         Closing += (_, _) =>
         {
             _closing = true;
+            SaveCurrentPerFileState();
+            _mediaInfoHud?.Hide();
             _refreshTimer.Stop();
             ShutdownEmbeddedEngine();
         };
         foreach (System.Windows.UIElement overlay in new System.Windows.UIElement[]
         {
-            LibraryOverlay, HistoryOverlay, TranscriptOverlay, SettingsOverlay, CommandPaletteOverlay
-        })
+            LibraryOverlay, HistoryOverlay, TranscriptOverlay, SettingsOverlay, CommandPaletteOverlay, ShortcutSheetOverlay
+        }.Where(o => o is not null))
         {
             overlay.IsVisibleChanged += (_, _) => UpdateVideoStageVisibility();
         }
@@ -407,6 +423,11 @@ public partial class MainWindow
             }
 
             SyncEmbeddedReport();
+            ApplySavedPerFileState(mediaPath);
+            LoadNativeChaptersForMedia();
+            RefreshTimingReadout();
+            RefreshDualSubtracksCombo();
+            UpdateActiveAudioChainPill();
             EngineSnapshot? opened = _engine.Read();
             RecordRecentOpen(
                 mediaPath,

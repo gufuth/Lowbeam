@@ -869,9 +869,20 @@ internal static class EnhanceCopyService
                 Path.GetFileName(media),
                 async (ctx, jobToken) =>
                 {
+                    Directory.CreateDirectory(work);
+                    if (effectiveEngine is "stem_fission_small" or "stem_fission_large")
+                    {
+                        string sfModel = effectiveEngine == "stem_fission_large" ? "v1-Large" : "v1-Small";
+                        ctx.ReportProgress(15, $"Running Meta Stem-Fission ({sfModel})…");
+                        string vPath = Path.Combine(work, "voice.wav");
+                        string mPath = Path.Combine(work, "music.wav");
+                        await AudioPipelineService.RunStemFissionAsync(
+                            media, sfModel, vPath, mPath, muxVideo: false, 0.0, seconds,
+                            (pct, msg) => ctx.ReportProgress(pct, msg), jobToken).ConfigureAwait(false);
+                        return File.Exists(vPath) && new FileInfo(vPath).Length > 4096;
+                    }
                     ctx.ReportProgress(20, "Separating voices & effects from music & singing…");
                     string script = LowbeamPaths.AudioSeparateScript;
-                    Directory.CreateDirectory(work);
                     await RunStreamingAsync(VenvPythonFor(tool), folder: Path.GetDirectoryName(script), jobToken,
                         line =>
                         {
@@ -2142,7 +2153,8 @@ internal static class EnhanceCopyService
         double durationSeconds,
         double fullMediaSeconds,
         Action<string> status,
-        CancellationToken cancellation)
+        CancellationToken cancellation,
+        string? preCleanedVoicePath = null)
     {
         if (!File.Exists(LowbeamPaths.QwenPython) || !File.Exists(LowbeamPaths.VoiceDubSwapScript) || FindQwenTtsModelDir() is null)
         {
@@ -2155,18 +2167,21 @@ internal static class EnhanceCopyService
         }
 
         // Step 1 (OUTSIDE the Qwen3-TTS GPU slot so single-GPU queue never deadlocks):
-        // Separate clean vocal stem + background music/FX via Bandit v2 when needed.
-        string? autoRefStem = null;
+        // Honor active pre-cleaned audio and user's chosen stem engine (fallback to bandit_v2).
+        string? autoRefStem = !string.IsNullOrWhiteSpace(preCleanedVoicePath) && File.Exists(preCleanedVoicePath)
+            ? preCleanedVoicePath
+            : null;
         string? bgAudioPath = null;
-        bool needSplit = keepOriginalBackgroundFx || string.IsNullOrWhiteSpace(uploadedVoiceRefPath);
+        string dubEngine = string.IsNullOrWhiteSpace(StemEngine) ? "bandit_v2" : StemEngine;
+        bool needSplit = keepOriginalBackgroundFx || (string.IsNullOrWhiteSpace(uploadedVoiceRefPath) && autoRefStem is null);
         if (needSplit && fullMediaSeconds >= 1 && fullMediaSeconds <= SubtitleVoiceMaxSeconds)
         {
-            status("Separating speech from background music & effects (Bandit v2)…");
-            string cacheFolder = MusicOffCacheFolder(media, "bandit_v2");
-            string? voiceStem = MusicOffCachedVoice(media, "bandit_v2")
-                ?? await SeparateVoiceForSubtitlesAsync(media, fullMediaSeconds, cacheFolder, cancellation, forAsr: false, engine: "bandit_v2").ConfigureAwait(false);
-            string musicStem = MusicOffMusicPath(media, "bandit_v2");
-            if (!string.IsNullOrWhiteSpace(voiceStem) && File.Exists(voiceStem))
+            status($"Separating speech from background music & effects ({dubEngine})…");
+            string cacheFolder = MusicOffCacheFolder(media, dubEngine);
+            string? voiceStem = MusicOffCachedVoice(media, dubEngine)
+                ?? await SeparateVoiceForSubtitlesAsync(media, fullMediaSeconds, cacheFolder, cancellation, forAsr: false, engine: dubEngine).ConfigureAwait(false);
+            string musicStem = MusicOffMusicPath(media, dubEngine);
+            if (autoRefStem is null && !string.IsNullOrWhiteSpace(voiceStem) && File.Exists(voiceStem))
             {
                 autoRefStem = voiceStem;
             }
@@ -2465,6 +2480,35 @@ internal static class EnhanceCopyService
                 await ApplyLookFilterInPlaceAsync(ffmpeg.FfmpegPath, singleResult, lookFilter, durationSeconds, status, cancellation).ConfigureAwait(false);
             }
             return singleResult;
+        }
+
+        if (useCloudGpu && ordered.Count > 1 && ordered.All(CloudGpuService.IsSupportedTool))
+        {
+            string origDir = Path.GetDirectoryName(media)!;
+            string origStem = Path.GetFileNameWithoutExtension(media);
+            string tag = string.Join('+', ordered) + " cloud";
+            string target = Path.Combine(origDir, $"{origStem} ({tag}).mp4");
+            for (int n = 2; File.Exists(target); n++)
+            {
+                target = Path.Combine(origDir, $"{origStem} ({tag} {n}).mp4");
+            }
+            CloudToolSpec[] specs = ordered.Select(id => new CloudToolSpec(id)).ToArray();
+            string cloudOut = await CloudGpuService.RunCloudBatchedVideoJobAsync(
+                specs,
+                $"{ordered.Count}× Tandem Cloud AI",
+                media,
+                startSeconds,
+                durationSeconds,
+                target,
+                maskPath: null,
+                ffmpeg,
+                status,
+                cancellation).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(lookFilter) && lookFilter != "null" && File.Exists(cloudOut))
+            {
+                await ApplyLookFilterInPlaceAsync(ffmpeg.FfmpegPath, cloudOut, lookFilter, durationSeconds, status, cancellation).ConfigureAwait(false);
+            }
+            return cloudOut;
         }
 
         string pipeWork = Path.Combine(Path.GetTempPath(), "lowbeam_pipe_" + Guid.NewGuid().ToString("N"));

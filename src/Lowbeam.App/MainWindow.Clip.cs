@@ -18,11 +18,81 @@ public partial class MainWindow
     private long? _clipIn;
     private long? _clipOut;
     private string? _clipMedia;
+    private readonly List<(long StartMs, long EndMs)> _clipSegments = [];
+    private bool _clipRemoveMiddleMode;
     private DispatcherTimer? _clipWatch;
     private bool _clipSavingNow;
     private long[] _clipKeyframesMs = [];
     private string? _clipKeyframesMedia;
     private CancellationTokenSource? _clipKeyframeCts;
+    private long[] _chapterTimestampsMs = [];
+
+    internal static IReadOnlyList<(long StartMs, long EndMs)> ComputeEffectiveSegments(
+        IReadOnlyList<(long StartMs, long EndMs)> marked,
+        bool removeMiddle,
+        long durationMs)
+    {
+        if (durationMs <= 0) return [];
+        List<(long StartMs, long EndMs)> clean = marked
+            .Select(s => (Math.Clamp(Math.Min(s.StartMs, s.EndMs), 0, durationMs), Math.Clamp(Math.Max(s.StartMs, s.EndMs), 0, durationMs)))
+            .Where(s => s.Item2 - s.Item1 >= 250)
+            .OrderBy(s => s.Item1)
+            .ToList();
+        if (clean.Count == 0) return [];
+
+        // Merge overlapping/adjacent marked segments
+        List<(long StartMs, long EndMs)> merged = [clean[0]];
+        for (int i = 1; i < clean.Count; i++)
+        {
+            var prev = merged[^1];
+            if (clean[i].StartMs <= prev.EndMs + 100)
+                merged[^1] = (prev.StartMs, Math.Max(prev.EndMs, clean[i].EndMs));
+            else
+                merged.Add(clean[i]);
+        }
+
+        if (!removeMiddle) return merged;
+
+        // Invert marked segments: keep everything OUTSIDE the marked cut-out ranges
+        List<(long StartMs, long EndMs)> kept = [];
+        long cursor = 0;
+        foreach ((long s, long e) in merged)
+        {
+            if (s - cursor >= 250) kept.Add((cursor, s));
+            cursor = Math.Max(cursor, e);
+        }
+        if (durationMs - cursor >= 250) kept.Add((cursor, durationMs));
+        return kept;
+    }
+
+    private void ClipAddSegment_Click(object sender, RoutedEventArgs e)
+    {
+        if (ClipRange() is not { } r) return;
+        _clipSegments.Add((r.Start, r.End));
+        _clipIn = null;
+        _clipOut = null;
+        ActionStatusText.Text = _clipRemoveMiddleMode
+            ? $"Marked {_clipSegments.Count} middle section(s) to cut out"
+            : $"Added segment #{_clipSegments.Count} ({ClipTime(r.Start)}–{ClipTime(r.End)})";
+        UpdateClipUi(skipKeyframeReload: true);
+        SyncEnhanceRangeUi();
+    }
+
+    private void ClipClearSegments_Click(object sender, RoutedEventArgs e)
+    {
+        _clipSegments.Clear();
+        ActionStatusText.Text = "Cleared saved segments";
+        UpdateClipUi(skipKeyframeReload: true);
+    }
+
+    private void ClipCutMode_Click(object sender, RoutedEventArgs e)
+    {
+        _clipRemoveMiddleMode = ClipRemoveMiddleToggle?.IsChecked == true;
+        ActionStatusText.Text = _clipRemoveMiddleMode
+            ? "Cut Mode: Remove Middle (marked range(s) will be cut out)"
+            : "Cut Mode: Keep Marked (marked range(s) will be kept)";
+        UpdateClipUi(skipKeyframeReload: true);
+    }
 
     internal static long[] ParsePacketKeyframesMs(string ffprobeCsv)
     {
@@ -125,11 +195,19 @@ public partial class MainWindow
     }
 
     private static readonly System.Windows.Media.Brush KeyframeTickBrush = CreateFrozenKeyframeBrush();
+    private static readonly System.Windows.Media.Brush ChapterTickBrush = CreateFrozenChapterBrush();
     private bool _syncingClipPreset;
 
     private static System.Windows.Media.Brush CreateFrozenKeyframeBrush()
     {
         System.Windows.Media.SolidColorBrush b = new(System.Windows.Media.Color.FromArgb(0x99, 0x5E, 0xA8, 0xDC));
+        b.Freeze();
+        return b;
+    }
+
+    private static System.Windows.Media.Brush CreateFrozenChapterBrush()
+    {
+        System.Windows.Media.SolidColorBrush b = new(System.Windows.Media.Color.FromArgb(0xE0, 0xE6, 0xBC, 0x6A));
         b.Freeze();
         return b;
     }
@@ -182,20 +260,36 @@ public partial class MainWindow
         ClipKeyframeCanvas.Children.Clear();
         double max = TimelineSlider?.Maximum ?? 0;
         double width = ClipKeyframeCanvas.ActualWidth;
-        if (ClipPanel?.Visibility != Visibility.Visible || _clipKeyframesMs.Length == 0 || max <= 0 || width <= 8)
+        bool showKf = ClipPanel?.Visibility == Visibility.Visible && _clipKeyframesMs.Length > 0;
+        bool showCh = _chapterTimestampsMs.Length > 0;
+        if ((!showKf && !showCh) || max <= 0 || width <= 8)
         {
             ClipKeyframeCanvas.Visibility = Visibility.Collapsed;
             return;
         }
         ClipKeyframeCanvas.Visibility = Visibility.Visible;
-        int stride = Math.Max(1, _clipKeyframesMs.Length / 180);
-        for (int i = 0; i < _clipKeyframesMs.Length; i += stride)
+        if (showKf)
         {
-            double x = Math.Clamp(_clipKeyframesMs[i] / max, 0, 1) * width;
-            System.Windows.Shapes.Rectangle r = new() { Width = 1.5, Height = 6, Fill = KeyframeTickBrush };
-            Canvas.SetLeft(r, x);
-            Canvas.SetTop(r, 17);
-            ClipKeyframeCanvas.Children.Add(r);
+            int stride = Math.Max(1, _clipKeyframesMs.Length / 180);
+            for (int i = 0; i < _clipKeyframesMs.Length; i += stride)
+            {
+                double x = Math.Clamp(_clipKeyframesMs[i] / max, 0, 1) * width;
+                System.Windows.Shapes.Rectangle r = new() { Width = 1.5, Height = 6, Fill = KeyframeTickBrush };
+                Canvas.SetLeft(r, x);
+                Canvas.SetTop(r, 17);
+                ClipKeyframeCanvas.Children.Add(r);
+            }
+        }
+        if (showCh)
+        {
+            for (int i = 0; i < _chapterTimestampsMs.Length; i++)
+            {
+                double x = Math.Clamp(_chapterTimestampsMs[i] / max, 0, 1) * width;
+                System.Windows.Shapes.Rectangle r = new() { Width = 2.0, Height = 10, Fill = ChapterTickBrush };
+                Canvas.SetLeft(r, x);
+                Canvas.SetTop(r, 2);
+                ClipKeyframeCanvas.Children.Add(r);
+            }
         }
     }
 
@@ -264,6 +358,9 @@ public partial class MainWindow
     {
         _clipIn = null;
         _clipOut = null;
+        _clipSegments.Clear();
+        _clipRemoveMiddleMode = false;
+        if (ClipRemoveMiddleToggle is not null) ClipRemoveMiddleToggle.IsChecked = false;
         _clipWatch?.Stop();
         if (ClipLoopToggle is not null) ClipLoopToggle.IsChecked = false;
         if (!string.Equals(_clipKeyframesMedia, _ownedMediaPath, StringComparison.OrdinalIgnoreCase))
@@ -397,6 +494,35 @@ public partial class MainWindow
         }
 
         string presetTag = (ClipExportPresetCombo?.SelectedItem as ComboBoxItem)?.Tag as string ?? (CutExactBox.IsChecked == true ? "h264_nvenc" : "copy");
+        if (presetTag == "vmaf_shrink")
+        {
+            VmafShrinkRun_Click(ClipSaveButton, new RoutedEventArgs());
+            return;
+        }
+
+        // Multi-segment Keep or Remove-Middle mode
+        if (_clipSegments.Count > 0 || _clipRemoveMiddleMode)
+        {
+            List<(long StartMs, long EndMs)> rawMarked = [.. _clipSegments];
+            if (_clipIn is not null || _clipOut is not null)
+            {
+                rawMarked.Add((range.Start, range.End));
+            }
+            long totalMs = (long)Math.Max(1, TimelineSlider.Maximum);
+            IReadOnlyList<(long StartMs, long EndMs)> keepSegs = ComputeEffectiveSegments(rawMarked, _clipRemoveMiddleMode, totalMs);
+            if (keepSegs.Count == 0)
+            {
+                ActionStatusText.Text = "Nothing left to keep after removing those sections.";
+                return;
+            }
+            if (keepSegs.Count > 1 || _clipRemoveMiddleMode)
+            {
+                await SaveMultiSegmentClipAsync(ffmpeg, media, keepSegs, presetTag);
+                return;
+            }
+            range = keepSegs[0];
+        }
+
         string folder = Path.GetDirectoryName(media) ?? string.Empty;
         string stem = Path.GetFileNameWithoutExtension(media);
         string label = $"{ClipTime(range.Start)}-{ClipTime(range.End)}".Replace(':', '.');
@@ -418,7 +544,7 @@ public partial class MainWindow
 
         _clipSavingNow = true;
         string lookVf = (!audioOnly && ClipIncludeLookCheck?.IsChecked == true && HasActiveLookAdjustments)
-            ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook)
+            ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook, _activeLutPath, _activeLutStrength)
             : "null";
         bool applyLook = lookVf != "null";
         if (applyLook && presetTag is "copy" or "smart_cut")
@@ -567,7 +693,8 @@ public partial class MainWindow
                                     "-hide_banner", "-loglevel", "error", "-stats", "-y",
                                     "-ss", ssArg, "-i", media, "-t", tArg,
                                     "-vf", videoVf,
-                                    "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
+                                    "-c:v", "av1_nvenc", "-preset", "p7", "-tune", "uhq", "-multipass", "fullres",
+                                    "-spatial-aq", "1", "-aq-strength", "8", "-rc", "vbr", "-cq", "24", "-b:v", "0", "-pix_fmt", "p010le",
                                     "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
                                 ]
                                 : [
@@ -579,7 +706,22 @@ public partial class MainWindow
                                 ];
                             int rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
                                 ctx, ffmpeg.FfmpegPath, nvencArgs, clipSeconds,
-                                presetTag == "av1_nvenc" ? "Encoding AV1 (NVENC)…" : "Encoding H.264 (NVENC)…", ct);
+                                presetTag == "av1_nvenc" ? "Encoding AV1 UHQ 10-bit (NVENC)…" : "Encoding H.264 (NVENC)…", ct);
+                            if (rc != 0 && presetTag == "av1_nvenc" && !ct.IsCancellationRequested)
+                            {
+                                // Graceful fallback for non-Ada GPUs or drivers rejecting -tune uhq / p010le
+                                if (File.Exists(partOutput)) { File.Delete(partOutput); }
+                                string[] av1FallbackArgs =
+                                [
+                                    "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                                    "-ss", ssArg, "-i", media, "-t", tArg,
+                                    "-vf", videoVf,
+                                    "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
+                                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
+                                ];
+                                rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                                    ctx, ffmpeg.FfmpegPath, av1FallbackArgs, clipSeconds, "Encoding AV1 (NVENC fallback)…", ct);
+                            }
                             if (rc != 0 && !ct.IsCancellationRequested)
                             {
                                 if (File.Exists(partOutput)) { File.Delete(partOutput); }
@@ -805,6 +947,120 @@ public partial class MainWindow
         }
     }
 
+    private async Task SaveMultiSegmentClipAsync(
+        FfmpegRuntimeValidation ffmpeg,
+        string media,
+        IReadOnlyList<(long StartMs, long EndMs)> segments,
+        string presetTag)
+    {
+        _clipSavingNow = true;
+        bool audioOnly = MediaRegistry.IsAudio(media);
+        string folder = Path.GetDirectoryName(media) ?? string.Empty;
+        string stem = Path.GetFileNameWithoutExtension(media);
+        string ext = audioOnly ? (Path.GetExtension(media) is { Length: > 1 } e ? e : ".m4a") : ".mp4";
+        string tag = _clipRemoveMiddleMode ? "cut-middle" : $"segments-{segments.Count}";
+        string output = Path.Combine(folder, $"{stem} ({tag}){ext}");
+        for (int n = 2; File.Exists(output); n++)
+        {
+            output = Path.Combine(folder, $"{stem} ({tag} {n}){ext}");
+        }
+        string partOutput = Path.Combine(folder, "." + Path.GetFileNameWithoutExtension(output) + ".part" + ext);
+        string workDir = Path.Combine(Path.GetTempPath(), "lowbeam_multiseg_" + Guid.NewGuid().ToString("N"));
+        ActionStatusText.Text = $"Joining {segments.Count} segments cleanly…";
+        try
+        {
+            Directory.CreateDirectory(workDir);
+            string lookVf = (!audioOnly && ClipIncludeLookCheck?.IsChecked == true && HasActiveLookAdjustments)
+                ? ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook, _activeLutPath, _activeLutStrength)
+                : "null";
+            bool applyLook = lookVf != "null";
+            double totalSec = Math.Max(0.5, segments.Sum(s => (s.EndMs - s.StartMs) / 1000.0));
+
+            int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
+                $"Join {segments.Count} segments",
+                Path.GetFileName(media),
+                async (ctx, ct) =>
+                {
+                    List<string> partFiles = [];
+                    for (int i = 0; i < segments.Count; i++)
+                    {
+                        (long sMs, long eMs) = segments[i];
+                        string segPath = Path.Combine(workDir, $"seg_{i:D3}{ext}");
+                        string ss = (sMs / 1000.0).ToString("0.###", CultureInfo.InvariantCulture);
+                        string dur = Math.Max(0.25, (eMs - sMs) / 1000.0).ToString("0.###", CultureInfo.InvariantCulture);
+                        string[] segArgs;
+                        if (audioOnly)
+                        {
+                            segArgs = ["-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-i", media, "-t", dur, "-vn", "-c:a", "aac", "-b:a", "192k", segPath];
+                        }
+                        else if (presetTag == "copy" && !applyLook && !_clipRemoveMiddleMode)
+                        {
+                            segArgs = ["-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-i", media, "-t", dur, "-c", "copy", "-avoid_negative_ts", "make_zero", segPath];
+                        }
+                        else
+                        {
+                            string vf = applyLook ? $"{lookVf},scale=trunc(iw/2)*2:trunc(ih/2)*2" : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+                            segArgs = ["-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-i", media, "-t", dur, "-vf", vf,
+                                "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", segPath];
+                        }
+                        int rc = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, segArgs).ConfigureAwait(false);
+                        if (rc != 0 && !audioOnly && (presetTag != "copy" || applyLook || _clipRemoveMiddleMode))
+                        {
+                            string vf = applyLook ? $"{lookVf},scale=trunc(iw/2)*2:trunc(ih/2)*2" : "scale=trunc(iw/2)*2:trunc(ih/2)*2";
+                            string[] cpuArgs = ["-hide_banner", "-loglevel", "error", "-y", "-ss", ss, "-i", media, "-t", dur, "-vf", vf,
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", segPath];
+                            rc = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, cpuArgs).ConfigureAwait(false);
+                        }
+                        if (rc != 0 || !File.Exists(segPath)) return rc == 0 ? 1 : rc;
+                        partFiles.Add(segPath);
+                        ctx.ReportProgress(10 + ((i + 1) * 75.0 / segments.Count), $"Prepared segment {i + 1}/{segments.Count}…");
+                    }
+
+                    string listPath = Path.Combine(workDir, "concat.txt");
+                    static string Esc(string p) => p.Replace("'", "'\\''", StringComparison.Ordinal);
+                    await File.WriteAllTextAsync(listPath, string.Join('\n', partFiles.Select(p => $"file '{Esc(p)}'")) + "\n", ct).ConfigureAwait(false);
+                    ctx.ReportProgress(90, "Joining segments…");
+                    string[] concatArgs = audioOnly
+                        ? ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", partOutput]
+                        : ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", listPath, "-c", "copy", "-movflags", "+faststart", partOutput];
+                    int crc = await RunDirectCopyTrimAsync(ffmpeg.FfmpegPath, concatArgs).ConfigureAwait(false);
+                    if (crc == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
+                    {
+                        File.Move(partOutput, output, overwrite: false);
+                        ctx.ReportProgress(100, "Done");
+                        return 0;
+                    }
+                    return crc == 0 ? 1 : crc;
+                });
+
+            if (exitCode == 0 && File.Exists(output))
+            {
+                RememberCopy(output, _clipRemoveMiddleMode ? "Cut middle" : $"Joined {segments.Count} segments");
+                ActionStatusText.Text = $"Saved joined copy: {Path.GetFileName(output)}";
+                ShowToast($"Saved joined copy ({segments.Count} segments): {Path.GetFileName(output)}", output);
+            }
+            else
+            {
+                ActionStatusText.Text = "Multi-segment export failed. Your original was not changed.";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            ActionStatusText.Text = "Multi-segment export cancelled.";
+        }
+        catch (Exception ex)
+        {
+            ActionStatusText.Text = $"Multi-segment export failed: {ex.Message}";
+            ShowToast($"Multi-segment export failed: {ex.Message}", null);
+        }
+        finally
+        {
+            _clipSavingNow = false;
+            try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
+            try { if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true); } catch { }
+        }
+    }
+
     private bool _clipHooked;
     private int _draggingClipHandle; // 0 = none, 1 = In, 2 = Out
     private double _clipDragGrabOffsetX;
@@ -923,6 +1179,19 @@ public partial class MainWindow
         double rawX = e.GetPosition(ClipMarks).X - _clipDragGrabOffsetX;
         double frac = Math.Clamp((rawX - thumbInset) / usable, 0.0, 1.0);
         long ms = (long)Math.Round(frac * max);
+        // Subtle magnetic snap to nearby chapter/shot cut ticks (unless Shift is held)
+        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && _chapterTimestampsMs.Length > 0)
+        {
+            long snapTolerance = Math.Max(300L, (long)(max * 0.008));
+            foreach (long ch in _chapterTimestampsMs)
+            {
+                if (Math.Abs(ch - ms) <= snapTolerance)
+                {
+                    ms = ch;
+                    break;
+                }
+            }
+        }
         long minGap = 500;
         if (_draggingClipHandle == 1)
         {
@@ -1026,12 +1295,19 @@ public partial class MainWindow
         {
             ClipDurationText.Text = ClipTime(span);
         }
-        ClipHintText.Text = (_clipIn, _clipOut) switch
+        ClipHintText.Text = (_clipSegments.Count, _clipRemoveMiddleMode, _clipIn, _clipOut) switch
         {
-            (null, null) => "Drag the gold brackets on the bar (or press I / O), then click Save Trim.",
+            ( > 0, true, _, _) => $"Remove Middle: {_clipSegments.Count} cut-out(s) queued · add more or click Save Trim.",
+            ( > 0, false, _, _) => $"Multi-Segment Keep: {_clipSegments.Count} segment(s) queued · add more or click Save Trim.",
+            (0, true, _, _) => "Remove Middle ON — marked range will be cut out and the ends joined cleanly.",
+            (0, false, null, null) => "Drag the gold brackets on the bar (or press I / O), then click Save Trim.",
             _ => "Drag brackets to fine-tune · click times to jump · original never touched."
         };
-        bool canAct = span >= 500 && max >= 500;
+        if (ClipSegmentsCountText is not null)
+        {
+            ClipSegmentsCountText.Text = _clipSegments.Count > 0 ? $"{_clipSegments.Count} seg" : "0 seg";
+        }
+        bool canAct = (span >= 500 || _clipSegments.Count > 0) && max >= 500;
         ClipPlayButton.IsEnabled = canAct;
         ClipSaveButton.IsEnabled = canAct;
         PositionClipMarks();

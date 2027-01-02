@@ -44,7 +44,10 @@ try {
         "python\_codeformer_arch.py", "python\codeformer_video.py", "python\sam2_fx.py", "python\matanyone_cutout.py",
         "python\depth_bokeh.py", "python\voice_dub_swap.py", "python\photo_prompt_edit.py",
         "python\audio_separate.py", "python\birefnet_cutout.py", "python\lama_inpaint.py", "python\ced_tagger.py", "python\kandinsky_sr.py",
-        "python\ocr_frame.py", "python\diarize_speakers.py", "Shaders\lb_whitebalance.glsl", "Shaders\lb_crisp_live.glsl"
+        "python\ocr_frame.py", "python\diarize_speakers.py", "python\transnetv2_shots.py", "python\vmaf_shrink.py",
+        "python\stem_fission_run.py", "python\photo_geometry.py", "python\photo_dedupe.py",
+        "Shaders\lb_whitebalance.glsl", "Shaders\lb_crisp_live.glsl", "Shaders\KrigBilateral.glsl", "Shaders\SSimSuperRes.glsl",
+        "tools\alass\alass-cli.exe"
     )) {
         if (-not (Test-Path (Join-Path $StageDir $req))) {
             throw "Missing staged artifact: $req"

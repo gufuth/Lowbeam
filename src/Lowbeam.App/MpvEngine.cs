@@ -147,11 +147,16 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         _wid = windowHandle;
+        string shaderCacheDir = Path.Combine(LowbeamPaths.AppDataRoot, "Cache", "Shaders");
+        try { Directory.CreateDirectory(shaderCacheDir); } catch { }
         (string, string)[] options =
         [
             ("wid", ((long)windowHandle).ToString(Inv)),
             ("vo", "gpu-next"), ("gpu-api", "d3d11"), ("profile", BaseProfile),
-            ("hwdec", DefaultHwdec), ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
+            ("hwdec", DefaultHwdec), ("hwdec-codecs", "all"),
+            ("gpu-shader-cache-dir", shaderCacheDir),
+            ("icc-profile-auto", "yes"),
+            ("keep-open", "yes"), ("target-colorspace-hint", "auto"),
             ("osd-level", "0"), ("osc", "no"), ("terminal", "no"), ("idle", "yes"),
             ("input-default-bindings", "no"), ("input-vo-keyboard", "no"), ("input-cursor", "no"),
             ("drag-and-drop", "no"),
@@ -173,7 +178,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             mpv_set_option_string(_h, "d3d11-sync-interval", "1");
             mpv_set_option_string(_h, "d3d11-output-format", "rgb10_a2");
             mpv_set_option_string(_h, "d3d11-flip", "yes");
-            mpv_set_option_string(_h, "swapchain-depth", "1");
+            mpv_set_option_string(_h, "swapchain-depth", "2");
         }
 
         string? gpuName = GpuPicker.PickName();
@@ -362,6 +367,7 @@ internal sealed class MpvEngine : IPlaybackEngine
                     if (_started && MatchesExpectedPath())
                     {
                         _loaded = true;
+                        ApplyDolbyVisionPeakGuard();
                     }
 
                     break;
@@ -470,9 +476,15 @@ internal sealed class MpvEngine : IPlaybackEngine
             Set("vid", "auto");
             Set("aid", "auto");
             Set("sid", "auto");
+            Set("secondary-sid", "no");
             Set("audio-files", string.Empty);
             Set("sub-files", string.Empty);
             Set("sub-visibility", "yes");
+            Set("hdr-compute-peak", "yes");
+            _activeLutSourcePath = null;
+            _activeLutStrength = 100.0;
+            _activeLutAppliedPath = null;
+            Set("image-lut", string.Empty);
             Set("pause", "no");
             if (_hwNow != DefaultHwdec)
             {
@@ -575,11 +587,11 @@ internal sealed class MpvEngine : IPlaybackEngine
 
     public string? SetRtx(bool on) => SetUpscaleMode(on ? "rtx" : "off");
 
-    internal string? SetUpscaleMode(string mode)
+    public string? SetUpscaleMode(string mode)
     {
         _upscaleMode = mode.ToLowerInvariant() switch
         {
-            "rtx" or "artcnn" or "crisp" => mode.ToLowerInvariant(),
+            "rtx" or "artcnn" or "crisp" or "cinema" => mode.ToLowerInvariant(),
             _ => "off"
         };
         _rtxWanted = _upscaleMode == "rtx";
@@ -589,6 +601,86 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         return ApplyVideoFilters();
+    }
+
+    private bool _liveDeinterlace;
+    private bool _rtxVideoHdr;
+    private string? _activeLutSourcePath;
+    private double _activeLutStrength = 100.0;
+    private string? _activeLutAppliedPath;
+    private bool _holdingOriginalLut;
+
+    public bool LiveDeinterlace
+    {
+        get => _liveDeinterlace;
+        set
+        {
+            if (_liveDeinterlace == value) return;
+            _liveDeinterlace = value;
+            if (_h != nint.Zero) Set("vf", BuildVf());
+        }
+    }
+
+    public bool RtxVideoHdr
+    {
+        get => _rtxVideoHdr;
+        set
+        {
+            if (_rtxVideoHdr == value) return;
+            _rtxVideoHdr = value;
+            if (_h != nint.Zero) ApplyVideoFilters();
+        }
+    }
+
+    public string? ActiveLutPath => _activeLutSourcePath;
+    public double ActiveLutStrength => _activeLutStrength;
+
+    public bool SetLut(string? cubePath, double strengthPercent = 100.0)
+    {
+        _activeLutStrength = Math.Clamp(strengthPercent, 0.0, 100.0);
+        if (string.IsNullOrWhiteSpace(cubePath) || !File.Exists(cubePath) || _activeLutStrength <= 0.5)
+        {
+            _activeLutSourcePath = string.IsNullOrWhiteSpace(cubePath) ? null : cubePath;
+            _activeLutAppliedPath = null;
+            if (_h != nint.Zero) Set("image-lut", string.Empty);
+            return true;
+        }
+        try
+        {
+            _activeLutSourcePath = Path.GetFullPath(cubePath);
+            _activeLutAppliedPath = LutCubeBlender.PrepareBlendedCube(_activeLutSourcePath, _activeLutStrength);
+            if (_h != nint.Zero && !_holdingOriginalLut)
+            {
+                Set("image-lut", _activeLutAppliedPath);
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog([$"image-lut failed: {ex.Message}"]);
+            return false;
+        }
+    }
+
+    public void SetHoldOriginalLut(bool hold)
+    {
+        _holdingOriginalLut = hold;
+        if (_h == nint.Zero) return;
+        Set("image-lut", hold ? string.Empty : (_activeLutAppliedPath ?? string.Empty));
+    }
+
+    private void ApplyDolbyVisionPeakGuard()
+    {
+        try
+        {
+            double dvProfile = Num("current-tracks/video/dolby-vision-profile") ?? 0;
+            string cm = (_obsColormatrix ?? Str("video-params/colormatrix") ?? string.Empty).ToLowerInvariant();
+            bool isDoVi = dvProfile > 0.5 || cm.Contains("dolbyvision", StringComparison.Ordinal);
+            Set("hdr-compute-peak", isDoVi ? "no" : "yes");
+        }
+        catch
+        {
+        }
     }
 
     private static readonly string ShaderDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Shaders");
@@ -621,7 +713,15 @@ internal sealed class MpvEngine : IPlaybackEngine
                 .Where(System.IO.File.Exists)
                 .Select(p => p.Replace('\\', '/')));
         }
-        if (!skipHeavy && _upscaleMode == "artcnn")
+        if (!skipHeavy && _upscaleMode == "cinema")
+        {
+            string krig = System.IO.Path.Combine(ShaderDir, "KrigBilateral.glsl");
+            string ssim = System.IO.Path.Combine(ShaderDir, "SSimSuperRes.glsl");
+            if (System.IO.File.Exists(krig)) paths.Add(krig.Replace('\\', '/'));
+            if (System.IO.File.Exists(ssim)) paths.Add(ssim.Replace('\\', '/'));
+            Set("scale", "ewa_lanczossharp");
+        }
+        else if (!skipHeavy && _upscaleMode == "artcnn")
         {
             string upShader = System.IO.Path.Combine(ShaderDir, "lb_artcnn_lite.glsl");
             if (System.IO.File.Exists(upShader))
@@ -754,7 +854,7 @@ internal sealed class MpvEngine : IPlaybackEngine
     private double _compareSplitX = 0.5;
     private string? _compareSplitShaderPath;
 
-    internal long PlaybackRestartGeneration => Volatile.Read(ref _playbackRestartGen);
+    public long PlaybackRestartGeneration => Volatile.Read(ref _playbackRestartGen);
     internal event Action? PlaybackRestarted;
     public bool HasCompareTrack => _compareRestoredPath is not null;
     public bool CompareSplitActive => _compareSplitActive;
@@ -770,6 +870,19 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
     }
 
+    private bool _deClip;
+
+    public bool DeClip
+    {
+        get => _deClip;
+        set
+        {
+            if (_deClip == value) return;
+            _deClip = value;
+            ApplyAudioFilters();
+        }
+    }
+
     internal static string BuildAfString(
         double playbackRate,
         bool rubberbandSupported,
@@ -778,7 +891,8 @@ internal sealed class MpvEngine : IPlaybackEngine
         bool voiceSurround,
         bool nightMode,
         bool noiseReduction,
-        bool autoLevelVolume)
+        bool autoLevelVolume,
+        bool deClip = false)
     {
         List<string> chain = [];
         if (Math.Abs(playbackRate - 1.0) > 0.01)
@@ -802,15 +916,21 @@ internal sealed class MpvEngine : IPlaybackEngine
         {
             double effectiveNr = noiseReduction ? Math.Max(nr, 12) : nr;
             string nf = noiseReduction ? "-35" : "-40";
+            // Compose AutoLevel cleanly with VoiceBoost and NightMode instead of silently dropping it.
             string leveler = nightMode
-                ? "speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1"
-                : "dynaudnorm=f=250:g=21:p=0.9:m=25:s=8";
+                ? (autoLevelVolume
+                    ? "speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1,dynaudnorm=f=180:g=15:p=0.9:m=6:r=0.45:n=1"
+                    : "speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1")
+                : (autoLevelVolume
+                    ? "dynaudnorm=f=150:g=15:p=0.9:m=12:r=0.45:n=1"
+                    : "dynaudnorm=f=250:g=21:p=0.9:m=25:s=8");
             lavfi = $"{centre}highpass=f=90,{leveler},afftdn=nr={F(effectiveNr)}:nf={nf}:tn=1,equalizer=f=170:t=o:w=1:g={F(-2 * k)},equalizer=f=1000:t=o:w=1:g={F(2.5 * k)},equalizer=f=3000:t=o:w=1:g={F(3.5 * k)},acompressor=threshold=0.09:ratio={F(2 + 2 * k)}:attack=10:release=250:makeup={F(1 + 2 * k)},alimiter=limit=0.95";
         }
         else if (nightMode)
         {
             string nrPart = noiseReduction ? "afftdn=nr=12:nf=-35:tn=1," : string.Empty;
-            lavfi = $"highpass=f=85,{nrPart}acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=1:link=maximum,speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1";
+            string alPart = autoLevelVolume ? ",dynaudnorm=f=180:g=15:p=0.9:m=6:r=0.45:n=1" : string.Empty;
+            lavfi = $"highpass=f=85,{nrPart}acompressor=threshold=0.1:ratio=3:attack=10:release=200:makeup=1:link=maximum,speechnorm=e=6.25:r=0.00005:t=0.02:c=1.0:p=0.92:l=1{alPart}";
         }
         else if (autoLevelVolume && noiseReduction)
         {
@@ -823,6 +943,11 @@ internal sealed class MpvEngine : IPlaybackEngine
         else if (autoLevelVolume)
         {
             lavfi = "highpass=f=85,dynaudnorm=f=150:g=15:p=0.9:m=4:r=0.45:n=1,alimiter=limit=0.95";
+        }
+
+        if (deClip)
+        {
+            lavfi = string.IsNullOrEmpty(lavfi) ? "adeclip" : $"adeclip,{lavfi}";
         }
 
         if (!string.IsNullOrEmpty(lavfi))
@@ -855,7 +980,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         string af = BuildAfString(
             _playbackRate, _rubberbandSupported,
             _voiceBoost, _voiceAmount, _voiceSurround,
-            _nightMode, _noiseReduction, _autoLevelVolume);
+            _nightMode, _noiseReduction, _autoLevelVolume, _deClip);
         Set("af", af);
     }
 
@@ -1238,12 +1363,89 @@ internal sealed class MpvEngine : IPlaybackEngine
     private bool _flipH;
     private bool _flipV;
 
+    public double GetDelaySeconds(bool audio) => HasMedia ? Math.Round(Num(audio ? "audio-delay" : "sub-delay") ?? 0.0, 2) : 0.0;
+
+    public void ResetDelay(bool audio)
+    {
+        if (HasMedia) Set(audio ? "audio-delay" : "sub-delay", "0");
+    }
+
+    public void SetSecondarySubtitleTrack(int? trackId)
+    {
+        if (!HasMedia) return;
+        Set("secondary-sid", trackId is int id && id > 0 ? id.ToString(Inv) : "no");
+    }
+
+    public void SetSubtitleStyle(int fontSize, int verticalPosPercent, bool darkBox)
+    {
+        if (_h == nint.Zero) return;
+        Set("sub-font-size", Math.Clamp(fontSize, 20, 84).ToString(Inv));
+        Set("sub-pos", Math.Clamp(verticalPosPercent, 50, 100).ToString(Inv));
+        Set("sub-back-color", darkBox ? "#AA0F1012" : "#00000000");
+    }
+
+    public IReadOnlyList<(string Title, long TimeMs)> ReadChapters()
+    {
+        if (!HasMedia) return [];
+        int count = (int)Math.Max(0, Num("chapter-list/count") ?? 0);
+        if (count == 0) return [];
+        List<(string, long)> chapters = new(count);
+        for (int i = 0; i < count; i++)
+        {
+            string title = Str($"chapter-list/{i}/title") ?? $"Chapter {i + 1}";
+            long ms = (long)Math.Max(0, (Num($"chapter-list/{i}/time") ?? 0) * 1000.0);
+            chapters.Add((title, ms));
+        }
+        return chapters;
+    }
+
+    public IReadOnlyList<(string Label, string Value)> ReadMediaInfoRows(string? activeAudioSummary = null)
+    {
+        if (!HasMedia) return [("Status", "No media loaded")];
+        List<(string, string)> rows = [];
+        int vw = (int)(Num("video-params/w") ?? 0);
+        int vh = (int)(Num("video-params/h") ?? 0);
+        double fps = Num("estimated-vf-fps") ?? Num("container-fps") ?? 0;
+        string vcodec = Str("video-codec") ?? Str("video-format") ?? "none";
+        string pixFmt = _obsPixelFormat ?? Str("video-params/pixelformat") ?? "";
+        string primaries = Str("video-params/primaries") ?? "";
+        string gamma = Str("video-params/gamma") ?? "";
+        double dvProfile = Num("current-tracks/video/dolby-vision-profile") ?? 0;
+        string hwdec = Str("hwdec-current") ?? "software";
+        double vBitrate = (Num("video-bitrate") ?? 0) / 1_000_000.0;
+        double aBitrate = (Num("audio-bitrate") ?? 0) / 1000.0;
+        string acodec = Str("audio-codec-name") ?? Str("audio-codec") ?? "none";
+        int aCh = (int)(Num("audio-params/channel-count") ?? 0);
+        int aSr = (int)(Num("audio-params/samplerate") ?? 0);
+        int dropped = (int)(Num("frame-drop-count") ?? 0);
+
+        if (vw > 0 && vh > 0)
+        {
+            rows.Add(("Video", $"{vw}×{vh} · {fps:0.##} fps · {vcodec}"));
+            string colorStr = dvProfile > 0.5
+                ? $"Dolby Vision P{dvProfile:0} ({pixFmt})"
+                : $"{(string.IsNullOrEmpty(gamma) ? "SDR" : gamma.ToUpperInvariant())} / {(string.IsNullOrEmpty(primaries) ? "bt.709" : primaries)} ({pixFmt})";
+            rows.Add(("Color / HDR", colorStr));
+            rows.Add(("Decoder", $"{hwdec} · vo=gpu-next (d3d11) · drop={dropped}"));
+            if (vBitrate > 0.01) rows.Add(("Video Bitrate", $"{vBitrate:0.2} Mbps"));
+        }
+        rows.Add(("Audio", $"{acodec} · {aCh}ch · {(aSr > 0 ? $"{aSr / 1000.0:0.#} kHz" : "—")}{(aBitrate > 1 ? $" · {aBitrate:0} kbps" : "")}"));
+        string shaders = Str("glsl-shaders") ?? "";
+        string lut = _activeLutSourcePath is not null ? $"{Path.GetFileName(_activeLutSourcePath)} ({_activeLutStrength:0}%)" : "None";
+        rows.Add(("Shaders / LUT", $"{(string.IsNullOrWhiteSpace(shaders) ? "None" : $"{shaders.Split(';').Length} active")} · LUT: {lut}"));
+        if (!string.IsNullOrWhiteSpace(activeAudioSummary)) rows.Add(("Audio Chain", activeAudioSummary));
+        rows.Add(("Sync Delays", $"Subs {GetDelaySeconds(false):+0.0;-0.0;0.0}s · Audio {GetDelaySeconds(true):+0.0;-0.0;0.0}s"));
+        return rows;
+    }
+
     private string BuildVf()
     {
         List<string> parts = new();
+        if (_liveDeinterlace) { parts.Add("@deint:bwdif=mode=send_frame:parity=auto:deint=interlaced"); }
         if (_flipH) { parts.Add("@lbflh:hflip"); }
         if (_flipV) { parts.Add("@lbflv:vflip"); }
         if (_vsrFilter is not null) { parts.Add(_vsrFilter); }
+        if (_rtxVideoHdr && !_compareSplitActive) { parts.Add("@rtxhdr:d3d11vpp=nvidia-true-hdr"); }
         return string.Join(',', parts);
     }
 

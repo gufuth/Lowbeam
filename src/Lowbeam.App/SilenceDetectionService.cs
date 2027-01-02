@@ -71,7 +71,7 @@ internal static partial class SilenceDetectionService
             try
             {
                 (IReadOnlyList<SilenceSpan> Silences, long DurationMs)? vadRes =
-                    await TryDetectSilencesFusedVadAsync(mediaPath, ffmpegPath, minDurationSec, cancellationToken).ConfigureAwait(false);
+                    await TryDetectSilencesFusedVadAsync(mediaPath, ffmpegPath, noiseDb, minDurationSec, cancellationToken).ConfigureAwait(false);
                 if (vadRes is { DurationMs: > 0 } ok)
                 {
                     return ok;
@@ -116,6 +116,7 @@ internal static partial class SilenceDetectionService
     private static async Task<(IReadOnlyList<SilenceSpan> Silences, long DurationMs)?> TryDetectSilencesFusedVadAsync(
         string mediaPath,
         string ffmpegPath,
+        double noiseDb,
         double minDurationSec,
         CancellationToken cancellationToken)
     {
@@ -133,7 +134,7 @@ internal static partial class SilenceDetectionService
             LowbeamPaths.VadSilenceScript,
             "--input", mediaPath,
             "--ffmpeg", ffmpegPath,
-            "--rms-floor-db", "-45.0",
+            "--rms-floor-db", noiseDb.ToString("0.#", CultureInfo.InvariantCulture),
             "--min-duration", minDurationSec.ToString("0.##", CultureInfo.InvariantCulture)
         })
         {
@@ -217,10 +218,12 @@ internal static partial class SilenceDetectionService
         string mediaPath,
         string outputPath,
         string ffmpegPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        double noiseDb = -35.0,
+        double minDurationSec = 0.6)
     {
         (IReadOnlyList<SilenceSpan> silences, long durationMs) = await DetectSilencesAsync(
-            mediaPath, ffmpegPath, cancellationToken: cancellationToken);
+            mediaPath, ffmpegPath, noiseDb: noiseDb, minDurationSec: minDurationSec, cancellationToken: cancellationToken);
 
         IReadOnlyList<(double StartSec, double EndSec)> keep = ComputeKeptIntervals(silences, durationMs);
         if (keep.Count == 0 || silences.Count == 0)

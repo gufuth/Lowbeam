@@ -105,7 +105,8 @@ public partial class MainWindow
         SyncLookCarryOverUi();
     }
 
-    private bool HasActiveLookAdjustments => ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook) != "null";
+    private bool HasActiveLookAdjustments =>
+        ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook, _activeLutPath, _activeLutStrength) != "null";
 
     private void SyncLookCarryOverUi()
     {
@@ -278,9 +279,9 @@ public partial class MainWindow
             ShowToast("Open a video first.", null);
             return;
         }
-        if (ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook) == "null")
+        if (ColorCastAnalyzer.BuildFfmpegFilter(CurrentLook, _activeLutPath, _activeLutStrength) == "null")
         {
-            ShowToast("Adjust color, light, grain, or sharpness sliders first.", null);
+            ShowToast("Adjust color, light, LUT, grain, or sharpness sliders first.", null);
             return;
         }
         if (!TryBeginGpuWorkflow("Export Color-Fixed", out string? busy))
@@ -303,7 +304,9 @@ public partial class MainWindow
                 return;
             }
             PictureLook look = CurrentLook;
-            string outPath = await Task.Run(() => ColorCastAnalyzer.ExportColorFixedVideoAsync(ffmpeg.FfmpegPath, media, look, ct), ct);
+            string? lut = _activeLutPath;
+            double lutStrength = _activeLutStrength;
+            string outPath = await Task.Run(() => ColorCastAnalyzer.ExportColorFixedVideoAsync(ffmpeg.FfmpegPath, media, look, ct, lut, lutStrength), ct);
             RememberCopy(outPath, "Color-fixed copy");
             RefreshRecentCopies();
             ActionStatusText.Text = $"Saved {Path.GetFileName(outPath)}";
@@ -420,12 +423,14 @@ public partial class MainWindow
     {
         _comparing = true;
         _engine?.SetPicture(PictureLook.Neutral);
+        _engine?.SetHoldOriginalLut(true);
     }
 
     private void PicCompare_Up(object sender, MouseButtonEventArgs e)
     {
         _comparing = false;
         _engine?.SetPicture(CurrentLook);
+        _engine?.SetHoldOriginalLut(false);
     }
 
     private void PicReset_Click(object sender, RoutedEventArgs e)
@@ -437,6 +442,7 @@ public partial class MainWindow
         }
 
         _picLoading = false;
+        ClearActiveLutInternal();
         UpdatePictureLabels();
         _engine?.SetPicture(PictureLook.Neutral);
         RefreshBrighterLamp();

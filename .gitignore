@@ -15,4 +15,5 @@ artifacts/*
 !artifacts/.gitkeep
 checkpoints/
 pretrained_models/
+tools/rclone/
 Lowbeam v2 Master Audti and Rebuild Blueprint.pdf

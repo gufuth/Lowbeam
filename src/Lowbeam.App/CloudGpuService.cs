@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -103,10 +104,25 @@ internal sealed record CloudGpuStatusPayload(
     double? Percent,
     string? Detail,
     string? Gpu,
-    string? Error);
+    string? Error,
+    long? OutputBytes = null,
+    string? OutputSha256 = null,
+    string? OutputFile = null);
+
+internal sealed record CloudToolSpec(string Id, Dictionary<string, object>? Params = null);
 
 internal static partial class CloudGpuService
 {
+    private static readonly HashSet<string> SupportedVideoTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "darkir", "propainter", "sharper", "smoother", "seedvr2_7b", "star", "flashvsr"
+    };
+
+    private static readonly HashSet<string> SupportedImageTools = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "kandinsky", "faithdiff"
+    };
+
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
         WriteIndented = true,
@@ -116,6 +132,12 @@ internal static partial class CloudGpuService
 
     [GeneratedRegex(@"\b(\d{1,3})%", RegexOptions.Compiled)]
     private static partial Regex PercentRegex();
+
+    internal static bool IsSupportedTool(string toolId) =>
+        !string.IsNullOrWhiteSpace(toolId) && (SupportedVideoTools.Contains(toolId) || SupportedImageTools.Contains(toolId));
+
+    internal static bool IsImageTool(string toolId) =>
+        !string.IsNullOrWhiteSpace(toolId) && SupportedImageTools.Contains(toolId);
 
     /// <summary>True only when the user opted into Cloud GPU AND rclone + a Colab notebook URL are actually present.</summary>
     internal static bool IsCloudEnabledAndReady() => IsCloudEnabledAndReady(CloudGpuSettingsStore.Load());
@@ -129,6 +151,17 @@ internal static partial class CloudGpuService
         if (!string.IsNullOrWhiteSpace(envOverride) && File.Exists(envOverride))
         {
             return envOverride;
+        }
+
+        string[] localBundled =
+        [
+            Path.Combine(AppContext.BaseDirectory, "tools", "rclone", "rclone.exe"),
+            Path.Combine(LowbeamPaths.RepoRoot, "tools", "rclone", "rclone.exe"),
+            Path.Combine(LowbeamPaths.AppDataRoot, "Components", "rclone", "rclone.exe")
+        ];
+        foreach (string c in localBundled)
+        {
+            if (File.Exists(c)) return c;
         }
 
         string pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
@@ -175,29 +208,17 @@ internal static partial class CloudGpuService
     private static string? FindFileTopLevels(string root, string fileName, int maxDepth)
     {
         string direct = Path.Combine(root, fileName);
-        if (File.Exists(direct))
-        {
-            return direct;
-        }
-
-        if (maxDepth <= 0)
-        {
-            return null;
-        }
-
+        if (File.Exists(direct)) return direct;
+        if (maxDepth <= 0) return null;
         try
         {
             foreach (string sub in Directory.EnumerateDirectories(root))
             {
                 string? nested = FindFileTopLevels(sub, fileName, maxDepth - 1);
-                if (nested is not null)
-                {
-                    return nested;
-                }
+                if (nested is not null) return nested;
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-
         return null;
     }
 
@@ -207,7 +228,7 @@ internal static partial class CloudGpuService
         string? rclonePath = FindRcloneExe();
         if (rclonePath is null)
         {
-            return new CloudGpuHealth(false, string.Empty, "rclone.exe not found. Install Rclone.Rclone via winget first.");
+            return new CloudGpuHealth(false, string.Empty, "rclone.exe not found. Click 'Setup Google Drive (rclone)…' after installing rclone.");
         }
 
         (int exitCode, string stdout, string stderr) = await RunSimpleProcessAsync(
@@ -228,13 +249,13 @@ internal static partial class CloudGpuService
             return new CloudGpuHealth(
                 false,
                 rclonePath,
-                $"rclone remote '{expected}' not configured. Run 'rclone config create {normalized.RcloneRemote} drive' first.");
+                $"rclone ready, but Google Drive remote '{expected}' is not signed in yet. Click 'Setup Google Drive (rclone)…' above.");
         }
 
         return new CloudGpuHealth(
             true,
             rclonePath,
-            $"Ready — rclone remote '{expected}{normalized.RemoteFolder}' detected (0 MB idle RAM).");
+            $"Ready — rclone remote '{expected}{normalized.RemoteFolder}' detected (parallel non-blocking Cloud GPU, 0 MB idle RAM).");
     }
 
     internal static async Task EnsureRemoteFoldersAsync(CloudGpuSettings settings, CancellationToken ct = default)
@@ -251,6 +272,17 @@ internal static partial class CloudGpuService
                     ? $"Failed to create remote folder {baseRemote}/{sub}."
                     : err.Trim());
             }
+        }
+
+        // Best-effort sync of the latest worker notebook into Drive root so Open Colab Worker has it ready
+        string localNotebook = Path.Combine(LowbeamPaths.RepoRoot, "colab", "lowbeam_cloud_worker.ipynb");
+        if (File.Exists(localNotebook))
+        {
+            try
+            {
+                _ = await RunSimpleProcessAsync(rclonePath, ["copyto", localNotebook, $"{baseRemote}/lowbeam_cloud_worker.ipynb"], ct).ConfigureAwait(false);
+            }
+            catch { }
         }
     }
 
@@ -272,38 +304,100 @@ internal static partial class CloudGpuService
         return true;
     }
 
+    /// <summary>Builds a single-tool Cloud GPU job manifest (video or image). Never writes any API keys or HF tokens.</summary>
     internal static string BuildJobManifestJson(
         string jobId,
         string toolId,
         string sourceFileName,
         bool hasMask,
-        double durationSeconds)
+        double durationSeconds,
+        Dictionary<string, object>? toolParams = null)
     {
-        if (toolId is not ("darkir" or "propainter" or "sharper" or "smoother"))
+        if (!IsSupportedTool(toolId))
         {
             throw new ArgumentException($"Unsupported Cloud GPU tool ID: '{toolId}'.", nameof(toolId));
         }
 
+        bool isImage = IsImageTool(toolId);
+        string inputFile = isImage ? "input.png" : "input.mp4";
+        string outputFile = isImage ? "output.png" : "output.mp4";
+
+        Dictionary<string, object> p = toolParams is not null
+            ? new Dictionary<string, object>(toolParams)
+            : new Dictionary<string, object>();
+        if (!isImage)
+        {
+            p.TryAdd("scale", 2);
+            p.TryAdd("rife_multiplier", 2);
+        }
+
         var manifest = new
         {
+            schema_version = 2,
             job_id = jobId,
-            tool = toolId,
+            media_type = isImage ? "image" : "video",
+            tool = toolId.ToLowerInvariant(),
+            tools = new[] { new { id = toolId.ToLowerInvariant(), @params = p } },
             created_utc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-            input_file = "input.mp4",
+            input_file = inputFile,
+            output_file = outputFile,
             mask_file = hasMask ? "mask.png" : null,
             source_name = sourceFileName,
             duration_seconds = Math.Round(durationSeconds, 3),
-            @params = new
-            {
-                scale = 2,
-                rife_multiplier = 2
-            }
+            @params = p
         };
 
         return JsonSerializer.Serialize(manifest, ManifestJsonOptions);
     }
 
-    internal static async Task<string> RunCloudVideoJobAsync(
+    /// <summary>Builds a single-roundtrip batched Cloud GPU manifest for multi-tool tandem video pipelines.</summary>
+    internal static string BuildBatchedJobManifestJson(
+        string jobId,
+        IReadOnlyList<CloudToolSpec> tools,
+        string sourceFileName,
+        bool hasMask,
+        double durationSeconds)
+    {
+        if (tools.Count == 0)
+        {
+            throw new ArgumentException("At least one Cloud GPU tool is required.", nameof(tools));
+        }
+        foreach (CloudToolSpec t in tools)
+        {
+            if (!IsSupportedTool(t.Id))
+            {
+                throw new ArgumentException($"Unsupported Cloud GPU tool ID: '{t.Id}'.", nameof(tools));
+            }
+        }
+
+        bool isImage = IsImageTool(tools[0].Id);
+        string inputFile = isImage ? "input.png" : "input.mp4";
+        string outputFile = isImage ? "output.png" : "output.mp4";
+        var toolArray = tools.Select(t => new
+        {
+            id = t.Id.ToLowerInvariant(),
+            @params = t.Params ?? new Dictionary<string, object> { ["scale"] = 2, ["rife_multiplier"] = 2 }
+        }).ToArray();
+
+        var manifest = new
+        {
+            schema_version = 2,
+            job_id = jobId,
+            media_type = isImage ? "image" : "video",
+            tool = tools[0].Id.ToLowerInvariant(),
+            tools = toolArray,
+            created_utc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            input_file = inputFile,
+            output_file = outputFile,
+            mask_file = hasMask ? "mask.png" : null,
+            source_name = sourceFileName,
+            duration_seconds = Math.Round(durationSeconds, 3),
+            @params = toolArray[0].@params
+        };
+        return JsonSerializer.Serialize(manifest, ManifestJsonOptions);
+    }
+
+    internal static Task<string> RunCloudVideoJobAsync(
         string toolId,
         string jobLabel,
         string sourceMediaPath,
@@ -314,62 +408,60 @@ internal static partial class CloudGpuService
         FfmpegRuntimeValidation ffmpeg,
         Action<string>? statusCallback,
         CancellationToken cancellationToken)
+        => RunCloudBatchedVideoJobAsync(
+            [new CloudToolSpec(toolId)],
+            jobLabel,
+            sourceMediaPath,
+            startSeconds,
+            durationSeconds,
+            outputPath,
+            maskPath,
+            ffmpeg,
+            statusCallback,
+            cancellationToken);
+
+    internal static async Task<string> RunCloudBatchedVideoJobAsync(
+        IReadOnlyList<CloudToolSpec> tools,
+        string jobLabel,
+        string sourceMediaPath,
+        double startSeconds,
+        double durationSeconds,
+        string outputPath,
+        string? maskPath,
+        FfmpegRuntimeValidation ffmpeg,
+        Action<string>? statusCallback,
+        CancellationToken cancellationToken)
     {
-        if (!File.Exists(sourceMediaPath))
-        {
-            throw new FileNotFoundException("The original video is missing.", sourceMediaPath);
-        }
-
-        if (!ffmpeg.Ready)
-        {
-            throw new InvalidOperationException(ffmpeg.Summary);
-        }
-
-        if (maskPath is not null && !File.Exists(maskPath))
-        {
-            throw new FileNotFoundException("The mask image is missing.", maskPath);
-        }
+        if (!File.Exists(sourceMediaPath)) throw new FileNotFoundException("The original video is missing.", sourceMediaPath);
+        if (!ffmpeg.Ready) throw new InvalidOperationException(ffmpeg.Summary);
+        if (maskPath is not null && !File.Exists(maskPath)) throw new FileNotFoundException("The mask image is missing.", maskPath);
 
         CloudGpuSettings settings = CloudGpuSettingsStore.Load().Normalize();
         CloudGpuHealth health = await InspectAsync(settings, cancellationToken).ConfigureAwait(false);
-        if (!health.Ready)
-        {
-            throw new InvalidOperationException(health.Summary);
-        }
+        if (!health.Ready) throw new InvalidOperationException(health.Summary);
 
-        string rclonePath = health.RclonePath;
-        string baseRemote = $"{settings.RcloneRemote}:{settings.RemoteFolder}";
-        string jobId = $"{toolId}-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..32];
-        string remoteInboxJob = $"{baseRemote}/inbox/{jobId}";
-        string remoteOutboxFile = $"{baseRemote}/outbox/{jobId}/output.mp4";
-        string remoteStatusFile = $"{baseRemote}/status/{jobId}.json";
+        string primaryId = tools[0].Id.ToLowerInvariant();
+        string jobId = $"{primaryId}-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..32];
 
         using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(settings.TimeoutMinutes));
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
 
-        return await GpuJobCoordinator.Shared.EnqueueAsync(
+        // Non-blocking Cloud GPU slot: NEVER blocks local RTX 4070 SUPER!
+        return await GpuJobCoordinator.Shared.EnqueueCloudAsync(
             $"{jobLabel} (Cloud GPU)",
             Path.GetFileName(sourceMediaPath),
             async (ctx, ct) =>
             {
-                string workDir = Path.Combine(LowbeamPaths.AppDataRoot, "Jobs", $"cloud-{toolId}-{Guid.NewGuid():N}");
+                string workDir = Path.Combine(LowbeamPaths.AppDataRoot, "Jobs", $"cloud-{primaryId}-{Guid.NewGuid():N}");
                 Directory.CreateDirectory(workDir);
                 string localInput = Path.Combine(workDir, "input.mp4");
-                string localManifest = Path.Combine(workDir, "job.json");
-                string localResultTemp = Path.Combine(workDir, "output.mp4");
-
-                void UpdateUi(double pct, string detail)
-                {
-                    ctx.ReportProgress(pct, detail);
-                    statusCallback?.Invoke(detail);
-                }
-
                 try
                 {
-                    UpdateUi(5, "Preparing clip for cloud upload…");
+                    ctx.ReportProgress(5, "Preparing clip for cloud upload…");
+                    statusCallback?.Invoke("Preparing clip for cloud upload…");
+
                     string ss = Math.Max(0, startSeconds).ToString("0.###", CultureInfo.InvariantCulture);
                     string len = Math.Max(1, durationSeconds).ToString("0.###", CultureInfo.InvariantCulture);
-
                     await RunTrackedProcessAsync(
                         ffmpeg.FfmpegPath,
                         [
@@ -378,9 +470,7 @@ internal static partial class CloudGpuService
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
                             "-c:a", "aac", "-b:a", "192k", localInput
                         ],
-                        ctx,
-                        onLine: null,
-                        ct).ConfigureAwait(false);
+                        ctx, null, ct).ConfigureAwait(false);
 
                     if (!File.Exists(localInput) || new FileInfo(localInput).Length < 1024)
                     {
@@ -388,129 +478,19 @@ internal static partial class CloudGpuService
                     }
 
                     double actualDuration = await ProbeDurationAsync(ffmpeg.FfprobePath, localInput, ct).ConfigureAwait(false);
-                    bool hasMask = maskPath is not null;
-                    if (hasMask)
-                    {
-                        File.Copy(maskPath!, Path.Combine(workDir, "mask.png"), overwrite: true);
-                    }
+                    string manifestJson = tools.Count == 1
+                        ? BuildJobManifestJson(jobId, tools[0].Id, Path.GetFileName(sourceMediaPath), maskPath is not null, actualDuration > 0 ? actualDuration : durationSeconds, tools[0].Params)
+                        : BuildBatchedJobManifestJson(jobId, tools, Path.GetFileName(sourceMediaPath), maskPath is not null, actualDuration > 0 ? actualDuration : durationSeconds);
 
-                    string manifestJson = BuildJobManifestJson(
-                        jobId,
-                        toolId,
-                        Path.GetFileName(sourceMediaPath),
-                        hasMask,
-                        actualDuration > 0 ? actualDuration : durationSeconds);
-                    await File.WriteAllTextAsync(localManifest, manifestJson, ct).ConfigureAwait(false);
-
-                    UpdateUi(12, "Uploading clip to Google Drive via rclone…");
-                    await RunTrackedProcessAsync(
-                        rclonePath,
-                        ["copy", workDir, remoteInboxJob, "--stats", "1s", "--stats-one-line", "-v"],
-                        ctx,
-                        line =>
-                        {
-                            if (TryParseRcloneProgress(line, out double pct))
-                            {
-                                UpdateUi(12 + (pct * 0.13), $"Uploading clip ({pct:0}%)…");
-                            }
-                        },
-                        ct).ConfigureAwait(false);
-
-                    UpdateUi(28, "Waiting for Colab GPU worker (open Lowbeam Cloud Worker notebook)…");
-                    int pollCount = 0;
-                    bool workerDone = false;
-
-                    while (!workerDone)
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        await Task.Delay(TimeSpan.FromSeconds(settings.PollIntervalSeconds), ct).ConfigureAwait(false);
-                        pollCount++;
-
-                        (int catCode, string catOut, _) = await RunSimpleProcessAsync(
-                            rclonePath, ["cat", remoteStatusFile], ct).ConfigureAwait(false);
-
-                        if (catCode == 0 && !string.IsNullOrWhiteSpace(catOut))
-                        {
-                            CloudGpuStatusPayload? payload = TryParseStatusPayload(catOut);
-                            if (payload is not null)
-                            {
-                                string state = (payload.State ?? string.Empty).Trim().ToLowerInvariant();
-                                if (state == "done")
-                                {
-                                    workerDone = true;
-                                    break;
-                                }
-
-                                if (state == "failed")
-                                {
-                                    string err = string.IsNullOrWhiteSpace(payload.Error) ? "Unknown remote error." : payload.Error;
-                                    throw new InvalidOperationException($"Colab GPU worker failed: {err}");
-                                }
-
-                                if (state == "running")
-                                {
-                                    double remotePct = Math.Clamp(payload.Percent ?? 0, 0, 100);
-                                    double mappedPct = 30 + (remotePct * 0.56);
-                                    string gpuLabel = string.IsNullOrWhiteSpace(payload.Gpu) ? "Colab" : payload.Gpu;
-                                    string detail = string.IsNullOrWhiteSpace(payload.Detail) ? "Processing…" : payload.Detail;
-                                    UpdateUi(mappedPct, $"Cloud GPU ({gpuLabel}): {detail}");
-                                    continue;
-                                }
-                            }
-                        }
-
-                        if (pollCount % 3 == 0)
-                        {
-                            (int lsfCode, string lsfOut, _) = await RunSimpleProcessAsync(
-                                rclonePath, ["lsf", remoteOutboxFile], ct).ConfigureAwait(false);
-                            if (lsfCode == 0 && lsfOut.Contains("output.mp4", StringComparison.OrdinalIgnoreCase))
-                            {
-                                workerDone = true;
-                            }
-                        }
-                    }
-
-                    UpdateUi(88, "Downloading finished video via rclone…");
-                    await RunTrackedProcessAsync(
-                        rclonePath,
-                        ["copyto", remoteOutboxFile, localResultTemp, "--stats", "1s", "--stats-one-line", "-v"],
-                        ctx,
-                        line =>
-                        {
-                            if (TryParseRcloneProgress(line, out double pct))
-                            {
-                                UpdateUi(88 + (pct * 0.08), $"Downloading result ({pct:0}%)…");
-                            }
-                        },
-                        ct).ConfigureAwait(false);
-
-                    if (!File.Exists(localResultTemp) || new FileInfo(localResultTemp).Length < 50_000)
-                    {
-                        throw new InvalidDataException("Cloud GPU did not return a usable video.");
-                    }
-
-                    string finalPath = EnsureUniqueNonOverwritingPath(outputPath);
-                    string? outDir = Path.GetDirectoryName(finalPath);
-                    if (!string.IsNullOrEmpty(outDir))
-                    {
-                        Directory.CreateDirectory(outDir);
-                    }
-
-                    File.Move(localResultTemp, finalPath, overwrite: false);
-                    UpdateUi(100, "Done (0 MB local VRAM used)");
-
-                    await CleanupRemoteJobBestEffortAsync(rclonePath, baseRemote, jobId).ConfigureAwait(false);
-                    return finalPath;
-                }
-                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                {
-                    await SendCancelFlagBestEffortAsync(rclonePath, remoteInboxJob, workDir).ConfigureAwait(false);
-                    throw new TimeoutException($"Cloud GPU job exceeded {settings.TimeoutMinutes} minutes and was stopped.");
-                }
-                catch (OperationCanceledException)
-                {
-                    await SendCancelFlagBestEffortAsync(rclonePath, remoteInboxJob, workDir).ConfigureAwait(false);
-                    throw;
+                    return await ExecuteAtomicCloudRoundtripAsync(
+                        settings, health.RclonePath, jobId, workDir,
+                        localInputPath: localInput, remoteInputFileName: "input.mp4",
+                        localMaskPath: maskPath,
+                        manifestJson: manifestJson,
+                        defaultOutputFileName: "output.mp4",
+                        finalDesiredOutputPath: outputPath,
+                        minValidBytes: 20_000,
+                        ctx, statusCallback, ct, timeout.Token, cancellationToken).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -521,7 +501,220 @@ internal static partial class CloudGpuService
             r => r).ConfigureAwait(false);
     }
 
-    private static CloudGpuStatusPayload? TryParseStatusPayload(string json)
+    internal static async Task<string> RunCloudImageJobAsync(
+        string toolId,
+        string jobLabel,
+        string sourceImagePath,
+        string outputPath,
+        Dictionary<string, object>? toolParams,
+        Action<string>? statusCallback,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(sourceImagePath)) throw new FileNotFoundException("The photo file is missing.", sourceImagePath);
+        if (!IsImageTool(toolId)) throw new ArgumentException($"Tool '{toolId}' is not a Cloud photo tool.", nameof(toolId));
+
+        CloudGpuSettings settings = CloudGpuSettingsStore.Load().Normalize();
+        CloudGpuHealth health = await InspectAsync(settings, cancellationToken).ConfigureAwait(false);
+        if (!health.Ready) throw new InvalidOperationException(health.Summary);
+
+        string jobId = $"{toolId.ToLowerInvariant()}-{DateTime.UtcNow:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..32];
+        using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(settings.TimeoutMinutes));
+        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+
+        return await GpuJobCoordinator.Shared.EnqueueCloudAsync(
+            $"{jobLabel} (Cloud GPU)",
+            Path.GetFileName(sourceImagePath),
+            async (ctx, ct) =>
+            {
+                string workDir = Path.Combine(LowbeamPaths.AppDataRoot, "Jobs", $"cloud-{toolId}-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(workDir);
+                string localInput = Path.Combine(workDir, "input.png");
+                try
+                {
+                    File.Copy(sourceImagePath, localInput, overwrite: true);
+                    string manifestJson = BuildJobManifestJson(jobId, toolId, Path.GetFileName(sourceImagePath), hasMask: false, durationSeconds: 0, toolParams: toolParams);
+                    return await ExecuteAtomicCloudRoundtripAsync(
+                        settings, health.RclonePath, jobId, workDir,
+                        localInputPath: localInput, remoteInputFileName: "input.png",
+                        localMaskPath: null,
+                        manifestJson: manifestJson,
+                        defaultOutputFileName: "output.png",
+                        finalDesiredOutputPath: outputPath,
+                        minValidBytes: 1024,
+                        ctx, statusCallback, ct, timeout.Token, cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    TryDeleteFolder(workDir);
+                }
+            },
+            linked.Token,
+            r => r).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Executes the atomic two-phase Cloud GPU protocol:
+    /// 1. Inbox: upload input.* (and optional mask.png) FIRST via rclone copyto; upload job.json LAST as atomic trigger.
+    /// 2. Poll: wait strictly for status/{jobId}.json with state == "done" (never racing partial outbox writes).
+    /// 3. Outbox: download to local .part, verify OutputBytes + OutputSha256 when provided, and File.Move atomically.
+    /// </summary>
+    private static async Task<string> ExecuteAtomicCloudRoundtripAsync(
+        CloudGpuSettings settings,
+        string rclonePath,
+        string jobId,
+        string workDir,
+        string localInputPath,
+        string remoteInputFileName,
+        string? localMaskPath,
+        string manifestJson,
+        string defaultOutputFileName,
+        string finalDesiredOutputPath,
+        long minValidBytes,
+        GpuJobContext ctx,
+        Action<string>? statusCallback,
+        CancellationToken ct,
+        CancellationToken timeoutToken,
+        CancellationToken callerToken)
+    {
+        string baseRemote = $"{settings.RcloneRemote}:{settings.RemoteFolder}";
+        string remoteInboxJob = $"{baseRemote}/inbox/{jobId}";
+        string remoteStatusFile = $"{baseRemote}/status/{jobId}.json";
+        string localManifest = Path.Combine(workDir, "job.json");
+        string localPartOut = Path.Combine(workDir, "output.part");
+
+        void UpdateUi(double pct, string detail)
+        {
+            ctx.ReportProgress(pct, detail);
+            statusCallback?.Invoke(detail);
+        }
+
+        try
+        {
+            // Step 1A: Upload input media FIRST so Colab never reads a half-uploaded file
+            UpdateUi(10, "Uploading media to Google Drive (rclone)…");
+            await RunTrackedProcessAsync(
+                rclonePath,
+                ["copyto", localInputPath, $"{remoteInboxJob}/{remoteInputFileName}", "--stats", "1s", "--stats-one-line", "-v"],
+                ctx,
+                line => { if (TryParseRcloneProgress(line, out double pct)) UpdateUi(10 + (pct * 0.14), $"Uploading media ({pct:0}%)…"); },
+                ct).ConfigureAwait(false);
+
+            // Step 1B: Upload optional mask.png BEFORE job.json
+            if (!string.IsNullOrWhiteSpace(localMaskPath) && File.Exists(localMaskPath))
+            {
+                await RunTrackedProcessAsync(
+                    rclonePath,
+                    ["copyto", localMaskPath, $"{remoteInboxJob}/mask.png"],
+                    ctx, null, ct).ConfigureAwait(false);
+            }
+
+            // Step 1C: Upload job.json LAST (atomic inbox trigger)
+            await File.WriteAllTextAsync(localManifest, manifestJson, ct).ConfigureAwait(false);
+            await RunTrackedProcessAsync(
+                rclonePath,
+                ["copyto", localManifest, $"{remoteInboxJob}/job.json"],
+                ctx, null, ct).ConfigureAwait(false);
+
+            // Step 2: Poll strictly until status/{jobId}.json reports state == "done"
+            UpdateUi(26, "Waiting for Colab GPU worker (local RTX stays 100% free)…");
+            CloudGpuStatusPayload? donePayload = null;
+            while (donePayload is null)
+            {
+                ct.ThrowIfCancellationRequested();
+                await Task.Delay(TimeSpan.FromSeconds(settings.PollIntervalSeconds), ct).ConfigureAwait(false);
+
+                (int catCode, string catOut, _) = await RunSimpleProcessAsync(
+                    rclonePath, ["cat", remoteStatusFile], ct).ConfigureAwait(false);
+
+                if (catCode == 0 && !string.IsNullOrWhiteSpace(catOut))
+                {
+                    CloudGpuStatusPayload? payload = TryParseStatusPayload(catOut);
+                    if (payload is not null)
+                    {
+                        string state = (payload.State ?? string.Empty).Trim().ToLowerInvariant();
+                        if (state == "done")
+                        {
+                            donePayload = payload;
+                            break;
+                        }
+                        if (state == "failed")
+                        {
+                            string err = string.IsNullOrWhiteSpace(payload.Error) ? "Unknown remote error." : payload.Error;
+                            throw new InvalidOperationException($"Colab GPU worker failed: {err}");
+                        }
+                        if (state == "running")
+                        {
+                            double remotePct = Math.Clamp(payload.Percent ?? 0, 0, 100);
+                            double mappedPct = 28 + (remotePct * 0.58);
+                            string gpuLabel = string.IsNullOrWhiteSpace(payload.Gpu) ? "Colab" : payload.Gpu;
+                            string detail = string.IsNullOrWhiteSpace(payload.Detail) ? "Processing…" : payload.Detail;
+                            UpdateUi(mappedPct, $"Cloud GPU ({gpuLabel}): {detail}");
+                        }
+                    }
+                }
+            }
+
+            // Step 3: Download to local .part and verify byte size + SHA-256 integrity
+            string remoteOutName = string.IsNullOrWhiteSpace(donePayload.OutputFile) ? defaultOutputFileName : donePayload.OutputFile!;
+            string remoteOutboxFile = $"{baseRemote}/outbox/{jobId}/{remoteOutName}";
+            UpdateUi(88, "Downloading finished output via rclone…");
+            await RunTrackedProcessAsync(
+                rclonePath,
+                ["copyto", remoteOutboxFile, localPartOut, "--stats", "1s", "--stats-one-line", "-v"],
+                ctx,
+                line => { if (TryParseRcloneProgress(line, out double pct)) UpdateUi(88 + (pct * 0.08), $"Downloading result ({pct:0}%)…"); },
+                ct).ConfigureAwait(false);
+
+            VerifyDownloadedOutput(localPartOut, minValidBytes, donePayload.OutputBytes, donePayload.OutputSha256);
+
+            string finalPath = EnsureUniqueNonOverwritingPath(finalDesiredOutputPath);
+            string? outDir = Path.GetDirectoryName(finalPath);
+            if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+            File.Move(localPartOut, finalPath, overwrite: false);
+            UpdateUi(100, "Done (0 MB local VRAM used)");
+
+            await CleanupRemoteJobBestEffortAsync(rclonePath, baseRemote, jobId).ConfigureAwait(false);
+            return finalPath;
+        }
+        catch (OperationCanceledException) when (timeoutToken.IsCancellationRequested && !callerToken.IsCancellationRequested)
+        {
+            await SendCancelFlagBestEffortAsync(rclonePath, remoteInboxJob, workDir).ConfigureAwait(false);
+            throw new TimeoutException($"Cloud GPU job exceeded {settings.TimeoutMinutes} minutes and was stopped.");
+        }
+        catch (OperationCanceledException)
+        {
+            await SendCancelFlagBestEffortAsync(rclonePath, remoteInboxJob, workDir).ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal static void VerifyDownloadedOutput(string localPath, long minBytes, long? expectedBytes, string? expectedSha256)
+    {
+        if (!File.Exists(localPath))
+        {
+            throw new InvalidDataException("Cloud GPU did not return a file.");
+        }
+        long actualBytes = new FileInfo(localPath).Length;
+        if (actualBytes < minBytes)
+        {
+            throw new InvalidDataException($"Cloud GPU returned an incomplete file ({actualBytes} bytes).");
+        }
+        if (expectedBytes is > 0 && actualBytes != expectedBytes.Value)
+        {
+            throw new InvalidDataException($"Cloud GPU download size mismatch (expected {expectedBytes.Value} bytes, got {actualBytes}).");
+        }
+        if (!string.IsNullOrWhiteSpace(expectedSha256))
+        {
+            using FileStream fs = File.OpenRead(localPath);
+            string actualHash = Convert.ToHexString(SHA256.HashData(fs));
+            if (!actualHash.Equals(expectedSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("Cloud GPU download SHA-256 verification failed (corrupted transfer).");
+            }
+        }
+    }
+
+    internal static CloudGpuStatusPayload? TryParseStatusPayload(string json)
     {
         try
         {
@@ -535,21 +728,14 @@ internal static partial class CloudGpuService
 
     private static string EnsureUniqueNonOverwritingPath(string desiredPath)
     {
-        if (!File.Exists(desiredPath))
-        {
-            return desiredPath;
-        }
-
+        if (!File.Exists(desiredPath)) return desiredPath;
         string dir = Path.GetDirectoryName(desiredPath) ?? string.Empty;
         string stem = Path.GetFileNameWithoutExtension(desiredPath);
         string ext = Path.GetExtension(desiredPath);
         for (int n = 2; ; n++)
         {
             string candidate = Path.Combine(dir, $"{stem} ({n}){ext}");
-            if (!File.Exists(candidate))
-            {
-                return candidate;
-            }
+            if (!File.Exists(candidate)) return candidate;
         }
     }
 
@@ -562,10 +748,7 @@ internal static partial class CloudGpuService
             using CancellationTokenSource cts = new(TimeSpan.FromSeconds(5));
             await RunSimpleProcessAsync(rclonePath, ["copyto", flagPath, $"{remoteInboxJob}/cancel.flag"], cts.Token).ConfigureAwait(false);
         }
-        catch
-        {
-            // Best-effort remote cancellation signal.
-        }
+        catch { }
     }
 
     private static async Task CleanupRemoteJobBestEffortAsync(string rclonePath, string baseRemote, string jobId)
@@ -577,10 +760,7 @@ internal static partial class CloudGpuService
             await RunSimpleProcessAsync(rclonePath, ["purge", $"{baseRemote}/outbox/{jobId}"], cts.Token).ConfigureAwait(false);
             await RunSimpleProcessAsync(rclonePath, ["deletefile", $"{baseRemote}/status/{jobId}.json"], cts.Token).ConfigureAwait(false);
         }
-        catch
-        {
-            // Best-effort remote cleanup.
-        }
+        catch { }
     }
 
     private static async Task<double> ProbeDurationAsync(string ffprobePath, string videoPath, CancellationToken ct)
@@ -609,23 +789,26 @@ internal static partial class CloudGpuService
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (string arg in arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
+        foreach (string arg in arguments) psi.ArgumentList.Add(arg);
 
         using Process proc = new() { StartInfo = psi };
-        if (!proc.Start())
+        if (!proc.Start()) return (-1, string.Empty, $"Failed to start {Path.GetFileName(file)}.");
+        GpuJobCoordinator.Shared.RegisterProcess(proc.Id);
+        using CancellationTokenRegistration cancelReg = ct.Register(() =>
         {
-            return (-1, string.Empty, $"Failed to start {Path.GetFileName(file)}.");
+            try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+        });
+        try
+        {
+            Task<string> outTask = proc.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            Task<string> errTask = proc.StandardError.ReadToEndAsync(CancellationToken.None);
+            await proc.WaitForExitAsync(ct).ConfigureAwait(false);
+            return (proc.ExitCode, await outTask.ConfigureAwait(false), await errTask.ConfigureAwait(false));
         }
-
-        Task<string> outTask = proc.StandardOutput.ReadToEndAsync(ct);
-        Task<string> errTask = proc.StandardError.ReadToEndAsync(ct);
-        await proc.WaitForExitAsync(ct).ConfigureAwait(false);
-        string stdout = await outTask.ConfigureAwait(false);
-        string stderr = await errTask.ConfigureAwait(false);
-        return (proc.ExitCode, stdout, stderr);
+        finally
+        {
+            GpuJobCoordinator.Shared.UnregisterProcess(proc.Id);
+        }
     }
 
     private static async Task RunTrackedProcessAsync(
@@ -643,16 +826,10 @@ internal static partial class CloudGpuService
             RedirectStandardOutput = true,
             RedirectStandardError = true
         };
-        foreach (string arg in arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
+        foreach (string arg in arguments) psi.ArgumentList.Add(arg);
 
         using Process proc = new() { StartInfo = psi };
-        if (!proc.Start())
-        {
-            throw new InvalidOperationException($"Failed to start {Path.GetFileName(file)}.");
-        }
+        if (!proc.Start()) throw new InvalidOperationException($"Failed to start {Path.GetFileName(file)}.");
 
         ctx.TrackProcess(proc);
         try
@@ -676,34 +853,21 @@ internal static partial class CloudGpuService
         }
     }
 
-    private static async Task<string> DrainLinesAsync(
-        StreamReader reader,
-        Action<string>? onLine,
-        CancellationToken ct)
+    private static async Task<string> DrainLinesAsync(StreamReader reader, Action<string>? onLine, CancellationToken ct)
     {
         List<string> tail = [];
         while (await reader.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
         {
             onLine?.Invoke(line);
             tail.Add(line);
-            if (tail.Count > 25)
-            {
-                tail.RemoveAt(0);
-            }
+            if (tail.Count > 25) tail.RemoveAt(0);
         }
-
         return string.Join(Environment.NewLine, tail);
     }
 
     private static void TryDeleteFolder(string folder)
     {
-        try
-        {
-            if (Directory.Exists(folder))
-            {
-                Directory.Delete(folder, recursive: true);
-            }
-        }
+        try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
