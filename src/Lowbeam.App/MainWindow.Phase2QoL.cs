@@ -1472,8 +1472,8 @@ public partial class MainWindow
         }
     }
 
-    // Placeholder wired in Phase 6 for 1-click detached rclone setup wizard
-    private void SettingsSetupRclone_Click(object sender, RoutedEventArgs e)
+    // 1-click Google Drive sign-in + auto-folder creation + Colab notebook sync & URL discovery
+    private async void SettingsSetupRclone_Click(object sender, RoutedEventArgs e)
     {
         string? rclone = CloudGpuService.FindRcloneExe();
         if (rclone is null)
@@ -1481,21 +1481,63 @@ public partial class MainWindow
             ShowToast("rclone.exe not found yet — installing via winget or place rclone.exe in PATH.", null);
             return;
         }
+        if (SettingsSetupRcloneBtn is not null) SettingsSetupRcloneBtn.IsEnabled = false;
         try
         {
+            SettingsStatusText.Text = "Opened Google Drive sign-in — click Allow in Chrome; Lowbeam finishes the rest automatically.";
+            if (SettingsCloudGpuStatusText is not null)
+            {
+                SettingsCloudGpuStatusText.Text = "Waiting for Google Drive sign-in in Chrome…";
+            }
+
             // Detached, non-redirected console window so Google OAuth browser sign-in never hangs Lowbeam
-            Process.Start(new ProcessStartInfo
+            using Process? proc = Process.Start(new ProcessStartInfo
             {
                 FileName = "cmd.exe",
-                Arguments = $"/k \"\"{rclone}\" config create gdrive drive scope=drive.file && \"{rclone}\" mkdir gdrive:LowbeamCloud/inbox && \"{rclone}\" mkdir gdrive:LowbeamCloud/outbox && \"{rclone}\" mkdir gdrive:LowbeamCloud/status && echo. && echo Done! Close this window and click Save & Test rclone in Lowbeam.\"",
+                Arguments = $"/c \"\"{rclone}\" config create gdrive drive scope=drive || pause\"",
                 UseShellExecute = true,
                 CreateNoWindow = false
             });
-            SettingsStatusText.Text = "Opened Google Drive sign-in helper window — sign in there, then click Save & Test rclone.";
+            if (proc is not null)
+            {
+                await proc.WaitForExitAsync();
+            }
+
+            CloudGpuSettings current = CloudGpuSettingsStore.Load();
+            CloudGpuHealth health = await Task.Run(() => CloudGpuService.InspectAsync(current));
+            if (health.Ready)
+            {
+                if (SettingsCloudGpuStatusText is not null)
+                {
+                    SettingsCloudGpuStatusText.Text = "Creating LowbeamCloud folders & syncing Colab worker notebook…";
+                }
+                string? discoveredUrl = await Task.Run(() => CloudGpuService.EnsureRemoteFoldersAsync(current));
+                CloudGpuSettings updated = current with
+                {
+                    Enabled = true,
+                    NotebookUrl = !string.IsNullOrWhiteSpace(discoveredUrl) ? discoveredUrl : current.NotebookUrl
+                };
+                CloudGpuSettingsStore.Save(updated);
+                SyncCloudGpuUi();
+
+                const string readyMsg = "Google Drive connected, Colab notebook synced & linked automatically — Cloud GPU is ready.";
+                if (SettingsCloudGpuStatusText is not null) SettingsCloudGpuStatusText.Text = readyMsg;
+                SettingsStatusText.Text = readyMsg;
+                ShowToast("Cloud GPU linked automatically! No URL paste needed.", null);
+            }
+            else
+            {
+                if (SettingsCloudGpuStatusText is not null) SettingsCloudGpuStatusText.Text = health.Summary;
+                SettingsStatusText.Text = health.Summary;
+            }
         }
         catch (Exception ex)
         {
-            ShowToast($"Could not start rclone setup: {ex.Message}", null);
+            ShowToast($"Could not complete rclone setup: {ex.Message}", null);
+        }
+        finally
+        {
+            if (SettingsSetupRcloneBtn is not null) SettingsSetupRcloneBtn.IsEnabled = true;
         }
     }
 }

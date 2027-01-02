@@ -258,7 +258,30 @@ internal static partial class CloudGpuService
             $"Ready — rclone remote '{expected}{normalized.RemoteFolder}' detected (parallel non-blocking Cloud GPU, 0 MB idle RAM).");
     }
 
-    internal static async Task EnsureRemoteFoldersAsync(CloudGpuSettings settings, CancellationToken ct = default)
+    internal static string? ParseColabNotebookUrlFromLsJson(string lsJson)
+    {
+        if (string.IsNullOrWhiteSpace(lsJson)) return null;
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(lsJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
+            {
+                JsonElement first = doc.RootElement[0];
+                if (first.TryGetProperty("ID", out JsonElement idProp) && idProp.ValueKind == JsonValueKind.String)
+                {
+                    string? id = idProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(id))
+                    {
+                        return $"https://colab.research.google.com/drive/{id.Trim()}";
+                    }
+                }
+            }
+        }
+        catch (JsonException) { }
+        return null;
+    }
+
+    internal static async Task<string?> EnsureRemoteFoldersAsync(CloudGpuSettings settings, CancellationToken ct = default)
     {
         CloudGpuSettings normalized = settings.Normalize();
         string rclonePath = FindRcloneExe() ?? throw new InvalidOperationException("rclone.exe not found.");
@@ -274,16 +297,29 @@ internal static partial class CloudGpuService
             }
         }
 
-        // Best-effort sync of the latest worker notebook into Drive root so Open Colab Worker has it ready
+        // Best-effort sync of the latest worker notebook into Drive root and auto-discover its Colab URL
+        string remoteNotebook = $"{baseRemote}/lowbeam_cloud_worker.ipynb";
         string localNotebook = Path.Combine(LowbeamPaths.RepoRoot, "colab", "lowbeam_cloud_worker.ipynb");
         if (File.Exists(localNotebook))
         {
             try
             {
-                _ = await RunSimpleProcessAsync(rclonePath, ["copyto", localNotebook, $"{baseRemote}/lowbeam_cloud_worker.ipynb"], ct).ConfigureAwait(false);
+                _ = await RunSimpleProcessAsync(rclonePath, ["copyto", localNotebook, remoteNotebook], ct).ConfigureAwait(false);
             }
             catch { }
         }
+
+        try
+        {
+            (int lsCode, string lsOut, _) = await RunSimpleProcessAsync(rclonePath, ["lsjson", remoteNotebook], ct).ConfigureAwait(false);
+            if (lsCode == 0)
+            {
+                return ParseColabNotebookUrlFromLsJson(lsOut);
+            }
+        }
+        catch { }
+
+        return null;
     }
 
     internal static bool TryParseRcloneProgress(string line, out double percent)
@@ -617,6 +653,9 @@ internal static partial class CloudGpuService
 
             // Step 2: Poll strictly until status/{jobId}.json reports state == "done"
             UpdateUi(26, "Waiting for Colab GPU worker (local RTX stays 100% free)…");
+            DateTime waitStartedUtc = DateTime.UtcNow;
+            bool autoOpenedWorker = false;
+            bool sawAnyRemoteStatus = false;
             CloudGpuStatusPayload? donePayload = null;
             while (donePayload is null)
             {
@@ -631,6 +670,7 @@ internal static partial class CloudGpuService
                     CloudGpuStatusPayload? payload = TryParseStatusPayload(catOut);
                     if (payload is not null)
                     {
+                        sawAnyRemoteStatus = true;
                         string state = (payload.State ?? string.Empty).Trim().ToLowerInvariant();
                         if (state == "done")
                         {
@@ -650,7 +690,23 @@ internal static partial class CloudGpuService
                             string detail = string.IsNullOrWhiteSpace(payload.Detail) ? "Processing…" : payload.Detail;
                             UpdateUi(mappedPct, $"Cloud GPU ({gpuLabel}): {detail}");
                         }
+                        continue;
                     }
+                }
+
+                if (!sawAnyRemoteStatus && !autoOpenedWorker && (DateTime.UtcNow - waitStartedUtc).TotalSeconds >= 12.0)
+                {
+                    autoOpenedWorker = true;
+                    string targetUrl = Uri.TryCreate(settings.NotebookUrl, UriKind.Absolute, out Uri? nbUri) &&
+                        (nbUri.Scheme == Uri.UriSchemeHttps || nbUri.Scheme == Uri.UriSchemeHttp)
+                        ? nbUri.AbsoluteUri
+                        : "https://colab.research.google.com/";
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true });
+                    }
+                    catch { }
+                    UpdateUi(27, "Opened your Colab GPU worker — press Ctrl+F9 (Run all) once; Lowbeam handles the rest.");
                 }
             }
 

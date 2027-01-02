@@ -4903,6 +4903,18 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
             string vmafPy = File.ReadAllText(Path.Combine(repo, "python", "vmaf_shrink.py"));
             Require(vmafPy.Contains("_drain_stderr", StringComparison.Ordinal), "vmaf_shrink.py must drain stderr asynchronously");
 
+            // 1-click Cloud GPU regression checks: Colab URL lsjson parser, scope=drive, smart worker auto-launch
+            Require(CloudGpuService.ParseColabNotebookUrlFromLsJson("[{\"Name\":\"lowbeam_cloud_worker.ipynb\",\"ID\":\"1TestDriveFileId99\"}]")
+                == "https://colab.research.google.com/drive/1TestDriveFileId99",
+                "ParseColabNotebookUrlFromLsJson failed to build Colab URL");
+            Require(CloudGpuService.ParseColabNotebookUrlFromLsJson("[]") is null,
+                "ParseColabNotebookUrlFromLsJson must return null for empty array");
+            Require(qolCs.Contains("scope=drive", StringComparison.Ordinal) && !qolCs.Contains("scope=drive.file", StringComparison.Ordinal),
+                "SettingsSetupRclone_Click must use scope=drive (not drive.file)");
+            string cloudCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "CloudGpuService.cs"));
+            Require(cloudCs.Contains("autoOpenedWorker", StringComparison.Ordinal),
+                "CloudGpuService must auto-open the Colab worker notebook if no worker picks up the job");
+
             // UI controls contract for Phases 2-6
             string xaml = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MainWindow.xaml"));
             foreach (string xName in new[]

@@ -1320,7 +1320,13 @@ public partial class MainWindow
             CloudGpuHealth health = await Task.Run(() => CloudGpuService.InspectAsync(updated));
             if (health.Ready)
             {
-                await Task.Run(() => CloudGpuService.EnsureRemoteFoldersAsync(updated));
+                string? discoveredUrl = await Task.Run(() => CloudGpuService.EnsureRemoteFoldersAsync(updated));
+                if (string.IsNullOrWhiteSpace(updated.NotebookUrl) && !string.IsNullOrWhiteSpace(discoveredUrl))
+                {
+                    updated = updated with { NotebookUrl = discoveredUrl };
+                    CloudGpuSettingsStore.Save(updated);
+                    SyncCloudGpuUi();
+                }
                 if (SettingsCloudGpuStatusText is not null)
                 {
                     SettingsCloudGpuStatusText.Text = health.Summary;
