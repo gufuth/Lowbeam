@@ -53,18 +53,99 @@ def _load_video_frames_rgb(video_path: str) -> tuple[list[np.ndarray], int, int]
     frames: list[np.ndarray] = []
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    est_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    # Bound RAM on long clips (>180 frames) if a caller invokes this helper directly.
+    max_bytes = 384 * 1024 * 1024
+    est_bytes = max(1, est_count) * max(1, w) * max(1, h) * 3
+    scale = 1.0
+    if est_count > 180 or est_bytes > max_bytes:
+        scale = min(1.0, (max_bytes / max(1, est_bytes)) ** 0.5)
+    target_w = max(2, int(round(w * scale)) & ~1) if scale < 0.98 and w > 0 else w
+    target_h = max(2, int(round(h * scale)) & ~1) if scale < 0.98 and h > 0 else h
+    used_bytes = 0
     try:
         while True:
             ok, bgr = cap.read()
             if not ok:
                 break
-            frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+            if target_w > 0 and target_h > 0 and (bgr.shape[1] != target_w or bgr.shape[0] != target_h):
+                bgr = cv2.resize(bgr, (target_w, target_h), interpolation=cv2.INTER_AREA)
+            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+            used_bytes += rgb.nbytes
+            if len(frames) >= 180 and used_bytes > max_bytes:
+                break
+            frames.append(rgb)
     finally:
         cap.release()
     if not frames:
         raise RuntimeError("Video contained 0 readable frames.")
     h, w = frames[0].shape[:2]
     return frames, w, h
+
+
+def _pick_carry_seed(masks: list[np.ndarray], fallback: np.ndarray) -> np.ndarray:
+    for mk in reversed(masks):
+        if int(np.count_nonzero(mk > 0)) >= 16:
+            return mk
+    return fallback
+
+
+def _track_chunk(
+    model,
+    processor,
+    chunk_rgb: list[np.ndarray],
+    seed_mask: np.ndarray,
+    device: str,
+    dtype: torch.dtype,
+    use_mask_prompt: bool,
+) -> list[np.ndarray]:
+    h, w = chunk_rgb[0].shape[:2]
+    masks: list[np.ndarray] = [np.zeros((h, w), dtype=np.uint8) for _ in range(len(chunk_rgb))]
+    session = processor.init_video_session(
+        video=chunk_rgb,
+        inference_device=device,
+        inference_state_device="cpu",
+        processing_device="cpu",
+        video_storage_device="cpu",
+        dtype=dtype,
+    )
+    added = False
+    if use_mask_prompt and np.count_nonzero(seed_mask > 0) >= 16:
+        try:
+            processor.add_inputs_to_inference_session(
+                inference_session=session,
+                frame_idx=0,
+                obj_ids=1,
+                input_masks=[(seed_mask > 0).astype(np.uint8)],
+            )
+            added = True
+        except Exception:
+            added = False
+    if not added:
+        box, pts, labels = _extract_prompt_from_mask(seed_mask)
+        processor.add_inputs_to_inference_session(
+            inference_session=session,
+            frame_idx=0,
+            obj_ids=1,
+            input_boxes=[[box]],
+            input_points=[[pts]],
+            input_labels=[[labels]],
+        )
+    # Run initial segmentation on frame 0 so the memory bank has a valid seed before propagating.
+    _ = model(inference_session=session, frame_idx=0)
+    for out in model.propagate_in_video_iterator(session, start_frame_idx=0):
+        fidx = int(out.frame_idx)
+        post = processor.post_process_masks(
+            [out.pred_masks],
+            original_sizes=[(h, w)],
+            binarize=True,
+        )[0]
+        arr = post.detach().cpu().numpy()
+        while arr.ndim > 2:
+            arr = arr[0]
+        masks[fidx] = (arr > 0).astype(np.uint8) * 255
+    del session
+    return masks
 
 
 def track_video_masks(
@@ -82,11 +163,19 @@ def track_video_masks(
         raise FileNotFoundError(f"SAM 2.1 model folder not found: {model_dir}")
 
     os.makedirs(mask_dir, exist_ok=True)
-    frames, w, h = _load_video_frames_rgb(video_path)
-    total = len(frames)
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {video_path}")
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    total = max(1, int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0))
+    if w <= 0 or h <= 0:
+        cap.release()
+        raise RuntimeError("Video contained 0 readable frames.")
 
     raw_mask = cv2.imread(mask_path, cv2.IMREAD_UNCHANGED)
     if raw_mask is None:
+        cap.release()
         raise RuntimeError(f"Could not read mask image: {mask_path}")
     if raw_mask.ndim == 3 and raw_mask.shape[2] == 4:
         gray = cv2.cvtColor(raw_mask[:, :, :3], cv2.COLOR_BGR2GRAY)
@@ -99,7 +188,8 @@ def track_video_masks(
         m = cv2.resize(m, (w, h), interpolation=cv2.INTER_NEAREST)
     _, bin_mask0 = cv2.threshold(m, 32, 255, cv2.THRESH_BINARY)
 
-    box, pts, labels = _extract_prompt_from_mask(bin_mask0)
+    # Validate painted mask up front before loading SAM 2.1 weights.
+    _extract_prompt_from_mask(bin_mask0)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     dtype = torch.bfloat16 if device == "cuda" else torch.float32
@@ -112,55 +202,50 @@ def track_video_masks(
     model.eval()
 
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dilate_px * 2 + 1, dilate_px * 2 + 1)) if dilate_px > 0 else None
+    px = w * h
+    chunk_len = 24 if px > 1920 * 1080 else (45 if px > 1280 * 720 else 90)
 
     try:
+        written = 0
+        seed_mask = bin_mask0
+        first_chunk = True
         with torch.inference_mode():
-            session = processor.init_video_session(
-                video=frames,
-                inference_device=device,
-                inference_state_device="cpu",
-                processing_device="cpu",
-                video_storage_device="cpu",
-                dtype=dtype,
-            )
-            processor.add_inputs_to_inference_session(
-                inference_session=session,
-                frame_idx=0,
-                obj_ids=1,
-                input_boxes=[[box]],
-                input_points=[[pts]],
-                input_labels=[[labels]],
-            )
-            # Run initial segmentation on frame 0 so the memory bank has a valid seed before propagating.
-            _ = model(inference_session=session, frame_idx=0)
+            while True:
+                chunk_rgb: list[np.ndarray] = []
+                while len(chunk_rgb) < chunk_len:
+                    ok, bgr = cap.read()
+                    if not ok:
+                        break
+                    chunk_rgb.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+                if not chunk_rgb:
+                    break
+                raw_masks = _track_chunk(
+                    model, processor, chunk_rgb, seed_mask, device, dtype,
+                    use_mask_prompt=not first_chunk,
+                )
+                first_chunk = False
+                for raw_mk in raw_masks:
+                    mask_u8 = raw_mk.copy()
+                    # On frame 0 union with the painted stroke so we never miss edges the user explicitly painted.
+                    if written == 0:
+                        mask_u8 = np.maximum(mask_u8, bin_mask0)
+                    if kernel is not None and np.any(mask_u8):
+                        mask_u8 = cv2.dilate(mask_u8, kernel, iterations=1)
+                    cv2.imwrite(os.path.join(mask_dir, f"{written:05d}.png"), mask_u8)
+                    written += 1
+                    if written == 1 or written == total or written % 10 == 0:
+                        pct = 10 + int(min(1.0, written / max(1, total)) * 88)
+                        print(f"SAM2_PROGRESS {pct} Tracked {written}/{total} frames", flush=True)
+                seed_mask = _pick_carry_seed(raw_masks, seed_mask)
+                del chunk_rgb, raw_masks
 
-            written = 0
-            for out in model.propagate_in_video_iterator(session, start_frame_idx=0):
-                fidx = int(out.frame_idx)
-                post = processor.post_process_masks(
-                    [out.pred_masks],
-                    original_sizes=[(h, w)],
-                    binarize=True,
-                )[0]
-                arr = post.detach().cpu().numpy()
-                while arr.ndim > 2:
-                    arr = arr[0]
-                mask_u8 = (arr > 0).astype(np.uint8) * 255
-                # On frame 0 union with the painted stroke so we never miss edges the user explicitly painted.
-                if fidx == 0:
-                    mask_u8 = np.maximum(mask_u8, bin_mask0)
-                if kernel is not None and np.any(mask_u8):
-                    mask_u8 = cv2.dilate(mask_u8, kernel, iterations=1)
-                cv2.imwrite(os.path.join(mask_dir, f"{fidx:05d}.png"), mask_u8)
-                written += 1
-                if written == 1 or written == total or written % 10 == 0:
-                    pct = 10 + int((written / max(1, total)) * 88)
-                    print(f"SAM2_PROGRESS {pct} Tracked {written}/{total} frames", flush=True)
-
-            peak_mb = int(torch.cuda.max_memory_allocated() / (1024 * 1024)) if device == "cuda" else 0
-            print(f"SAM2_DONE frames={written} peak_vram_mb={peak_mb}", flush=True)
-            return written
+        if written == 0:
+            raise RuntimeError("Video contained 0 readable frames.")
+        peak_mb = int(torch.cuda.max_memory_allocated() / (1024 * 1024)) if device == "cuda" else 0
+        print(f"SAM2_DONE frames={written} peak_vram_mb={peak_mb}", flush=True)
+        return written
     finally:
+        cap.release()
         del model
         del processor
         gc.collect()

@@ -61,6 +61,7 @@ public partial class MainWindow
     private bool _soundWaveformHooked;
     private bool _speakerLabelsEnabled;
     private bool _skipSilenceEnabled;
+    private CancellationTokenSource? _diarizationCts;
     private DateTime _lastSilenceSkipUtc = DateTime.MinValue;
 
     private async Task LoadSoundStageForMediaAsync(string mediaPath)
@@ -733,15 +734,32 @@ public partial class MainWindow
 
         if (!_speakerSegmentsByMedia.ContainsKey(media))
         {
+            if (!TryBeginGpuWorkflow("Speaker labels", out string? busy))
+            {
+                SoundSpeakerLabelsToggle.IsChecked = false;
+                _speakerLabelsEnabled = false;
+                ShowToast(busy ?? "Another GPU job is already running.", null);
+                return;
+            }
             try
             {
+                _diarizationCts?.Cancel();
+                _diarizationCts?.Dispose();
+                _diarizationCts = new CancellationTokenSource();
                 ActionStatusText.Text = "Detecting speakers locally…";
-                IReadOnlyList<SpeakerSegment> segs = await SpeakerDiarizationService.DiarizeAsync(media);
+                IReadOnlyList<SpeakerSegment> segs = await SpeakerDiarizationService.DiarizeAsync(media, _diarizationCts.Token);
                 _speakerSegmentsByMedia[media] = segs;
                 int uniqueSpeakers = segs.Select(s => s.Speaker).Distinct(StringComparer.Ordinal).Count();
                 ActionStatusText.Text = uniqueSpeakers > 0
                     ? $"Detected {uniqueSpeakers} speaker(s)"
                     : "No distinct speech segments found";
+            }
+            catch (OperationCanceledException)
+            {
+                SoundSpeakerLabelsToggle.IsChecked = false;
+                _speakerLabelsEnabled = false;
+                ActionStatusText.Text = "Speaker detection cancelled";
+                return;
             }
             catch (Exception ex)
             {
@@ -749,6 +767,10 @@ public partial class MainWindow
                 _speakerLabelsEnabled = false;
                 ShowToast($"Speaker labels failed: {ex.Message}", null);
                 return;
+            }
+            finally
+            {
+                EndGpuWorkflow("Speaker labels");
             }
         }
         RefreshSoundTranscriptList();
@@ -1430,8 +1452,10 @@ public partial class MainWindow
             output = Path.Combine(dir, $"{stem} clip {label} ({copy}){ext}");
         }
 
+        string partOutput = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(output) + ".part" + ext);
         try
         {
+            if (File.Exists(partOutput)) File.Delete(partOutput);
             double clipSeconds = (endMs - startMs) / 1000d;
             int exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
                 jobLabel,
@@ -1440,46 +1464,57 @@ public partial class MainWindow
                 {
                     string[] args = audioOnly
                         ? [
-                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
                             "-ss", (startMs / 1000d).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                             "-i", media,
                             "-t", clipSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                             "-vn", "-c:a", "aac", "-b:a", "192k",
-                            output
+                            partOutput
                         ]
                         : [
-                            "-hide_banner", "-loglevel", "error", "-stats", "-n",
+                            "-hide_banner", "-loglevel", "error", "-stats", "-y",
                             "-ss", (startMs / 1000d).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                             "-i", media,
                             "-t", clipSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture),
                             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
                             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
-                            output
+                            partOutput
                         ];
                     return await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
                         ctx, ffmpeg.FfmpegPath, args, clipSeconds, "Cutting clip…", ct);
                 });
 
-            if (exitCode == 0 && File.Exists(output))
+            if (exitCode == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
             {
+                File.Move(partOutput, output, overwrite: false);
                 RememberCopy(output, jobLabel);
                 ShowToast($"Saved clip: {Path.GetFileName(output)}", output);
             }
             else
             {
-                if (File.Exists(output)) { File.Delete(output); }
                 ShowToast("Could not cut that clip.", null);
             }
         }
         catch (OperationCanceledException)
         {
-            if (File.Exists(output)) { File.Delete(output); }
             ShowToast("Clip cut cancelled.", null);
+        }
+        finally
+        {
+            try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
         }
     }
 
+    private CancellationTokenSource? _summarizeCts;
+
     private async void SoundSummarize_Click(object sender, RoutedEventArgs e)
     {
+        if (_summarizeCts is not null)
+        {
+            _summarizeCts.Cancel();
+            ActionStatusText.Text = "Cancelling AI summary…";
+            return;
+        }
         if (_ownedMediaPath is not { } media)
         {
             ShowToast("Open an audio file first.", null);
@@ -1490,17 +1525,30 @@ public partial class MainWindow
             ShowToast("Transcribe the recording first so local AI can summarize it.", null);
             return;
         }
+        if (!TryBeginGpuWorkflow("AI Summary", out string? busy))
+        {
+            ShowToast(busy ?? "Another GPU job is already running.", null);
+            return;
+        }
 
-        SoundSummarizeBtn.IsEnabled = false;
+        _summarizeCts = new CancellationTokenSource();
+        CancellationToken ct = _summarizeCts.Token;
+        object? origLabel = SoundSummarizeBtn.Content;
+        SoundSummarizeBtn.Content = "Cancel Summary";
         try
         {
             string fullText = string.Join("\n", doc.Cues.Select(c => $"[{FormatTime(c.StartMilliseconds)}] {c.Text.Replace('\n', ' ')}"));
             string summary = await LocalLlmTranslationService.SummarizeTranscriptAsync(
                 fullText,
                 Path.GetFileName(media),
-                CancellationToken.None);
+                ct);
             SoundSummaryText.Text = summary;
             SoundSummaryCard.Visibility = Visibility.Visible;
+            ActionStatusText.Text = "AI summary ready";
+        }
+        catch (OperationCanceledException)
+        {
+            ActionStatusText.Text = "AI summary cancelled";
         }
         catch (Exception ex)
         {
@@ -1508,7 +1556,10 @@ public partial class MainWindow
         }
         finally
         {
-            SoundSummarizeBtn.IsEnabled = true;
+            _summarizeCts?.Dispose();
+            _summarizeCts = null;
+            SoundSummarizeBtn.Content = origLabel;
+            EndGpuWorkflow("AI Summary");
         }
     }
 }

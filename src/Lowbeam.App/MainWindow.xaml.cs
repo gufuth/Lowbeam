@@ -189,6 +189,7 @@ public partial class MainWindow : Window
         nint lParam,
         ref bool handled)
     {
+        // Keep WM_MOUSEWHEEL hook on MainWindow so wheel zoom/volume works even when a WPF control has focus.
         if (message == 0x020A && _embedded && !AnyScreenOpen && CursorOverVideo(out _, out _, out _))
         {
             int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
@@ -312,6 +313,7 @@ public partial class MainWindow : Window
             {
                 FfmpegRuntimeValidator.Validate();
                 GetTranscriptionAdmission();
+                LowbeamCacheManager.PruneToBudget();
             }
             catch (Exception)
             {
@@ -489,7 +491,14 @@ public partial class MainWindow : Window
         _pictureAiCts?.Cancel();
         _samAudioCts?.Cancel();
         _soundAudioEnhanceCts?.Cancel();
+        _summarizeCts?.Cancel();
+        _colorExportCts?.Cancel();
+        _stemsCts?.Cancel();
+        _diarizationCts?.Cancel();
+        _visualSearchCts?.Cancel();
         _pictureFilmstripCts?.Cancel();
+        _speakerSegmentsByMedia.Clear();
+        _silencesByMedia.Clear();
         EnhanceCopyService.KillAll();
         ShutdownEmbeddedEngine();
         TryPersistSession(force: true);
@@ -4481,7 +4490,7 @@ public partial class MainWindow : Window
     {
         bool hasSupportedMedia = e.Data.GetDataPresent(DataFormats.FileDrop) &&
             e.Data.GetData(DataFormats.FileDrop) is string[] paths &&
-            MediaRegistry.HasAnySupportedDrop(paths);
+            MediaRegistry.HasAnyFastDropCandidate(paths);
         e.Effects = hasSupportedMedia ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
     }
@@ -4946,7 +4955,21 @@ public partial class MainWindow : Window
 
         try
         {
-            double[] peaks = await Task.Run(() => WaveformService.ExtractPeaksAsync(mediaPath, bucketCount: 120, ct), ct);
+            string? cacheFile = TryGetHeatmapCachePath(mediaPath);
+            double[]? cached = TryLoadCachedHeatmap(cacheFile);
+            double[] peaks;
+            if (cached is { Length: > 0 })
+            {
+                peaks = cached;
+            }
+            else
+            {
+                peaks = await Task.Run(() => WaveformService.ExtractPeaksAsync(mediaPath, bucketCount: 120, ct), ct);
+                if (!ct.IsCancellationRequested && peaks.Length > 0 && cacheFile is not null)
+                {
+                    TrySaveCachedHeatmap(cacheFile, peaks);
+                }
+            }
             if (ct.IsCancellationRequested || generation != _mediaGeneration)
             {
                 return;
@@ -4965,6 +4988,41 @@ public partial class MainWindow : Window
             }
             myCts.Dispose();
         }
+    }
+
+    private static string? TryGetHeatmapCachePath(string mediaPath)
+    {
+        try
+        {
+            FileInfo fi = new(mediaPath);
+            if (!fi.Exists) return null;
+            byte[] hash = System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes($"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}"));
+            string key = Convert.ToHexString(hash)[..16].ToLowerInvariant();
+            string dir = Path.Combine(LowbeamPaths.AppDataRoot, "Cache", "Heatmap");
+            return Path.Combine(dir, $"{key}.json");
+        }
+        catch { return null; }
+    }
+
+    private static double[]? TryLoadCachedHeatmap(string? cacheFile)
+    {
+        if (string.IsNullOrEmpty(cacheFile) || !File.Exists(cacheFile)) return null;
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<double[]>(File.ReadAllText(cacheFile));
+        }
+        catch { return null; }
+    }
+
+    private static void TrySaveCachedHeatmap(string cacheFile, double[] peaks)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(cacheFile)!);
+            DurableFile.WriteAllTextAtomic(cacheFile, System.Text.Json.JsonSerializer.Serialize(peaks));
+        }
+        catch { }
     }
 
     private void RenderTimelineHeatmap(double progressFraction)

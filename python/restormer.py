@@ -40,6 +40,7 @@ def main() -> int:
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = None
     try:
+        print("PROGRESS 15|Loading Restormer…", flush=True)
         model = arch["Restormer"](**params).to(dev)
         ck = torch.load(os.path.join(WEIGHTS_DIR, wfile), map_location=dev, weights_only=True)
         model.load_state_dict(ck["params"])
@@ -58,6 +59,7 @@ def main() -> int:
             t = F.pad(t, (0, pw, 0, ph), "reflect")
             return model(t)[:, :, :hh, :ww]
 
+        print("PROGRESS 35|Restoring image…", flush=True)
         with torch.inference_mode():
             ts, ov = args.tile, args.tile_overlap
             if ts is None or ts <= 0 or (h <= ts and w <= ts):
@@ -76,10 +78,25 @@ def main() -> int:
                 out = acc.div_(wt)
 
         out_np = torch.clamp(out, 0, 1)[0].permute(1, 2, 0).cpu().numpy()
-        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-        cv2.imwrite(args.output, cv2.cvtColor((out_np * 255.0).round().astype(np.uint8), cv2.COLOR_RGB2BGR))
+        out_path = os.path.abspath(args.output)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        _, ext = os.path.splitext(out_path)
+        ext = ext or ".png"
+        tmp_out = out_path + ".part" + ext
+        print("PROGRESS 95|Saving result…", flush=True)
+        try:
+            if not cv2.imwrite(tmp_out, cv2.cvtColor((out_np * 255.0).round().astype(np.uint8), cv2.COLOR_RGB2BGR)):
+                raise RuntimeError(f"Failed to write output image: {tmp_out}")
+            os.replace(tmp_out, out_path)
+        finally:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
         if torch.cuda.is_available():
             print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / 2**20:.0f}", flush=True)
+        print("PROGRESS 100|Done", flush=True)
         return 0
     finally:
         if model is not None:

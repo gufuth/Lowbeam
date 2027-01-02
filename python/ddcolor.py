@@ -40,15 +40,32 @@ def main() -> int:
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = None
     try:
+        print("PROGRESS 15|Loading DDColor…", flush=True)
         model = build_ddcolor_model(DDColor, model_path=WEIGHTS_PATH, input_size=args.input_size, model_size="large", device=dev)
         img = cv2.imread(args.input)
         if img is None:
             raise RuntimeError(f"Could not read input image: {args.input}")
+        print("PROGRESS 50|Colorizing photo…", flush=True)
         out = ColorizationPipeline(model, input_size=args.input_size, device=dev).process(img)
-        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-        cv2.imwrite(args.output, out)
+        out_path = os.path.abspath(args.output)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        _, ext = os.path.splitext(out_path)
+        ext = ext or ".png"
+        tmp_out = out_path + ".part" + ext
+        print("PROGRESS 95|Saving result…", flush=True)
+        try:
+            if not cv2.imwrite(tmp_out, out):
+                raise RuntimeError(f"Failed to write output image: {tmp_out}")
+            os.replace(tmp_out, out_path)
+        finally:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
         if torch.cuda.is_available():
             print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / 2**20:.0f}", flush=True)
+        print("PROGRESS 100|Done", flush=True)
         return 0
     finally:
         if model is not None:

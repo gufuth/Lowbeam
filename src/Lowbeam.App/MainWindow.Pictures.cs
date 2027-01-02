@@ -947,10 +947,22 @@ public partial class MainWindow
                 target = Path.Combine(dir, $"{stem} (edited {n}).png");
             }
 
-            using FileStream fs = File.Create(target);
-            PngBitmapEncoder enc = new();
-            enc.Frames.Add(BitmapFrame.Create(finalImg));
-            enc.Save(fs);
+            string partTarget = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part.png");
+            try
+            {
+                if (File.Exists(partTarget)) File.Delete(partTarget);
+                using (FileStream fs = File.Create(partTarget))
+                {
+                    PngBitmapEncoder enc = new();
+                    enc.Frames.Add(BitmapFrame.Create(finalImg));
+                    enc.Save(fs);
+                }
+                File.Move(partTarget, target, overwrite: false);
+            }
+            finally
+            {
+                try { if (File.Exists(partTarget)) File.Delete(partTarget); } catch { }
+            }
             RememberCopy(target, "Edited photo");
             RefreshPictureFilmstripAfterOutput(path, target);
             ShowToast($"Saved copy: {Path.GetFileName(target)}", target);

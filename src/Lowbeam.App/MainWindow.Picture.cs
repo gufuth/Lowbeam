@@ -263,8 +263,16 @@ public partial class MainWindow
         }
     }
 
+    private CancellationTokenSource? _colorExportCts;
+
     private async void WatchExportColorFix_Click(object sender, RoutedEventArgs e)
     {
+        if (_colorExportCts is not null)
+        {
+            _colorExportCts.Cancel();
+            ActionStatusText.Text = "Cancelling color export…";
+            return;
+        }
         if (_ownedMediaPath is not { } media || !File.Exists(media) || MediaRegistry.IsAudio(media))
         {
             ShowToast("Open a video first.", null);
@@ -275,23 +283,35 @@ public partial class MainWindow
             ShowToast("Adjust color, light, grain, or sharpness sliders first.", null);
             return;
         }
+        if (!TryBeginGpuWorkflow("Export Color-Fixed", out string? busy))
+        {
+            ShowToast(busy ?? "Another GPU job is already running.", null);
+            return;
+        }
 
-        WatchExportColorFixBtn.IsEnabled = false;
+        _colorExportCts = new CancellationTokenSource();
+        CancellationToken ct = _colorExportCts.Token;
+        object? origLabel = WatchExportColorFixBtn.Content;
+        WatchExportColorFixBtn.Content = "Cancel Color Export";
         ActionStatusText.Text = "Exporting color-fixed video copy…";
         try
         {
-            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate());
+            FfmpegRuntimeValidation ffmpeg = await Task.Run(() => FfmpegRuntimeValidator.Validate(), ct);
             if (!ffmpeg.Ready)
             {
                 ShowToast("FFmpeg is not ready on this PC.", null);
                 return;
             }
             PictureLook look = CurrentLook;
-            string outPath = await Task.Run(() => ColorCastAnalyzer.ExportColorFixedVideoAsync(ffmpeg.FfmpegPath, media, look, CancellationToken.None));
+            string outPath = await Task.Run(() => ColorCastAnalyzer.ExportColorFixedVideoAsync(ffmpeg.FfmpegPath, media, look, ct), ct);
             RememberCopy(outPath, "Color-fixed copy");
             RefreshRecentCopies();
             ActionStatusText.Text = $"Saved {Path.GetFileName(outPath)}";
             ShowToast($"Saved color-fixed copy: {Path.GetFileName(outPath)}", outPath);
+        }
+        catch (OperationCanceledException)
+        {
+            ActionStatusText.Text = "Color export cancelled.";
         }
         catch (Exception ex)
         {
@@ -299,7 +319,10 @@ public partial class MainWindow
         }
         finally
         {
-            WatchExportColorFixBtn.IsEnabled = true;
+            _colorExportCts?.Dispose();
+            _colorExportCts = null;
+            WatchExportColorFixBtn.Content = origLabel;
+            EndGpuWorkflow("Export Color-Fixed");
         }
     }
 

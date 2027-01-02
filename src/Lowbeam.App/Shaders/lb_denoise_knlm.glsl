@@ -83,8 +83,8 @@ vec4 hook() {
 //!SAVE LUMA_HIGH_DN
 //!WHEN KNL_STR
 
-#define PATCH_SIZE   5
-#define SEARCH_RANGE 7
+#define PATCH_SIZE   3
+#define SEARCH_RANGE 5
 #define H            KNL_STR
 
 vec4 hook() {

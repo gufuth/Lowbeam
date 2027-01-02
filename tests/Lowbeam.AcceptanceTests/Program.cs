@@ -315,7 +315,8 @@ internal static class Program
             ("Meta SAM-Audio Lite integration, SeedVR2 3B FP8 face-quality fix & post-deploy audit hardening", SamAudioSeedVr2Fp8AndAuditHardeningChecks),
             ("Studio superpowers (CodeFormer, SAM 2.1 FX, MatAnyone 2, Depth Bokeh, Qwen3-TTS Dub/Swap, OmniGen, HDR->SDR) & UI overhaul", StudioSuperpowersAndUiOverhaulChecks),
             ("Final Lock Pass: rotated video pipe, Gemini VoiceDub cost guard, workflow lock, close cleanup, ToolHealth & pinned Studio UI", FinalLockPassAuditHardeningChecks),
-            ("Tracks 1 & 2 Hardening: rotating LowbeamLog, stall watchdog, full cross-tool harmony, Look carry-over & whole-app UI de-clunk", Tracks1And2HardeningLogsHarmonyAndUiChecks)
+            ("Tracks 1 & 2 Hardening: rotating LowbeamLog, stall watchdog, full cross-tool harmony, Look carry-over & whole-app UI de-clunk", Tracks1And2HardeningLogsHarmonyAndUiChecks),
+            ("360 Plan Phase 1: HDR shaders, :0.0 log format, LRU cache protecting Locked subs, LLM multiline/<think>, mpv observe_property & child subclass", Master360Phase1HardeningChecks)
         ];
         EnsureVideoFixturesExist();
         int failures = 0;
@@ -4642,6 +4643,79 @@ assert cues == [], f'Qwen overlap leaked into full-window cue: {{cues}}'
             "resemble_voice.py must merge MossFormer stderr into stdout to avoid pipe deadlock");
         Require(File.ReadAllText(Path.Combine(repo, "python", "sam_audio_erase.py")).Contains("(chunk {idx + 1}/{n_chunks})", StringComparison.Ordinal),
             "sam_audio_erase.py must stream per-chunk progress");
+    }
+
+    private static void Master360Phase1HardeningChecks()
+    {
+        string repo = LowbeamPaths.RepoRoot;
+
+        // 1. P0-1: HDR-safe Look shaders (no hard 1.0 clamp in lb_whitebalance/lb_clarity, clamped midtone weight)
+        string wb = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "Shaders", "lb_whitebalance.glsl"));
+        Require(!wb.Contains("clamp(balanced, 0.0, 1.0)", StringComparison.Ordinal) && wb.Contains("maxCap", StringComparison.Ordinal),
+            "lb_whitebalance.glsl must preserve scene-linear HDR > 1.0 highlights");
+        string clarity = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "Shaders", "lb_clarity.glsl"));
+        Require(!clarity.Contains("clamp(outc, 0.0, 1.0)", StringComparison.Ordinal) && clarity.Contains("clamp(1.0 - abs(luma - 0.5) * 2.0, 0.0, 1.0)", StringComparison.Ordinal),
+            "lb_clarity.glsl must clamp midtone weight and avoid hard 1.0 HDR clipping");
+
+        // 2. P1-1: Elapsed time log format uses :0.0 not :0.1
+        string coordCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "GpuJobCoordinator.cs"));
+        Require(!coordCs.Contains("ElapsedSeconds:0.1", StringComparison.Ordinal) && coordCs.Contains("IsCurrentFlowHoldingGate", StringComparison.Ordinal),
+            "GpuJobCoordinator.cs must fix :0.1 elapsed bug and expose re-entrant gate check");
+
+        // 3. P1-4: Global LRU cache manager evicts oldest caches while strictly exempting Transcription\Locked
+        string tmpRoot = Path.Combine(Path.GetTempPath(), "lowbeam_lru_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            string musicOld = Path.Combine(tmpRoot, "cache", "music_off", "old_film");
+            string musicNew = Path.Combine(tmpRoot, "cache", "music_off", "new_film");
+            string lockedDir = Path.Combine(tmpRoot, "Transcription", "Locked");
+            Directory.CreateDirectory(musicOld);
+            Directory.CreateDirectory(musicNew);
+            Directory.CreateDirectory(lockedDir);
+
+            string oldFile = Path.Combine(musicOld, "voice.wav");
+            string newFile = Path.Combine(musicNew, "voice.wav");
+            string lockedFile = Path.Combine(lockedDir, "saved_sub.srt");
+            File.WriteAllBytes(oldFile, new byte[4096]);
+            File.WriteAllBytes(newFile, new byte[4096]);
+            File.WriteAllText(lockedFile, "1\n00:00:01,000 --> 00:00:02,000\nKeep me\n");
+            File.SetLastWriteTimeUtc(oldFile, DateTime.UtcNow.AddDays(-5));
+            Directory.SetLastWriteTimeUtc(musicOld, DateTime.UtcNow.AddDays(-5));
+            File.SetLastWriteTimeUtc(newFile, DateTime.UtcNow);
+            Directory.SetLastWriteTimeUtc(musicNew, DateTime.UtcNow);
+
+            Require(LowbeamCacheManager.IsProtectedPath(lockedFile, tmpRoot), "Transcription\\Locked must be protected");
+            CachePruneReport report = LowbeamCacheManager.PruneToBudget(maxBytesOverride: 5000, appDataRoot: tmpRoot);
+            Require(!Directory.Exists(musicOld), "Oldest cache folder should be evicted to fit budget");
+            Require(Directory.Exists(musicNew), "Newest cache folder should remain under budget");
+            Require(File.Exists(lockedFile), "Transcription\\Locked file must NEVER be evicted by cache pruning");
+            Require(report.EntriesRemoved >= 1 && report.BytesFreed >= 4096, "CachePruneReport must report freed bytes");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, recursive: true); } catch { }
+        }
+
+        // 4. P1-7: LocalLlmTranslationService strips <think> and preserves multi-line subtitle cues
+        string llmSample = "<think>reasoning</think>\n[1] First line\nSecond line\n[2] Another cue";
+        Require(LocalLlmTranslationService.TryParseNumberedTranslations(llmSample, 2, out List<string> parsed)
+            && parsed.Count == 2
+            && parsed[0] == "First line\nSecond line"
+            && parsed[1] == "Another cue",
+            "LocalLlmTranslationService must strip <think> and preserve multi-line subtitle cues");
+
+        // 5. P0-2 / P0-3 / P0-4 / P0-5 / P2-1 source contracts
+        string taggerCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "SoundEventTagger.cs"));
+        Require(taggerCs.Contains("StandardError.ReadToEndAsync", StringComparison.Ordinal) && taggerCs.Contains("EnqueueAsync", StringComparison.Ordinal),
+            "SoundEventTagger.cs must drain stderr asynchronously and coordinate GPU access");
+        string mpvCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "MpvEngine.cs"));
+        Require(mpvCs.Contains("mpv_observe_property", StringComparison.Ordinal)
+            && mpvCs.Contains("lb_split_wipe_{Environment.ProcessId}", StringComparison.Ordinal)
+            && mpvCs.Contains("Set(\"glsl-shader-opts\", string.Empty)", StringComparison.Ordinal),
+            "MpvEngine.cs must observe hot properties lock-free, use unique split-wipe shader path, and clear glsl-shader-opts");
+        string hostCs = File.ReadAllText(Path.Combine(repo, "src", "Lowbeam.App", "VideoSurfaceHost.cs"));
+        Require(hostCs.Contains("WmRButtonDown", StringComparison.Ordinal) && hostCs.Contains("VideoRightClicked", StringComparison.Ordinal),
+            "VideoSurfaceHost.cs must handle cross-thread WM_PARENTNOTIFY right-click for video context menu");
     }
 
     private static string RunProcessChecked(string exe, string? workingDir, params string[] args)

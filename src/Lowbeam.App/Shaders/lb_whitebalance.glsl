@@ -26,5 +26,7 @@ vec4 hook() {
     if (luma1 > 0.0001) {
         balanced *= (luma0 / luma1);
     }
-    return vec4(clamp(balanced, 0.0, 1.0), c.a);
+    // Preserve scene-linear HDR speculars > 1.0 (never hard-clamp upper bound to SDR 1.0).
+    float maxCap = max(1.0, max(c.r, max(c.g, c.b)) * 1.15);
+    return vec4(clamp(balanced, vec3(0.0), vec3(maxCap)), c.a);
 }

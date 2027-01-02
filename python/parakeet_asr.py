@@ -72,6 +72,24 @@ def _group_tokens_to_cues(
     return cues
 
 
+def _write_srt_atomic(path: str, content: str) -> None:
+    out_path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    _, ext = os.path.splitext(out_path)
+    ext = ext or ".srt"
+    tmp_out = out_path + ".part" + ext
+    try:
+        with open(tmp_out, "w", encoding="utf-8") as f:
+            f.write(content)
+        os.replace(tmp_out, out_path)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -82,13 +100,13 @@ def main() -> int:
     args = ap.parse_args()
 
     sr = 16000
+    print("PROGRESS 5|Loading audio…", flush=True)
     audio = _speech_prep.load_leveled_16k_mono(args.input, quiet=args.quiet, audio_stream=args.audio_stream)
 
     total_sec = len(audio) / float(sr)
     if total_sec < 0.1:
-        os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-        with open(args.output, "w", encoding="utf-8") as f:
-            f.write("")
+        _write_srt_atomic(args.output, "")
+        print("PROGRESS 100", flush=True)
         return 0
 
     vad_model = load_silero_vad()
@@ -124,6 +142,7 @@ def main() -> int:
     providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in ort.get_available_providers()]
     model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", providers=providers).with_timestamps()
     print(f"ENGINE=parakeet_tdt_v3 ({providers[0]})", flush=True)
+    print("PROGRESS 10|Transcribing speech…", flush=True)
 
     all_cues: list[tuple[float, float, str]] = []
     for idx, seg in enumerate(annotated_segs):
@@ -143,13 +162,15 @@ def main() -> int:
             all_cues.append((base_sec, seg_end_sec, res.strip()))
 
         if (idx + 1) % 5 == 0 or idx + 1 == len(annotated_segs):
-            pct = min(95, 10 + int(((idx + 1) / len(annotated_segs)) * 85))
+            pct = min(94, 10 + int(((idx + 1) / len(annotated_segs)) * 84))
             print(f"PROGRESS {pct}", flush=True)
 
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    with open(args.output, "w", encoding="utf-8") as f:
-        for i, (st, en, txt) in enumerate(all_cues, 1):
-            f.write(f"{i}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(en)}\n{txt}\n\n")
+    print("PROGRESS 95|Saving subtitles…", flush=True)
+    srt_text = "".join(
+        f"{i}\n{_fmt_srt_time(st)} --> {_fmt_srt_time(en)}\n{txt}\n\n"
+        for i, (st, en, txt) in enumerate(all_cues, 1)
+    )
+    _write_srt_atomic(args.output, srt_text)
     print("PROGRESS 100", flush=True)
     return 0
 

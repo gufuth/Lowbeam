@@ -69,9 +69,9 @@ public partial class MainWindow
             return;
         }
 
-        if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        if (MediaRegistry.IsImage(path))
         {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            OpenPictureInPicturesMode(path);
         }
         else
         {

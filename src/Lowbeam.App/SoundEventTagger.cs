@@ -188,22 +188,58 @@ internal static class SoundEventTagger
                 psi.ArgumentList.Add("--labels");
                 psi.ArgumentList.Add(labels);
             }
-            using System.Diagnostics.Process p = new() { StartInfo = psi };
-            if (!p.Start()) return cues;
-            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
-            using CancellationTokenRegistration reg = cancellationToken.Register(() => GpuJobCoordinator.Shared.KillAndUnregister(p.Id));
-            string stdout;
-            try
+
+            async Task<(int ExitCode, string Stdout, string Stderr)> RunCedAsync(GpuJobContext? ctx, CancellationToken ct)
             {
-                stdout = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(120_000);
+                using System.Diagnostics.Process p = new() { StartInfo = psi };
+                if (!p.Start())
+                {
+                    return (-1, string.Empty, "Could not start ced_tagger.py");
+                }
+                if (ctx is not null) ctx.TrackProcess(p);
+                else GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+
+                using CancellationTokenSource timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(120));
+                using CancellationTokenRegistration reg = timeoutCts.Token.Register(() =>
+                {
+                    try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                    GpuJobCoordinator.Shared.KillAndUnregister(p.Id);
+                });
+                try
+                {
+                    // Drain both stdout and stderr concurrently to prevent Windows 4 KB pipe deadlocks.
+                    Task<string> outTask = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                    Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+                    await p.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                    string stdoutText = await outTask.ConfigureAwait(false);
+                    string stderrText = await errTask.ConfigureAwait(false);
+                    return (p.ExitCode, stdoutText, stderrText);
+                }
+                finally
+                {
+                    if (ctx is not null) ctx.UntrackProcess(p);
+                    else GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+                }
             }
-            finally
-            {
-                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
-            }
+
+            (int exitCode, string stdout, string stderr) = GpuJobCoordinator.Shared.IsCurrentFlowHoldingGate
+                ? RunCedAsync(null, cancellationToken).GetAwaiter().GetResult()
+                : GpuJobCoordinator.Shared.EnqueueAsync(
+                    "Detect sound cues (CED)",
+                    Path.GetFileName(wavePath),
+                    (ctx, ct) => RunCedAsync(ctx, ct),
+                    cancellationToken).GetAwaiter().GetResult();
+
             cancellationToken.ThrowIfCancellationRequested();
-            if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(stdout)) return cues;
+            if (exitCode != 0 || string.IsNullOrWhiteSpace(stdout))
+            {
+                if (!string.IsNullOrWhiteSpace(stderr))
+                {
+                    LowbeamLog.JobFailure("SoundEventTagger", $"ced_tagger.py exited {exitCode}", stderrTail: stderr);
+                }
+                return cues;
+            }
             using System.Text.Json.JsonDocument doc = System.Text.Json.JsonDocument.Parse(stdout);
             foreach (System.Text.Json.JsonElement el in doc.RootElement.EnumerateArray())
             {
@@ -219,6 +255,7 @@ internal static class SoundEventTagger
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            LowbeamLog.JobFailure("SoundEventTagger", "CED sound event tagging failed (falling back cleanly)", ex: ex);
         }
         return cues;
     }

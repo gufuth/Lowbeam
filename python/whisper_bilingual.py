@@ -9,12 +9,9 @@ import argparse
 import os
 import re
 import site
-import subprocess
 import sys
-import tempfile
 import time
 import numpy as np
-import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _speech_prep  # noqa: E402
@@ -45,8 +42,6 @@ _register_cuda_dlls()
 
 from faster_whisper import WhisperModel  # noqa: E402
 from silero_vad import get_speech_timestamps, load_silero_vad  # noqa: E402
-
-FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
 
 _HALLUCINATION_RE = re.compile(
     r"^(?:"
@@ -117,35 +112,6 @@ def _write_srt_atomic(path: str, cues: list[tuple[float, float, str]], best_effo
                 os.remove(tmp_path)
             except OSError:
                 pass
-
-
-def _load_16k_mono(input_path: str) -> np.ndarray:
-    ext = os.path.splitext(input_path)[1].lower()
-    if ext == ".wav":
-        try:
-            audio, sr = sf.read(input_path, dtype="float32")
-            if audio.ndim > 1:
-                audio = audio.mean(axis=1)
-            if sr == 16000:
-                return audio
-        except Exception:
-            pass
-
-    ffmpeg = FFMPEG if os.path.exists(FFMPEG) else "ffmpeg"
-    with tempfile.TemporaryDirectory(prefix="lowbeam_fw_") as tmp:
-        wav16 = os.path.join(tmp, "audio16.wav")
-        subprocess.run(
-            [
-                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
-                "-i", input_path, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_f32le",
-                wav16,
-            ],
-            check=True,
-        )
-        audio, _ = sf.read(wav16, dtype="float32")
-        if audio.ndim > 1:
-            audio = audio.mean(axis=1)
-        return audio
 
 
 def _load_model() -> WhisperModel:

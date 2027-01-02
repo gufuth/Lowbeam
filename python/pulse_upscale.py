@@ -72,8 +72,21 @@ def _process_one(sess, in_name: str, out_name: str, in_path: str, out_path: str,
         out_img = np.dstack([out_bgr, alpha_up])
     else:
         out_img = out_bgr
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    cv2.imwrite(out_path, out_img)
+    out_abs = os.path.abspath(out_path)
+    os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+    _, ext = os.path.splitext(out_abs)
+    ext = ext or ".png"
+    tmp_out = out_abs + ".part" + ext
+    try:
+        if not cv2.imwrite(tmp_out, out_img):
+            raise RuntimeError(f"Failed to write output image: {tmp_out}")
+        os.replace(tmp_out, out_abs)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
 
 
 def main() -> int:
@@ -104,7 +117,10 @@ def main() -> int:
                 pct = min(80, 35 + int(((idx + 1) / max(1, len(files))) * 45))
                 print(f"PROGRESS {pct}", flush=True)
     elif args.input and args.output:
+        print("PROGRESS 15|Upscaling photo (PULSE 4x)…", flush=True)
         _process_one(sess, in_name, out_name, args.input, args.output, args.tile)
+        print("PROGRESS 95|Saved upscaled photo", flush=True)
+        print("PROGRESS 100|Done", flush=True)
     else:
         raise ValueError("Provide either --input/--output or --input-dir/--output-dir")
 

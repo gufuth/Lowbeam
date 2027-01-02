@@ -69,19 +69,20 @@ public partial class MainWindow
         if (!_audioOnly)
         {
             // A sound-only file with a video-style name (audio in an MP4 or WebM) has no picture.
-            await Task.Delay(700);
-            if (generation != _mediaGeneration || _closing || _engine?.Read() is not { } probe)
+            // Poll briefly until mpv reports stream dimensions instead of sleeping 700ms unconditionally.
+            for (int wait = 0; wait < 14; wait++)
             {
-                return;
+                if (generation != _mediaGeneration || _closing) return;
+                if (_engine?.Read() is { } probe && (probe.VideoWidth > 0 || probe.LengthMilliseconds > 0))
+                {
+                    if (probe.VideoWidth > 0) return;
+                    _audioOnly = true;
+                    UpdateVideoStageVisibility();
+                    break;
+                }
+                await Task.Delay(50);
             }
-
-            if (probe.VideoWidth > 0 || probe.LengthMilliseconds <= 0)
-            {
-                return;
-            }
-
-            _audioOnly = true;
-            UpdateVideoStageVisibility();
+            if (!_audioOnly) return;
         }
 
         AudioTitleText.Text = Path.GetFileNameWithoutExtension(mediaPath);

@@ -54,6 +54,8 @@ def run_birefnet_onnx(img: Image.Image) -> Image.Image | None:
 
 
 def run_birefnet_hf(img: Image.Image) -> Image.Image | None:
+    model = None
+    x = None
     try:
         import torch
         from torchvision import transforms
@@ -78,10 +80,20 @@ def run_birefnet_hf(img: Image.Image) -> Image.Image | None:
         out.putalpha(mask)
         print("ENGINE=birefnet_cuda", flush=True)
         print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
-        torch.cuda.empty_cache()
         return out
     except Exception:
         return None
+    finally:
+        try:
+            import gc
+            import torch
+            del model
+            del x
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
 
 def run_isnet_onnx(img: Image.Image) -> Image.Image:
@@ -113,10 +125,25 @@ def main() -> int:
     ap.add_argument("--output", required=True)
     args = ap.parse_args()
 
+    print("PROGRESS 15|Removing background…", flush=True)
     img = Image.open(args.input).convert("RGB")
     out = run_birefnet_onnx(img) or run_birefnet_hf(img) or run_isnet_onnx(img)
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    out.save(args.output, format="PNG")
+    out_path = os.path.abspath(args.output)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    _, ext = os.path.splitext(out_path)
+    ext = ext or ".png"
+    tmp_out = out_path + ".part" + ext
+    print("PROGRESS 95|Saving cutout…", flush=True)
+    try:
+        out.save(tmp_out, format="PNG")
+        os.replace(tmp_out, out_path)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+    print("PROGRESS 100|Done", flush=True)
     return 0
 
 

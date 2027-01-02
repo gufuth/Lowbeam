@@ -88,13 +88,50 @@ public partial class MainWindow
         _lastHoverThumbTickMs = now;
         _lastHoverBucketSec = bucketSec;
 
+        string cacheKey = $"{media}|{bucketSec}";
+        if (TryGetCachedHoverThumb(cacheKey, out BitmapSource? cachedBmp) && cachedBmp is not null)
+        {
+            TimelineHoverImage.Source = cachedBmp;
+            return;
+        }
+
         CancelAndDisposeHoverCts();
         CancellationTokenSource cts = new();
         _hoverThumbCts = cts;
-        _ = LoadHoverThumbnailAsync(media, hoverMs / 1000.0, cts.Token);
+        _ = LoadHoverThumbnailAsync(media, hoverMs / 1000.0, cacheKey, cts.Token);
     }
 
-    private async Task LoadHoverThumbnailAsync(string media, double sec, CancellationToken ct)
+    private const int MaxHoverThumbCacheEntries = 64;
+    private readonly Dictionary<string, BitmapSource> _hoverThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _hoverThumbLru = new();
+
+    private bool TryGetCachedHoverThumb(string key, out BitmapSource? bmp)
+    {
+        if (_hoverThumbCache.TryGetValue(key, out bmp))
+        {
+            _hoverThumbLru.Remove(key);
+            _hoverThumbLru.AddFirst(key);
+            return true;
+        }
+        return false;
+    }
+
+    private void PutCachedHoverThumb(string key, BitmapSource bmp)
+    {
+        if (_hoverThumbCache.ContainsKey(key))
+        {
+            _hoverThumbLru.Remove(key);
+        }
+        _hoverThumbCache[key] = bmp;
+        _hoverThumbLru.AddFirst(key);
+        while (_hoverThumbLru.Count > MaxHoverThumbCacheEntries && _hoverThumbLru.Last is { } oldest)
+        {
+            _hoverThumbLru.RemoveLast();
+            _hoverThumbCache.Remove(oldest.Value);
+        }
+    }
+
+    private async Task LoadHoverThumbnailAsync(string media, double sec, string cacheKey, CancellationToken ct)
     {
         try
         {
@@ -145,9 +182,10 @@ public partial class MainWindow
 
             _ = Dispatcher.BeginInvoke(() =>
             {
-                if (ct.IsCancellationRequested || TimelineHoverPopup is null || !TimelineHoverPopup.IsOpen) return;
                 BitmapSource bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, buf, w * 4);
                 bmp.Freeze();
+                PutCachedHoverThumb(cacheKey, bmp);
+                if (ct.IsCancellationRequested || TimelineHoverPopup is null || !TimelineHoverPopup.IsOpen) return;
                 TimelineHoverImage.Source = bmp;
             });
         }

@@ -45,7 +45,24 @@ internal sealed class MpvEngine : IPlaybackEngine
     private volatile bool _loaded;
     private volatile bool _failed;
     private volatile string? _expectedPath;
+    private volatile string? _obsPath;
+    private volatile string? _obsColormatrix;
+    private volatile string? _obsPixelFormat;
+    private long _obsTimePosBits = BitConverter.DoubleToInt64Bits(double.NaN);
+    private long _obsDurationBits = BitConverter.DoubleToInt64Bits(double.NaN);
+    private volatile bool _obsSeeking;
+    private int _primaryVideoTrackId = 1;
     private Pump? _pump;
+
+    private const int MpvFormatString = 1;
+    private const int MpvFormatFlag = 3;
+    private const int MpvFormatDouble = 5;
+    private const ulong ObsTimePos = 101;
+    private const ulong ObsDuration = 102;
+    private const ulong ObsSeeking = 103;
+    private const ulong ObsPath = 104;
+    private const ulong ObsColormatrix = 105;
+    private const ulong ObsPixelFormat = 106;
 
     /// <summary>One event-pump thread, bound to one mpv handle. It never touches a newer instance.</summary>
     private sealed class Pump
@@ -201,6 +218,14 @@ internal sealed class MpvEngine : IPlaybackEngine
             return false;
         }
 
+        // Observe hot playback properties asynchronously so the 50ms UI timer and event pump never stall on _gate.
+        _ = mpv_observe_property(_h, ObsTimePos, "time-pos", MpvFormatDouble);
+        _ = mpv_observe_property(_h, ObsDuration, "duration", MpvFormatDouble);
+        _ = mpv_observe_property(_h, ObsSeeking, "seeking", MpvFormatFlag);
+        _ = mpv_observe_property(_h, ObsPath, "path", MpvFormatString);
+        _ = mpv_observe_property(_h, ObsColormatrix, "video-params/colormatrix", MpvFormatString);
+        _ = mpv_observe_property(_h, ObsPixelFormat, "video-params/pixelformat", MpvFormatString);
+
         Pump pump = new() { Handle = _h };
         pump.Thread = new Thread(() => RunPump(pump)) { IsBackground = true, Name = "mpv-events" };
         _pump = pump;
@@ -238,8 +263,73 @@ internal sealed class MpvEngine : IPlaybackEngine
         {
             return false;
         }
-        string? actual = NormalizeMediaPath(Str("path"));
+        string? actual = NormalizeMediaPath(_obsPath ?? Str("path"));
         return string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void HandlePropertyChange(nint ev)
+    {
+        ulong replyId = (ulong)Marshal.ReadInt64(ev, 8);
+        nint propPtr = Marshal.ReadIntPtr(ev, 16);
+        if (propPtr == nint.Zero)
+        {
+            return;
+        }
+
+        // struct mpv_event_property { const char *name [0]; mpv_format format [8]; void *data [16]; }
+        int format = Marshal.ReadInt32(propPtr, 8);
+        nint dataPtr = Marshal.ReadIntPtr(propPtr, 16);
+        switch (replyId)
+        {
+            case ObsTimePos:
+                double pos = (format == MpvFormatDouble && dataPtr != nint.Zero)
+                    ? BitConverter.Int64BitsToDouble(Marshal.ReadInt64(dataPtr))
+                    : double.NaN;
+                Interlocked.Exchange(ref _obsTimePosBits, BitConverter.DoubleToInt64Bits(pos));
+                break;
+            case ObsDuration:
+                double dur = (format == MpvFormatDouble && dataPtr != nint.Zero)
+                    ? BitConverter.Int64BitsToDouble(Marshal.ReadInt64(dataPtr))
+                    : double.NaN;
+                Interlocked.Exchange(ref _obsDurationBits, BitConverter.DoubleToInt64Bits(dur));
+                break;
+            case ObsSeeking:
+                _obsSeeking = format == MpvFormatFlag && dataPtr != nint.Zero && Marshal.ReadInt32(dataPtr) != 0;
+                break;
+            case ObsPath:
+                if (format == MpvFormatString && dataPtr != nint.Zero)
+                {
+                    nint strPtr = Marshal.ReadIntPtr(dataPtr);
+                    _obsPath = strPtr != nint.Zero ? Marshal.PtrToStringUTF8(strPtr) : null;
+                }
+                else
+                {
+                    _obsPath = null;
+                }
+                break;
+            case ObsColormatrix:
+                if (format == MpvFormatString && dataPtr != nint.Zero)
+                {
+                    nint strPtr = Marshal.ReadIntPtr(dataPtr);
+                    _obsColormatrix = strPtr != nint.Zero ? Marshal.PtrToStringUTF8(strPtr) : null;
+                }
+                else
+                {
+                    _obsColormatrix = null;
+                }
+                break;
+            case ObsPixelFormat:
+                if (format == MpvFormatString && dataPtr != nint.Zero)
+                {
+                    nint strPtr = Marshal.ReadIntPtr(dataPtr);
+                    _obsPixelFormat = strPtr != nint.Zero ? Marshal.PtrToStringUTF8(strPtr) : null;
+                }
+                else
+                {
+                    _obsPixelFormat = null;
+                }
+                break;
+        }
     }
 
     private void RunPump(Pump pump)
@@ -278,6 +368,9 @@ internal sealed class MpvEngine : IPlaybackEngine
                 case 21: // PLAYBACK_RESTART
                     Interlocked.Increment(ref _playbackRestartGen);
                     PlaybackRestarted?.Invoke();
+                    break;
+                case 22: // PROPERTY_CHANGE
+                    HandlePropertyChange(ev);
                     break;
                 case 7: // END_FILE: data -> { int reason; int error }
                     nint data = Marshal.ReadIntPtr(ev, 16);
@@ -353,6 +446,12 @@ internal sealed class MpvEngine : IPlaybackEngine
         {
             _generation++;
             _expectedPath = NormalizeMediaPath(mediaPath);
+            _obsPath = null;
+            _obsColormatrix = null;
+            _obsPixelFormat = null;
+            Interlocked.Exchange(ref _obsTimePosBits, BitConverter.DoubleToInt64Bits(double.NaN));
+            Interlocked.Exchange(ref _obsDurationBits, BitConverter.DoubleToInt64Bits(double.NaN));
+            _obsSeeking = false;
             _started = _loaded = _failed = false;
             _voiceChannelsChecked = false;
             _voiceSurround = false;
@@ -360,12 +459,13 @@ internal sealed class MpvEngine : IPlaybackEngine
             _voiceChannelDelayUntilMs = 0;
             _artPath = null;
             _lastManagedSubtitlePath = null;
+            _primaryVideoTrackId = 1;
             // Clear any previous file's stem filter graph, compare overlay, track overrides, and external files before loading the next file.
             _compareRestoredPath = null;
             _compareTrackId = 0;
             _compareHoldingOriginal = false;
             _compareSplitActive = false;
-            _compareSplitShaderPath = null;
+            CleanupSplitWipeShaderFile();
             Set("lavfi-complex", string.Empty);
             Set("vid", "auto");
             Set("aid", "auto");
@@ -382,8 +482,8 @@ internal sealed class MpvEngine : IPlaybackEngine
             ApplyPictureShaders();
             ApplyAudioFilters();
             int rc = perFile.Count > 0
-                ? Command("loadfile", mediaPath, "replace", "-1", string.Join(',', perFile))
-                : Command("loadfile", mediaPath, "replace");
+                ? CommandAsync("loadfile", mediaPath, "replace", "-1", string.Join(',', perFile))
+                : CommandAsync("loadfile", mediaPath, "replace");
             if (rc < 0)
             {
                 WriteLog([$"loadfile {Path.GetFileName(mediaPath)}: {ErrorText(rc)}"]);
@@ -544,6 +644,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         if (paths.Count == 0)
         {
             Set("glsl-shaders", string.Empty);
+            Set("glsl-shader-opts", string.Empty);
             return;
         }
 
@@ -607,7 +708,8 @@ internal sealed class MpvEngine : IPlaybackEngine
                 double scale = videoHeight > 0 && screenHeight > 0
                     ? Math.Clamp(Math.Floor(screenHeight / videoHeight * 10) / 10, 1.5, 4)
                     : 2;
-                _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format=nv12";
+                bool is10Bit = IsSource10Bit();
+                _vsrFilter = $"@vsr:d3d11vpp=scaling-mode=nvidia:scale={F(scale)}:format={(is10Bit ? "p010" : "nv12")}";
             }
         }
         else
@@ -618,6 +720,13 @@ internal sealed class MpvEngine : IPlaybackEngine
         Set("vf", BuildVf());
 
         RtxActive = useRtx && !alreadyBigEnough && (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
+        if (useRtx && !alreadyBigEnough && !RtxActive && _vsrFilter is not null && _vsrFilter.Contains("format=p010", StringComparison.Ordinal))
+        {
+            // Fallback to nv12 if the graphics driver rejects 10-bit p010 for VSR on this stream.
+            _vsrFilter = _vsrFilter.Replace("format=p010", "format=nv12", StringComparison.Ordinal);
+            Set("vf", BuildVf());
+            RtxActive = (Str("vf") ?? string.Empty).Contains("d3d11vpp", StringComparison.Ordinal);
+        }
         if (_rtxWanted && _compareSplitActive)
         {
             note = "Live RTX Upscale is paused while Split Wipe is active — it resumes automatically when Split Wipe turns off.";
@@ -792,6 +901,40 @@ internal sealed class MpvEngine : IPlaybackEngine
         return maxId > 1 ? maxId : 2;
     }
 
+    private bool IsSource10Bit()
+    {
+        string fmt = (_obsPixelFormat ?? Str("video-params/pixelformat") ?? string.Empty).ToLowerInvariant();
+        return fmt.Contains("10", StringComparison.Ordinal) || fmt.Contains("12", StringComparison.Ordinal) || fmt.Contains("p010", StringComparison.Ordinal);
+    }
+
+    private void CleanupSplitWipeShaderFile()
+    {
+        string? prev = _compareSplitShaderPath;
+        _compareSplitShaderPath = null;
+        if (!string.IsNullOrEmpty(prev))
+        {
+            try { if (File.Exists(prev)) File.Delete(prev); } catch (IOException) { }
+        }
+    }
+
+    private int FindActivePrimaryVideoTrackId()
+    {
+        if (Num("vid") is double currentVid && currentVid >= 1)
+        {
+            return (int)currentVid;
+        }
+        int count = (int)Math.Max(0, Num("track-list/count") ?? 0);
+        for (int i = 0; i < count; i++)
+        {
+            if (Str($"track-list/{i}/type") == "video" && !Flag($"track-list/{i}/albumart"))
+            {
+                int id = (int)(Num($"track-list/{i}/id") ?? 0);
+                if (id >= 1) return id;
+            }
+        }
+        return 1;
+    }
+
     public bool AttachCompareVideo(string restoredPath)
     {
         if (!HasMedia || string.IsNullOrWhiteSpace(restoredPath) || !System.IO.File.Exists(restoredPath))
@@ -799,6 +942,7 @@ internal sealed class MpvEngine : IPlaybackEngine
             return false;
         }
         ClearCompareVideo();
+        _primaryVideoTrackId = FindActivePrimaryVideoTrackId();
         int rc = Command("video-add", restoredPath, "auto");
         if (rc < 0)
         {
@@ -818,7 +962,8 @@ internal sealed class MpvEngine : IPlaybackEngine
             return;
         }
         _compareHoldingOriginal = showOriginal;
-        Set("vid", showOriginal ? "1" : (_compareTrackId > 1 ? _compareTrackId : 2).ToString(Inv));
+        int origId = Math.Max(1, _primaryVideoTrackId);
+        Set("vid", showOriginal ? origId.ToString(Inv) : (_compareTrackId > 0 ? _compareTrackId : origId + 1).ToString(Inv));
     }
 
     public string? LastCompareStatusNote { get; private set; }
@@ -829,13 +974,15 @@ internal sealed class MpvEngine : IPlaybackEngine
         {
             return false;
         }
-        int cmpId = _compareTrackId > 1 ? _compareTrackId : 2;
+        int origId = Math.Max(1, _primaryVideoTrackId);
+        int cmpId = _compareTrackId > 0 && _compareTrackId != origId ? _compareTrackId : origId + 1;
         if (!enable)
         {
             if (!_compareSplitActive) return true;
             _compareSplitActive = false;
+            CleanupSplitWipeShaderFile();
             Set("lavfi-complex", string.Empty);
-            Set("vid", _compareHoldingOriginal ? "1" : cmpId.ToString(Inv));
+            Set("vid", _compareHoldingOriginal ? origId.ToString(Inv) : cmpId.ToString(Inv));
             LastCompareStatusNote = ApplyVideoFilters();
             return true;
         }
@@ -843,13 +990,15 @@ internal sealed class MpvEngine : IPlaybackEngine
         _compareSplitX = Math.Clamp(splitX, 0.02, 0.98);
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "lowbeam_shaders");
         System.IO.Directory.CreateDirectory(dir);
-        _compareSplitShaderPath = System.IO.Path.Combine(dir, "lb_split_wipe.glsl");
+        CleanupSplitWipeShaderFile();
+        _compareSplitShaderPath = System.IO.Path.Combine(dir, $"lb_split_wipe_{Environment.ProcessId}_{Guid.NewGuid():N}.glsl");
         System.IO.File.WriteAllText(_compareSplitShaderPath, BuildSplitWipeGlsl(_compareSplitX));
 
         _compareSplitActive = true;
         LastCompareStatusNote = ApplyVideoFilters();
+        string fmt = IsSource10Bit() ? "p010" : "yuv420p";
         Set("vid", "no");
-        Set("lavfi-complex", $"[vid1]setsar=1,format=yuv420p[a];[vid{cmpId}]setsar=1,format=yuv420p[b];[a][b]scale2ref[v1][v2];[v1][v2]hstack=inputs=2[vo]");
+        Set("lavfi-complex", $"[vid{origId}]setsar=1,format={fmt}[a];[vid{cmpId}]setsar=1,format={fmt}[b];[a][b]scale2ref[v1][v2];[v1][v2]hstack=inputs=2[vo]");
         return true;
     }
 
@@ -870,11 +1019,12 @@ internal sealed class MpvEngine : IPlaybackEngine
         if (_compareRestoredPath is not null)
         {
             int oldId = _compareTrackId;
+            int origId = Math.Max(1, _primaryVideoTrackId);
             _compareRestoredPath = null;
             _compareTrackId = 0;
             _compareHoldingOriginal = false;
-            Set("vid", "1");
-            if (oldId > 1)
+            Set("vid", origId.ToString(Inv));
+            if (oldId > 0 && oldId != origId)
             {
                 Command("video-remove", oldId.ToString(Inv));
             }
@@ -995,18 +1145,19 @@ internal sealed class MpvEngine : IPlaybackEngine
     {
         positionMs = 0;
         durationMs = 0;
-        if (_h == nint.Zero || !_hasMedia || !_loaded || _failed || Flag("seeking"))
+        if (_h == nint.Zero || !_hasMedia || !_loaded || _failed || _obsSeeking)
         {
             return false;
         }
-        double? pos = Num("time-pos");
-        double? dur = Num("duration");
-        if (pos is null || dur is null)
+        // Read lock-free from mpv_observe_property cache so the 50ms UI timer never stalls on _gate.
+        double pos = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _obsTimePosBits));
+        double dur = BitConverter.Int64BitsToDouble(Interlocked.Read(ref _obsDurationBits));
+        if (double.IsNaN(pos) || double.IsNaN(dur))
         {
             return false;
         }
-        positionMs = (long)Math.Max(0, pos.Value * 1000.0);
-        durationMs = (long)Math.Max(0, dur.Value * 1000.0);
+        positionMs = (long)Math.Max(0, pos * 1000.0);
+        durationMs = (long)Math.Max(0, dur * 1000.0);
         return true;
     }
 
@@ -1394,6 +1545,7 @@ internal sealed class MpvEngine : IPlaybackEngine
         }
 
         _disposed = true;
+        CleanupSplitWipeShaderFile();
         DestroyInstance();
         foreach (string file in _artFiles)
         {
@@ -1402,10 +1554,26 @@ internal sealed class MpvEngine : IPlaybackEngine
     }
 
     /// <summary>
-    /// While a copy job is using the graphics card, play with mpv's light profile so the picture keeps getting its turns.
-    /// Community report (r/mpv, 2025): profile=fast cured stutter when the GPU was overloaded.
+    /// While a copy job is using the graphics card, lighten mpv's scalers without clobbering user Look/deband state via apply-profile.
     /// </summary>
-    internal void SetLightMode(bool light) => Command("apply-profile", light ? "fast" : BaseProfile);
+    internal void SetLightMode(bool light)
+    {
+        if (_h == nint.Zero) return;
+        if (light)
+        {
+            Set("scale", "bilinear");
+            Set("cscale", "bilinear");
+            Set("dscale", "bilinear");
+            Set("deband", "no");
+        }
+        else
+        {
+            Set("scale", "spline36");
+            Set("cscale", "spline36");
+            Set("dscale", "mitchell");
+            ApplyPictureShaders();
+        }
+    }
 
     private static void ApplyUserConfOverrides(nint handle, List<string> problems)
     {
@@ -1565,4 +1733,5 @@ internal sealed class MpvEngine : IPlaybackEngine
     [DllImport(Dll)] private static extern void mpv_wakeup(nint h);
     [DllImport(Dll)] private static extern nint mpv_error_string(int error);
     [DllImport(Dll)] private static extern nint mpv_wait_event(nint h, double timeout);
+    [DllImport(Dll)] private static extern int mpv_observe_property(nint h, ulong replyUserdata, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int format);
 }

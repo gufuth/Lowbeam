@@ -28,8 +28,10 @@ vec4 hook() {
 		blur += HOOKED_texOff(d * r2).rgb * 0.04;
 	}
 	float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
-	float mid = 1.0 - abs(luma - 0.5) * 2.0;
+	// Clamp midtone weight for HDR scene-linear luma > 1.0 so specular highlights are never inverted or clipped.
+	float mid = clamp(1.0 - abs(luma - 0.5) * 2.0, 0.0, 1.0);
 	mid = mid * mid * (3.0 - 2.0 * mid);
 	vec3 outc = c.rgb + (c.rgb - blur) * (LB_CLARITY * 0.55) * (0.4 + 0.6 * mid);
-	return vec4(clamp(outc, 0.0, 1.0), c.a);
+	float maxCap = max(1.0, max(c.r, max(c.g, c.b)));
+	return vec4(clamp(outc, vec3(0.0), vec3(maxCap)), c.a);
 }

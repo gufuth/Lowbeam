@@ -82,6 +82,26 @@ internal static class MediaRegistry
         return false;
     }
 
+    /// <summary>
+    /// Fast non-blocking check for DragEnter / DragOver: accepts any supported file extension or
+    /// any existing directory without recursively walking disk trees on the UI thread.
+    /// </summary>
+    internal static bool HasAnyFastDropCandidate(IEnumerable<string> paths)
+    {
+        foreach (string raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+            if (IsSupported(raw) || Directory.Exists(raw))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     internal static IReadOnlyList<string> ExpandDroppedPaths(IEnumerable<string> paths, int maxItems = 5000)
     {
         List<string> results = [];

@@ -553,45 +553,62 @@ public partial class MainWindow
             }
             else
             {
-                exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
-                    "Trim clip",
-                    Path.GetFileName(media),
-                    async (ctx, ct) =>
-                    {
-                        string[] nvencArgs = presetTag == "av1_nvenc"
-                            ? [
-                                "-hide_banner", "-loglevel", "error", "-stats", "-y",
-                                "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", videoVf,
-                                "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
-                                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
-                            ]
-                            : [
-                                "-hide_banner", "-loglevel", "error", "-stats", "-y",
-                                "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", videoVf,
-                                "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
-                                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
-                            ];
-                        int rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
-                            ctx, ffmpeg.FfmpegPath, nvencArgs, clipSeconds,
-                            presetTag == "av1_nvenc" ? "Encoding AV1 (NVENC)…" : "Encoding H.264 (NVENC)…", ct);
-                        if (rc != 0 && !ct.IsCancellationRequested)
+                string partOutput = Path.Combine(folder, "." + Path.GetFileNameWithoutExtension(output) + ".part" + outExt);
+                try
+                {
+                    if (File.Exists(partOutput)) { File.Delete(partOutput); }
+                    exitCode = await GpuJobCoordinator.Shared.EnqueueAsync(
+                        "Trim clip",
+                        Path.GetFileName(media),
+                        async (ctx, ct) =>
                         {
-                            if (File.Exists(output)) { File.Delete(output); }
-                            string[] cpuArgs =
-                            [
-                                "-hide_banner", "-loglevel", "error", "-stats", "-y",
-                                "-ss", ssArg, "-i", media, "-t", tArg,
-                                "-vf", videoVf,
-                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", output
-                            ];
-                            rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
-                                ctx, ffmpeg.FfmpegPath, cpuArgs, clipSeconds, "Encoding H.264 (CPU)…", ct);
-                        }
-                        return rc;
-                    });
+                            string[] nvencArgs = presetTag == "av1_nvenc"
+                                ? [
+                                    "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                                    "-ss", ssArg, "-i", media, "-t", tArg,
+                                    "-vf", videoVf,
+                                    "-c:v", "av1_nvenc", "-preset", "p5", "-cq", "24", "-pix_fmt", "yuv420p",
+                                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
+                                ]
+                                : [
+                                    "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                                    "-ss", ssArg, "-i", media, "-t", tArg,
+                                    "-vf", videoVf,
+                                    "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
+                                ];
+                            int rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                                ctx, ffmpeg.FfmpegPath, nvencArgs, clipSeconds,
+                                presetTag == "av1_nvenc" ? "Encoding AV1 (NVENC)…" : "Encoding H.264 (NVENC)…", ct);
+                            if (rc != 0 && !ct.IsCancellationRequested)
+                            {
+                                if (File.Exists(partOutput)) { File.Delete(partOutput); }
+                                string[] cpuArgs =
+                                [
+                                    "-hide_banner", "-loglevel", "error", "-stats", "-y",
+                                    "-ss", ssArg, "-i", media, "-t", tArg,
+                                    "-vf", videoVf,
+                                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", partOutput
+                                ];
+                                rc = await GpuJobCoordinator.Shared.RunFfmpegWithProgressAsync(
+                                    ctx, ffmpeg.FfmpegPath, cpuArgs, clipSeconds, "Encoding H.264 (CPU)…", ct);
+                            }
+                            return rc;
+                        });
+                    if (exitCode == 0 && File.Exists(partOutput) && new FileInfo(partOutput).Length > 1024)
+                    {
+                        File.Move(partOutput, output, overwrite: false);
+                    }
+                    else
+                    {
+                        exitCode = exitCode == 0 ? 1 : exitCode;
+                    }
+                }
+                finally
+                {
+                    try { if (File.Exists(partOutput)) File.Delete(partOutput); } catch { }
+                }
             }
 
             if (exitCode != 0 || !File.Exists(output))

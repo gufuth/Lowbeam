@@ -483,6 +483,10 @@ internal sealed partial class GpuJobCoordinator
         }
     }
 
+    private static readonly AsyncLocal<bool> _inGpuJobScope = new();
+
+    internal bool IsCurrentFlowHoldingGate => _inGpuJobScope.Value;
+
     internal bool IsBusy => Volatile.Read(ref _activeCount) > 0;
 
     internal async Task<T> EnqueueAsync<T>(
@@ -506,6 +510,7 @@ internal sealed partial class GpuJobCoordinator
         JobAdded?.Invoke(item);
 
         bool gateAcquired = false;
+        bool prevInScope = _inGpuJobScope.Value;
         CrossProcessMutexLease? mutexLease = null;
         bool activeIncremented = false;
         GpuJobContext context = new(this, item);
@@ -514,6 +519,7 @@ internal sealed partial class GpuJobCoordinator
         {
             await _inProcessGate.WaitAsync(item.LinkedCts.Token).ConfigureAwait(false);
             gateAcquired = true;
+            _inGpuJobScope.Value = true;
 
             mutexLease = await CrossProcessMutexLease.AcquireAsync(
                 CrossProcessMutexName,
@@ -551,7 +557,7 @@ internal sealed partial class GpuJobCoordinator
             item.ResultPath = resultPathSelector?.Invoke(result);
             item.Status = $"100% · Done ({GpuJobContext.FormatDurationShort(context.ElapsedSeconds)})";
             NotifyUpdated(item);
-            LowbeamLog.Job("JobDone", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s | out={item.ResultPath ?? "(in-memory)"}");
+            LowbeamLog.Job("JobDone", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s | out={item.ResultPath ?? "(in-memory)"}");
             return result;
         }
         catch (OperationCanceledException)
@@ -562,7 +568,7 @@ internal sealed partial class GpuJobCoordinator
             item.IsStalledWarning = false;
             item.Status = "Cancelled";
             NotifyUpdated(item);
-            LowbeamLog.Job("JobCancelled", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s");
+            LowbeamLog.Job("JobCancelled", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s");
             throw;
         }
         catch (Exception ex)
@@ -573,7 +579,7 @@ internal sealed partial class GpuJobCoordinator
             item.IsStalledWarning = false;
             item.Status = $"Failed: {ex.Message}";
             NotifyUpdated(item);
-            LowbeamLog.JobFailure("JobFailed", $"{name} | {detail} | elapsed={context.ElapsedSeconds:0.1}s", ex: ex);
+            LowbeamLog.JobFailure("JobFailed", $"{name} | {detail} | elapsed={context.ElapsedSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)}s", ex: ex);
             throw;
         }
         finally
@@ -589,6 +595,7 @@ internal sealed partial class GpuJobCoordinator
             mutexLease?.Dispose();
             if (gateAcquired)
             {
+                _inGpuJobScope.Value = prevInScope;
                 _inProcessGate.Release();
             }
             item.DisposeTokens();

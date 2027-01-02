@@ -3,6 +3,7 @@ using facexlib RetinaFace alignment for multi-face / full-frame photos, with Cod
 Exits cleanly with 0 MB idle VRAM.
 """
 import argparse
+import gc
 import os
 os.environ.setdefault("TORCHDYNAMO_DISABLE", "1")
 import runpy
@@ -104,57 +105,79 @@ def try_pmrf(inp: str, out: str, steps: int = 25, upscale: int = 1) -> bool:
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = None
-    for local_only in (True, False):
+    try:
+        print("PROGRESS 15|Loading PMRF face model…", flush=True)
+        for local_only in (True, False):
+            try:
+                model = MMSERectifiedFlow.from_pretrained(
+                    "ohayonguy/PMRF_blind_face_image_restoration",
+                    local_files_only=local_only,
+                ).to(device=device)
+                break
+            except Exception:
+                continue
+        if model is None:
+            return False
+
+        model.eval()
+        model.freeze()
+
+        os.makedirs(FACEXLIB_ROOT, exist_ok=True)
+        helper = FaceRestoreHelper(
+            upscale_factor=max(1, upscale),
+            face_size=512,
+            crop_ratio=(1, 1),
+            det_model="retinaface_resnet50",
+            save_ext="png",
+            use_parse=True,
+            device=device,
+            model_rootpath=FACEXLIB_ROOT,
+        )
+        helper.clean_all()
+        helper.read_image(img)
+        helper.get_face_landmarks_5(only_center_face=False, eye_dist_threshold=5)
+        helper.align_warp_face()
+
+        print("PROGRESS 45|Restoring faces…", flush=True)
+        if len(helper.cropped_faces) == 0:
+            # Close-up portrait fallback when detector finds no full-face box
+            h, w = img.shape[:2]
+            resized = cv2.resize(img, (512, 512), interpolation=cv2.INTER_LANCZOS4)
+            restored_512 = _restore_face_512(model, device, resized, steps)
+            final_img = cv2.resize(restored_512, (w, h), interpolation=cv2.INTER_LANCZOS4)
+        else:
+            for cropped in helper.cropped_faces:
+                restored_512 = _restore_face_512(model, device, cropped, steps)
+                helper.add_restored_face(restored_512)
+            helper.get_inverse_affine(None)
+            final_img = helper.paste_faces_to_input_image()
+
+        out_path = os.path.abspath(out)
+        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        _, ext = os.path.splitext(out_path)
+        ext = ext or ".png"
+        tmp_out = out_path + ".part" + ext
+        print("PROGRESS 95|Saving restored faces…", flush=True)
         try:
-            model = MMSERectifiedFlow.from_pretrained(
-                "ohayonguy/PMRF_blind_face_image_restoration",
-                local_files_only=local_only,
-            ).to(device=device)
-            break
-        except Exception:
-            continue
-    if model is None:
-        return False
+            if not cv2.imwrite(tmp_out, final_img):
+                raise RuntimeError(f"Failed to write output image: {tmp_out}")
+            os.replace(tmp_out, out_path)
+        finally:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
 
-    model.eval()
-    model.freeze()
-
-    os.makedirs(FACEXLIB_ROOT, exist_ok=True)
-    helper = FaceRestoreHelper(
-        upscale_factor=max(1, upscale),
-        face_size=512,
-        crop_ratio=(1, 1),
-        det_model="retinaface_resnet50",
-        save_ext="png",
-        use_parse=True,
-        device=device,
-        model_rootpath=FACEXLIB_ROOT,
-    )
-    helper.clean_all()
-    helper.read_image(img)
-    helper.get_face_landmarks_5(only_center_face=False, eye_dist_threshold=5)
-    helper.align_warp_face()
-
-    if len(helper.cropped_faces) == 0:
-        # Close-up portrait fallback when detector finds no full-face box
-        h, w = img.shape[:2]
-        resized = cv2.resize(img, (512, 512), interpolation=cv2.INTER_LANCZOS4)
-        restored_512 = _restore_face_512(model, device, resized, steps)
-        final_img = cv2.resize(restored_512, (w, h), interpolation=cv2.INTER_LANCZOS4)
-    else:
-        for cropped in helper.cropped_faces:
-            restored_512 = _restore_face_512(model, device, cropped, steps)
-            helper.add_restored_face(restored_512)
-        helper.get_inverse_affine(None)
-        final_img = helper.paste_faces_to_input_image()
-
-    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
-    cv2.imwrite(out, final_img)
-
-    if torch.cuda.is_available():
-        print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
-        torch.cuda.empty_cache()
-    return True
+        if torch.cuda.is_available():
+            print(f"PEAK_VRAM_MB={torch.cuda.max_memory_allocated() / (1024 * 1024):.0f}", flush=True)
+        return True
+    finally:
+        if model is not None:
+            del model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 
 def main() -> int:
@@ -168,6 +191,7 @@ def main() -> int:
 
     if try_pmrf(args.input, args.output, steps=args.steps, upscale=args.upscale):
         print("ENGINE=pmrf_cuda", flush=True)
+        print("PROGRESS 100|Done", flush=True)
         return 0
 
     if not os.path.isfile(CODEFORMER_WRAPPER):
@@ -182,6 +206,7 @@ def main() -> int:
         "--upscale", str(args.upscale),
     ]
     runpy.run_path(CODEFORMER_WRAPPER, run_name="__main__")
+    print("PROGRESS 100|Done", flush=True)
     return 0
 
 

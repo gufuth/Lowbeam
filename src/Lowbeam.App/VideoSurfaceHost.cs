@@ -44,6 +44,9 @@ internal sealed class VideoSurfaceHost : HwndHost
     /// <summary>Raised when the picture is clicked (single) or double-clicked.</summary>
     internal event Action<bool>? VideoClicked;
 
+    /// <summary>Raised when the user right-clicks over the video surface (screen coordinates).</summary>
+    internal event Action<int, int>? VideoRightClicked;
+
     /// <summary>Raised when the mouse wheel scrolls over the video surface.</summary>
     internal event Action<int>? VideoWheel;
 
@@ -52,10 +55,14 @@ internal sealed class VideoSurfaceHost : HwndHost
 
     private const int WmCreate = 0x0001;
     private const int WmCopyGlobalData = 0x0049;
+    private const int WmContextMenu = 0x007B;
     private const int WmParentNotify = 0x0210;
     private const int WmLButtonDown = 0x0201;
+    private const int WmRButtonDown = 0x0204;
+    private const int WmRButtonUp = 0x0205;
     private const int WmMouseWheel = 0x020A;
     private const int WmDropFiles = 0x0233;
+    private const int VkRButton = 0x02;
     private const uint MsgFltAllow = 1u;
     private const short CfHdrop = 15;
     private const uint DropEffectNone = 0u;
@@ -139,7 +146,8 @@ internal sealed class VideoSurfaceHost : HwndHost
         public int DragEnter(IDataObject pDataObj, uint grfKeyState, Win32Point pt, ref uint pdwEffect)
         {
             string[] paths = ExtractPaths(pDataObj);
-            _lastDragSupported = paths.Length > 0 && MediaRegistry.HasAnySupportedDrop(paths);
+            // Non-blocking fast check on DragEnter so hovering a huge folder over Explorer never freezes UI.
+            _lastDragSupported = paths.Length > 0 && MediaRegistry.HasAnyFastDropCandidate(paths);
             pdwEffect = _lastDragSupported && (pdwEffect & DropEffectCopy) != 0 ? DropEffectCopy : DropEffectNone;
             return 0;
         }
@@ -219,6 +227,28 @@ internal sealed class VideoSurfaceHost : HwndHost
         }, nint.Zero);
     }
 
+    private void RaiseRightClickAfterRelease()
+    {
+        // libmpv owns its render child HWND on a separate vo_w32 thread so WM_PARENTNOTIFY delivers
+        // WM_RBUTTONDOWN cleanly; wait briefly for button release before firing so WM_RBUTTONUP never dismisses ContextMenu.
+        GetCursorPos(out Win32Point downPt);
+        _ = Task.Run(async () =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                if ((GetAsyncKeyState(VkRButton) & 0x8000) == 0)
+                {
+                    break;
+                }
+                await Task.Delay(15).ConfigureAwait(false);
+            }
+            GetCursorPos(out Win32Point upPt);
+            int x = upPt.X != 0 || upPt.Y != 0 ? upPt.X : downPt.X;
+            int y = upPt.X != 0 || upPt.Y != 0 ? upPt.Y : downPt.Y;
+            _ = Dispatcher.BeginInvoke(() => VideoRightClicked?.Invoke(x, y));
+        });
+    }
+
     protected override nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
         if (msg == WmParentNotify)
@@ -227,15 +257,26 @@ internal sealed class VideoSurfaceHost : HwndHost
             if (childEvent == WmLButtonDown)
             {
                 DateTime now = DateTime.UtcNow;
-                bool doubled = (now - _lastDown).TotalMilliseconds < 350;
+                bool doubled = (now - _lastDown).TotalMilliseconds < 320;
                 _lastDown = doubled ? DateTime.MinValue : now;
                 VideoClicked?.Invoke(doubled);
+            }
+            else if (childEvent == WmRButtonDown)
+            {
+                RaiseRightClickAfterRelease();
             }
             else if (childEvent == WmCreate && lParam != nint.Zero)
             {
                 DragAcceptFiles(lParam, false);
                 _ = RevokeDragDrop(lParam);
             }
+        }
+        else if (msg == WmRButtonUp || msg == WmContextMenu)
+        {
+            GetCursorPos(out Win32Point pt);
+            VideoRightClicked?.Invoke(pt.X, pt.Y);
+            handled = true;
+            return nint.Zero;
         }
         else if (msg == WmMouseWheel)
         {
@@ -295,6 +336,13 @@ internal sealed class VideoSurfaceHost : HwndHost
     }
 
     private delegate bool EnumWindowsProc(nint hWnd, nint lParam);
+
+    [DllImport("user32")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetCursorPos(out Win32Point lpPoint);
+
+    [DllImport("user32")]
+    private static extern short GetAsyncKeyState(int vKey);
 
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint CreateWindowEx(

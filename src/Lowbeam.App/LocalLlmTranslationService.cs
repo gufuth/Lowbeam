@@ -322,86 +322,97 @@ internal static partial class LocalLlmTranslationService
                 foreach (string serverExe in serverCandidates)
                 {
                     jobToken.ThrowIfCancellationRequested();
-                    int port = GetFreeTcpPort();
-                    ProcessStartInfo psi = new()
-                    {
-                        FileName = serverExe,
-                        UseShellExecute = false,
-                        CreateNoWindow = true,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        WorkingDirectory = Path.GetDirectoryName(serverExe) ?? string.Empty
-                    };
-                    foreach (string arg in new[]
-                    {
-                        "-m", modelPath,
-                        "--host", "127.0.0.1",
-                        "--port", port.ToString(CultureInfo.InvariantCulture),
-                        "-ngl", "99",
-                        "-c", "8192",
-                        "-ctk", "q8_0",
-                        "-ctv", "q8_0",
-                        "-fa", "on",
-                        "--reasoning-budget", "0",
-                        "--no-webui"
-                    })
-                    {
-                        psi.ArgumentList.Add(arg);
-                    }
-
-                    using Process server = new() { StartInfo = psi };
-                    if (!server.Start())
-                    {
-                        lastFailure = new InvalidOperationException($"Could not start {Path.GetFileName(Path.GetDirectoryName(serverExe))}.");
-                        continue;
-                    }
-                    ctx.TrackProcess(server);
-                    _ = server.StandardOutput.ReadToEndAsync(CancellationToken.None);
-                    Task<string> errTask = server.StandardError.ReadToEndAsync(CancellationToken.None);
-
+                    Process? server = null;
+                    HttpClient? http = null;
+                    Task<string>? errTask = null;
+                    bool serverHealthy = false;
                     try
                     {
-                        ctx.ReportProgress(5, "Starting local Gemma model…");
-                        using HttpClient http = new()
+                        // Retry ephemeral port allocation up to 3 times to avoid port-bind TOCTOU races.
+                        for (int portTry = 0; portTry < 3 && !serverHealthy; portTry++)
                         {
-                            BaseAddress = new Uri($"http://127.0.0.1:{port}"),
-                            Timeout = TimeSpan.FromMinutes(3)
-                        };
-                        await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
-                        return await work(http, ctx, jobToken).ConfigureAwait(false);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        string errTail = string.Empty;
-                        try
-                        {
-                            if (server.HasExited)
+                            jobToken.ThrowIfCancellationRequested();
+                            int port = GetFreeTcpPort();
+                            ProcessStartInfo psi = new()
                             {
-                                string rawErr = await errTask.ConfigureAwait(false);
+                                FileName = serverExe,
+                                UseShellExecute = false,
+                                CreateNoWindow = true,
+                                RedirectStandardOutput = true,
+                                RedirectStandardError = true,
+                                WorkingDirectory = Path.GetDirectoryName(serverExe) ?? string.Empty
+                            };
+                            foreach (string arg in new[]
+                            {
+                                "-m", modelPath,
+                                "--host", "127.0.0.1",
+                                "--port", port.ToString(CultureInfo.InvariantCulture),
+                                "-ngl", "99",
+                                "-c", "8192",
+                                "-ctk", "q8_0",
+                                "-ctv", "q8_0",
+                                "-fa", "on",
+                                "--reasoning-budget", "0",
+                                "--no-webui"
+                            })
+                            {
+                                psi.ArgumentList.Add(arg);
+                            }
+
+                            server = new Process { StartInfo = psi };
+                            if (!server.Start())
+                            {
+                                server.Dispose();
+                                server = null;
+                                lastFailure = new InvalidOperationException($"Could not start {Path.GetFileName(Path.GetDirectoryName(serverExe))}.");
+                                break;
+                            }
+                            ctx.TrackProcess(server);
+                            _ = server.StandardOutput.ReadToEndAsync(CancellationToken.None);
+                            errTask = server.StandardError.ReadToEndAsync(CancellationToken.None);
+
+                            ctx.ReportProgress(5, "Starting local Gemma model…");
+                            http = new HttpClient
+                            {
+                                BaseAddress = new Uri($"http://127.0.0.1:{port}"),
+                                Timeout = TimeSpan.FromMinutes(3)
+                            };
+                            try
+                            {
+                                await WaitForHealthAsync(http, server, jobToken).ConfigureAwait(false);
+                                serverHealthy = true;
+                            }
+                            catch (Exception startEx) when (startEx is not OperationCanceledException)
+                            {
+                                string rawErr = string.Empty;
+                                if (server.HasExited && errTask is not null)
+                                {
+                                    try { rawErr = await errTask.ConfigureAwait(false); } catch { }
+                                }
+                                bool portRace = rawErr.Contains("address already in use", StringComparison.OrdinalIgnoreCase)
+                                    || rawErr.Contains("bind", StringComparison.OrdinalIgnoreCase);
+                                CleanupLlamaServer(ctx, ref server, ref http);
                                 string[] lines = rawErr.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-                                errTail = lines.Length > 0 ? " | " + string.Join(" ", lines.TakeLast(3)) : string.Empty;
+                                string errTail = lines.Length > 0 ? " | " + string.Join(" ", lines.TakeLast(3)) : string.Empty;
+                                lastFailure = new InvalidOperationException($"{startEx.Message}{errTail}", startEx);
+                                if (!portRace)
+                                {
+                                    break;
+                                }
                             }
                         }
-                        catch
+
+                        if (!serverHealthy || http is null)
                         {
+                            continue;
                         }
-                        lastFailure = new InvalidOperationException($"{ex.Message}{errTail}", ex);
+
+                        // Server is healthy: never fall back to slower Vulkan/CPU backends if a mid-job batch throws.
+                        return await work(http, ctx, jobToken).ConfigureAwait(false);
                     }
                     finally
                     {
-                        ctx.KillOwnedProcesses();
-                        try
-                        {
-                            if (!server.HasExited)
-                            {
-                                server.Kill(entireProcessTree: true);
-                                server.WaitForExit(5000);
-                            }
-                        }
-                        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-                        {
-                        }
-                        ctx.UntrackProcess(server);
+                        CleanupLlamaServer(ctx, ref server, ref http);
                     }
                 }
                 throw lastFailure ?? new InvalidOperationException("All local llama-server.exe backends failed to start.");
@@ -574,10 +585,36 @@ internal static partial class LocalLlmTranslationService
         return results;
     }
 
+    private static void CleanupLlamaServer(GpuJobContext ctx, ref Process? server, ref HttpClient? http)
+    {
+        http?.Dispose();
+        http = null;
+        if (server is null)
+        {
+            return;
+        }
+        ctx.KillOwnedProcesses();
+        try
+        {
+            if (!server.HasExited)
+            {
+                server.Kill(entireProcessTree: true);
+                server.WaitForExit(5000);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+        }
+        ctx.UntrackProcess(server);
+        server.Dispose();
+        server = null;
+    }
+
     private static Dictionary<int, string> ExtractNumberedMap(string output)
     {
-        string cleaned = Regex.Replace(output, @"<(?:thought|\|thought\|)>[\s\S]*?</(?:thought|\|thought\|)>", string.Empty, RegexOptions.IgnoreCase);
+        string cleaned = Regex.Replace(output, @"<(?:thought|\|thought\||think)>[\s\S]*?</(?:thought|\|thought\||think)>", string.Empty, RegexOptions.IgnoreCase);
         Dictionary<int, string> map = new();
+        int? currentIdx = null;
         foreach (string rawLine in cleaned.Replace("\r\n", "\n").Split('\n'))
         {
             string line = rawLine.Trim();
@@ -592,7 +629,13 @@ internal static partial class LocalLlmTranslationService
                 if (int.TryParse(numStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
                 {
                     map[idx] = m.Groups[3].Value.Trim();
+                    currentIdx = idx;
                 }
+            }
+            else if (currentIdx is int activeIdx && !char.IsDigit(line[0]) && map.TryGetValue(activeIdx, out string? existing))
+            {
+                // Preserve multi-line subtitle continuations while ignoring stray leading-digit lines (e.g. years/stray numbers).
+                map[activeIdx] = string.IsNullOrEmpty(existing) ? line : existing + "\n" + line;
             }
         }
         return map;

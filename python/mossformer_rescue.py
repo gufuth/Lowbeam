@@ -57,9 +57,9 @@ def main() -> int:
         cv_root = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Lowbeam", "Components", "AudioModels", "ClearVoice")
         os.makedirs(cv_root, exist_ok=True)
         orig_cwd = os.getcwd()
-        os.chdir(cv_root)
         cv = None
         try:
+            os.chdir(cv_root)
             cv = ClearVoice(task="speech_enhancement", model_names=["MossFormer2_SE_48K"])
             print("ENGINE=mossformer2", flush=True)
 
@@ -125,8 +125,9 @@ def main() -> int:
 
         print("PROGRESS 85", flush=True)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        _, ext = os.path.splitext(out_path)
         if is_video:
-            tmp_out = out_path + ".part.mp4"
+            tmp_out = out_path + ".part" + (ext or ".mp4")
             mux = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
             if args.start > 0:
                 mux.extend(["-ss", f"{args.start:.3f}"])
@@ -139,15 +140,40 @@ def main() -> int:
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-avoid_negative_ts", "make_zero", "-movflags", "+faststart",
                 tmp_out,
             ])
-            subprocess.run(mux, check=True)
-            shutil.move(tmp_out, out_path)
+            try:
+                subprocess.run(mux, check=True)
+                os.replace(tmp_out, out_path)
+            finally:
+                if os.path.exists(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
         elif out_path.lower().endswith(".wav"):
-            shutil.copy2(wav_out, out_path)
+            tmp_out = out_path + ".part.wav"
+            try:
+                shutil.copy2(wav_out, tmp_out)
+                os.replace(tmp_out, out_path)
+            finally:
+                if os.path.exists(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
         else:
-            subprocess.run(
-                [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", wav_out, "-c:a", "aac", "-b:a", "192k", out_path],
-                check=True,
-            )
+            tmp_out = out_path + ".part" + (ext or ".m4a")
+            try:
+                subprocess.run(
+                    [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", wav_out, "-c:a", "aac", "-b:a", "192k", tmp_out],
+                    check=True,
+                )
+                os.replace(tmp_out, out_path)
+            finally:
+                if os.path.exists(tmp_out):
+                    try:
+                        os.remove(tmp_out)
+                    except OSError:
+                        pass
         print("PROGRESS 100", flush=True)
     return 0
 

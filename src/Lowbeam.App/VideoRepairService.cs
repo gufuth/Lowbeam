@@ -251,97 +251,42 @@ internal static class VideoRepairService
         bool changeSpeed = Math.Abs(speedFactor - 1.0) > 0.02;
         bool reencode = fixSpeedAndAudio || changeSpeed || boostQuietAudio;
 
-        try
+        async Task<string> RunRepairCoreAsync(GpuJobContext? ctx, CancellationToken token)
         {
-            status?.Invoke(changeSpeed
-                ? $"Re-timing video speed ({speedFactor:0.##}×) and rebuilding sound…"
-                : reencode
-                    ? "Rebuilding timestamps, frame pacing, and clean AAC audio…"
-                    : "Remuxing container and rebuilding timestamps (lossless)…");
-
-            List<string> afParts = ["aresample=async=1:first_pts=0"];
-            if (changeSpeed && adjustAudioSpeed)
-            {
-                afParts.Add(BuildAtempoChain(speedFactor));
-            }
-            if (boostQuietAudio)
-            {
-                afParts.Add("highpass=f=80");
-                afParts.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
-            }
-            string afChain = string.Join(',', afParts);
-            List<string> vfParts = [];
-            if (changeSpeed)
-            {
-                vfParts.Add($"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS");
-            }
-            if (reencode)
-            {
-                // yuv420p needs even width and height; odd sizes (e.g. 161x120) otherwise fail.
-                vfParts.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
-            }
-            string vfChain = string.Join(',', vfParts);
-
-            ProcessStartInfo psi = new()
-            {
-                FileName = ffmpegPath,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardError = true
-            };
-            foreach (string a in new[]
-            {
-                "-hide_banner", "-loglevel", "error", "-y",
-                "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
-                "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?"
-            })
-            {
-                psi.ArgumentList.Add(a);
-            }
-
-            if (reencode)
-            {
-                if (!string.IsNullOrEmpty(vfChain))
-                {
-                    psi.ArgumentList.Add("-vf");
-                    psi.ArgumentList.Add(vfChain);
-                }
-                foreach (string a in new[]
-                {
-                    "-fps_mode", "cfr",
-                    "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
-                    "-af", afChain,
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
-                })
-                {
-                    psi.ArgumentList.Add(a);
-                }
-            }
-            else
-            {
-                foreach (string a in new[] { "-c", "copy", "-movflags", "+faststart", temp })
-                {
-                    psi.ArgumentList.Add(a);
-                }
-            }
-
-            using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg.");
-            Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
-                await p.WaitForExitAsync(ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
-                throw;
-            }
-            string err = (await errTask.ConfigureAwait(false)).Trim();
+                string startMsg = changeSpeed
+                    ? $"Re-timing video speed ({speedFactor:0.##}×) and rebuilding sound…"
+                    : reencode
+                        ? "Rebuilding timestamps, frame pacing, and clean AAC audio…"
+                        : "Remuxing container and rebuilding timestamps (lossless)…";
+                status?.Invoke(startMsg);
+                ctx?.ReportProgress(10, startMsg);
 
-            if ((p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024) && reencode)
-            {
-                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
-                ProcessStartInfo fallback = new()
+                List<string> afParts = ["aresample=async=1:first_pts=0"];
+                if (changeSpeed && adjustAudioSpeed)
+                {
+                    afParts.Add(BuildAtempoChain(speedFactor));
+                }
+                if (boostQuietAudio)
+                {
+                    afParts.Add("highpass=f=80");
+                    afParts.Add("loudnorm=I=-16:TP=-1.5:LRA=11");
+                }
+                string afChain = string.Join(',', afParts);
+                List<string> vfParts = [];
+                if (changeSpeed)
+                {
+                    vfParts.Add($"setpts={(1.0 / Math.Clamp(speedFactor, 0.25, 4.0)).ToString("0.####", CultureInfo.InvariantCulture)}*PTS");
+                }
+                if (reencode)
+                {
+                    // yuv420p needs even width and height; odd sizes (e.g. 161x120) otherwise fail.
+                    vfParts.Add("scale=trunc(iw/2)*2:trunc(ih/2)*2");
+                }
+                string vfChain = string.Join(',', vfParts);
+
+                ProcessStartInfo psi = new()
                 {
                     FileName = ffmpegPath,
                     UseShellExecute = false,
@@ -355,50 +300,142 @@ internal static class VideoRepairService
                     "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?"
                 })
                 {
-                    fallback.ArgumentList.Add(a);
+                    psi.ArgumentList.Add(a);
                 }
-                if (!string.IsNullOrEmpty(vfChain))
-                {
-                    fallback.ArgumentList.Add("-vf");
-                    fallback.ArgumentList.Add(vfChain);
-                }
-                foreach (string a in new[]
-                {
-                    "-fps_mode", "cfr", "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
-                    "-af", afChain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
-                })
-                {
-                    fallback.ArgumentList.Add(a);
-                }
-                using Process p2 = Process.Start(fallback) ?? throw new InvalidOperationException("Could not start ffmpeg fallback.");
-                Task<string> err2Task = p2.StandardError.ReadToEndAsync(CancellationToken.None);
-                try
-                {
-                    await p2.WaitForExitAsync(ct).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    try { if (!p2.HasExited) p2.Kill(entireProcessTree: true); } catch { }
-                    throw;
-                }
-                err = (await err2Task.ConfigureAwait(false)).Trim();
-                if (p2.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
-                {
-                    throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Video repair failed." : err);
-                }
-            }
-            else if (p.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
-            {
-                throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Container remux failed — try Rebuild sound & sync or Rescue." : err);
-            }
 
-            File.Move(temp, target, overwrite: false);
-            return target;
+                if (reencode)
+                {
+                    if (!string.IsNullOrEmpty(vfChain))
+                    {
+                        psi.ArgumentList.Add("-vf");
+                        psi.ArgumentList.Add(vfChain);
+                    }
+                    foreach (string a in new[]
+                    {
+                        "-fps_mode", "cfr",
+                        "-c:v", "h264_nvenc", "-preset", "p5", "-cq", "18", "-pix_fmt", "yuv420p",
+                        "-af", afChain,
+                        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    })
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+                }
+                else
+                {
+                    foreach (string a in new[] { "-c", "copy", "-movflags", "+faststart", temp })
+                    {
+                        psi.ArgumentList.Add(a);
+                    }
+                }
+
+                int primaryCode;
+                string err;
+                using (Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start ffmpeg."))
+                {
+                    if (ctx is not null) ctx.TrackProcess(p);
+                    else GpuJobCoordinator.Shared.RegisterProcess(p.Id);
+                    Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
+                    try
+                    {
+                        await p.WaitForExitAsync(token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
+                        throw;
+                    }
+                    finally
+                    {
+                        if (ctx is not null) ctx.UntrackProcess(p);
+                        else GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
+                    }
+                    primaryCode = p.ExitCode;
+                    err = (await errTask.ConfigureAwait(false)).Trim();
+                }
+
+                if ((primaryCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024) && reencode)
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+                    ctx?.ReportProgress(55, "Falling back to CPU H.264 repair…");
+                    ProcessStartInfo fallback = new()
+                    {
+                        FileName = ffmpegPath,
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true
+                    };
+                    foreach (string a in new[]
+                    {
+                        "-hide_banner", "-loglevel", "error", "-y",
+                        "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
+                        "-i", corruptedPath, "-map", "0:v:0?", "-map", "0:a:0?"
+                    })
+                    {
+                        fallback.ArgumentList.Add(a);
+                    }
+                    if (!string.IsNullOrEmpty(vfChain))
+                    {
+                        fallback.ArgumentList.Add("-vf");
+                        fallback.ArgumentList.Add(vfChain);
+                    }
+                    foreach (string a in new[]
+                    {
+                        "-fps_mode", "cfr", "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
+                        "-af", afChain, "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", temp
+                    })
+                    {
+                        fallback.ArgumentList.Add(a);
+                    }
+                    using Process p2 = Process.Start(fallback) ?? throw new InvalidOperationException("Could not start ffmpeg fallback.");
+                    if (ctx is not null) ctx.TrackProcess(p2);
+                    else GpuJobCoordinator.Shared.RegisterProcess(p2.Id);
+                    Task<string> err2Task = p2.StandardError.ReadToEndAsync(CancellationToken.None);
+                    try
+                    {
+                        await p2.WaitForExitAsync(token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { if (!p2.HasExited) p2.Kill(entireProcessTree: true); } catch { }
+                        throw;
+                    }
+                    finally
+                    {
+                        if (ctx is not null) ctx.UntrackProcess(p2);
+                        else GpuJobCoordinator.Shared.UnregisterProcess(p2.Id);
+                    }
+                    err = (await err2Task.ConfigureAwait(false)).Trim();
+                    if (p2.ExitCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                    {
+                        throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Video repair failed." : err);
+                    }
+                }
+                else if (primaryCode != 0 || !File.Exists(temp) || new FileInfo(temp).Length < 1024)
+                {
+                    throw new InvalidDataException(string.IsNullOrWhiteSpace(err) ? "Container remux failed — try Rebuild sound & sync or Rescue." : err);
+                }
+
+                File.Move(temp, target, overwrite: false);
+                return target;
+            }
+            finally
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            }
         }
-        finally
+
+        if (reencode && !GpuJobCoordinator.Shared.IsCurrentFlowHoldingGate)
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch (IOException) { }
+            return await GpuJobCoordinator.Shared.EnqueueAsync(
+                "Repair video",
+                Path.GetFileName(corruptedPath),
+                (ctx, token) => RunRepairCoreAsync(ctx, token),
+                ct,
+                r => r).ConfigureAwait(false);
         }
+
+        return await RunRepairCoreAsync(null, ct).ConfigureAwait(false);
     }
 
     internal static async Task<string> RepairTruncatedWithUntruncAsync(
@@ -420,6 +457,7 @@ internal static class VideoRepairService
         }
 
         string workDir = Path.Combine(Path.GetTempPath(), "lowbeam_untrunc_" + Guid.NewGuid().ToString("N"));
+        string partTarget = Path.Combine(dir, "." + Path.GetFileNameWithoutExtension(target) + ".part" + ext);
         Directory.CreateDirectory(workDir);
         try
         {
@@ -441,6 +479,7 @@ internal static class VideoRepairService
             psi.ArgumentList.Add(stagedCorrupt);
 
             using Process p = Process.Start(psi) ?? throw new InvalidOperationException("Could not start untrunc.exe.");
+            GpuJobCoordinator.Shared.RegisterProcess(p.Id);
             Task<string> outTask = p.StandardOutput.ReadToEndAsync(CancellationToken.None);
             Task<string> errTask = p.StandardError.ReadToEndAsync(CancellationToken.None);
             try
@@ -451,6 +490,10 @@ internal static class VideoRepairService
             {
                 try { if (!p.HasExited) p.Kill(entireProcessTree: true); } catch { }
                 throw;
+            }
+            finally
+            {
+                GpuJobCoordinator.Shared.UnregisterProcess(p.Id);
             }
             string outText = await outTask.ConfigureAwait(false);
             string errText = await errTask.ConfigureAwait(false);
@@ -463,11 +506,14 @@ internal static class VideoRepairService
                     : errText.Trim());
             }
 
-            File.Move(fixedFile, target, overwrite: false);
+            // Stage onto destination volume before atomic rename to avoid cross-volume partial copies.
+            File.Copy(fixedFile, partTarget, overwrite: true);
+            File.Move(partTarget, target, overwrite: false);
             return target;
         }
         finally
         {
+            try { if (File.Exists(partTarget)) File.Delete(partTarget); } catch (IOException) { }
             try { if (Directory.Exists(workDir)) Directory.Delete(workDir, recursive: true); } catch (IOException) { }
         }
     }

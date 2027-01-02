@@ -58,7 +58,7 @@ def upscale_tile(model, x: torch.Tensor, tile: int = 512, overlap: int = 32) -> 
     return (out / wt.clamp_min(1e-4)).to(amp_dtype)
 
 
-def process_one(loaded, device: torch.device, in_path: str, out_path: str, tile: int) -> None:
+def process_one(loaded, device: torch.device, in_path: str, out_path: str, tile: int, emit_progress: bool = False) -> None:
     bgr = cv2.imread(in_path, cv2.IMREAD_COLOR)
     if bgr is None:
         raise RuntimeError(f"Could not read image: {in_path}")
@@ -67,8 +67,23 @@ def process_one(loaded, device: torch.device, in_path: str, out_path: str, tile:
     with torch.inference_mode():
         out = upscale_tile(loaded, t, tile=tile).float()
     out_np = (torch.clamp(out, 0, 1)[0].permute(1, 2, 0) * 255.0).round().to(torch.uint8).cpu().numpy()
-    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-    cv2.imwrite(out_path, cv2.cvtColor(out_np, cv2.COLOR_RGB2BGR))
+    out_abs = os.path.abspath(out_path)
+    os.makedirs(os.path.dirname(out_abs), exist_ok=True)
+    _, ext = os.path.splitext(out_abs)
+    ext = ext or ".png"
+    tmp_out = out_abs + ".part" + ext
+    if emit_progress:
+        print("PROGRESS=95|Saving upscaled image…", flush=True)
+    try:
+        if not cv2.imwrite(tmp_out, cv2.cvtColor(out_np, cv2.COLOR_RGB2BGR)):
+            raise RuntimeError(f"Failed to write output image: {tmp_out}")
+        os.replace(tmp_out, out_abs)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
 
 
 def process_video_pipe(loaded, device: torch.device, args: argparse.Namespace) -> None:
@@ -152,7 +167,8 @@ def main() -> int:
                     pct = min(80, 35 + int(((idx + 1) / max(1, len(files))) * 45))
                     print(f"PROGRESS {pct}", flush=True)
         elif args.input and args.output:
-            process_one(loaded, device, args.input, args.output, args.tile)
+            print("PROGRESS=15|Upscaling image…", flush=True)
+            process_one(loaded, device, args.input, args.output, args.tile, emit_progress=True)
             print("PROGRESS=100|Done", flush=True)
         else:
             raise ValueError("Provide --video-in/--video-out, --input/--output, or --input-dir/--output-dir")

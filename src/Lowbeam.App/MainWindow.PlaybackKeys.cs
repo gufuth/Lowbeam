@@ -29,10 +29,13 @@ public partial class MainWindow
             return;
         }
 
-        // About 60 checks a second so a quick tap is never missed.
+        // About 60 checks a second while Lowbeam is active; skips polling completely when minimized or in background.
         _playbackKeyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _playbackKeyTimer.Tick += (_, _) =>
+        {
+            if (!IsActive || WindowState == WindowState.Minimized) return;
             PollPlaybackKeys(GetForegroundWindow() == new WindowInteropHelper(this).Handle);
+        };
         _playbackKeyTimer.Start();
     }
 

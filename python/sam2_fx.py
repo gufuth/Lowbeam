@@ -311,6 +311,8 @@ def main() -> int:
                     cap = cv2.VideoCapture(clip_mp4)
                     idx = 0
                     pipe_broken = False
+                    failed_exc = False
+                    rc = -1
                     try:
                         assert enc.stdin is not None
                         while True:
@@ -326,6 +328,9 @@ def main() -> int:
                                 pipe_broken = True
                                 break
                             idx += 1
+                    except BaseException:
+                        failed_exc = True
+                        raise
                     finally:
                         cap.release()
                         if enc.stdin:
@@ -333,7 +338,22 @@ def main() -> int:
                                 enc.stdin.close()
                             except (BrokenPipeError, OSError):
                                 pipe_broken = True
-                    rc = enc.wait()
+                        if failed_exc or pipe_broken:
+                            if enc.poll() is None:
+                                try:
+                                    enc.kill()
+                                except OSError:
+                                    pass
+                        else:
+                            try:
+                                enc.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                if enc.poll() is None:
+                                    try:
+                                        enc.kill()
+                                    except OSError:
+                                        pass
+                        rc = enc.wait()
                     if not pipe_broken and rc == 0 and os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 1024:
                         shutil.move(tmp_out, out_path)
                         rendered = True
@@ -360,6 +380,8 @@ def main() -> int:
                     seed = cur_seed_mask.copy()
                     first_chunk = True
                     pipe_broken = False
+                    failed_exc = False
+                    rc = -1
                     try:
                         assert enc.stdin is not None
                         while True:
@@ -389,6 +411,9 @@ def main() -> int:
                             pct = 15 + int(min(1.0, processed / total_est) * 80)
                             label = "Blurring" if args.mode == "blur" else "Pixelating"
                             print(f"PROGRESS {pct}|{label} tracked object ({processed}/{total_est} frames)…", flush=True)
+                    except BaseException:
+                        failed_exc = True
+                        raise
                     finally:
                         cap.release()
                         if enc.stdin:
@@ -396,7 +421,22 @@ def main() -> int:
                                 enc.stdin.close()
                             except (BrokenPipeError, OSError):
                                 pipe_broken = True
-                    rc = enc.wait()
+                        if failed_exc or pipe_broken:
+                            if enc.poll() is None:
+                                try:
+                                    enc.kill()
+                                except OSError:
+                                    pass
+                        else:
+                            try:
+                                enc.wait(timeout=10)
+                            except subprocess.TimeoutExpired:
+                                if enc.poll() is None:
+                                    try:
+                                        enc.kill()
+                                    except OSError:
+                                        pass
+                        rc = enc.wait()
                     if not pipe_broken and rc == 0 and os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 1024:
                         shutil.move(tmp_out, out_path)
                         rendered = True

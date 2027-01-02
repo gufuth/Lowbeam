@@ -155,7 +155,16 @@ internal sealed class DarkIrCopyService
                     {
                         output = Path.Combine(folder, $"{stem} brighter {label} ({copy}).mp4");
                     }
-                    File.Move(restored, output);
+                    string partOut = Path.Combine(folder, "." + Path.GetFileNameWithoutExtension(output) + ".part.mp4");
+                    try
+                    {
+                        File.Copy(restored, partOut, overwrite: true);
+                        File.Move(partOut, output, overwrite: false);
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(partOut)) File.Delete(partOut); } catch { }
+                    }
                     return new DarkIrResult(output, resultSeconds, "Brightened copy saved next to your video.");
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)

@@ -246,47 +246,66 @@ internal sealed class WhisperCppTranscriptionWorker : ILocalTranscriptionWorker
             startInfo.ArgumentList.Add(argument);
         }
 
-        using Process process = new() { StartInfo = startInfo };
-        if (!process.Start())
+        async Task<(int ExitCode, string Stdout, string Stderr)> RunWhisperProcessAsync(GpuJobContext? ctx, CancellationToken ct)
         {
-            throw new InvalidOperationException("The admitted local transcription worker could not start.");
+            using Process process = new() { StartInfo = startInfo };
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("The admitted local transcription worker could not start.");
+            }
+
+            LowerPriority(process);
+            if (ctx is not null) ctx.TrackProcess(process);
+            else GpuJobCoordinator.Shared.RegisterProcess(process.Id);
+
+            progress?.Report(new("transcribing", 0.25, $"{manifest.ModelName} is running entirely on this PC"));
+            ctx?.ReportProgress(25, $"{manifest.ModelName} transcribing…");
+            Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            Task<string> standardError = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            using CancellationTokenSource timeout = new(MaximumRuntime);
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+            try
+            {
+                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                TryKill(process);
+                if (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+                {
+                    throw new TimeoutException("Local transcription exceeded its eight-hour safety bound.");
+                }
+                throw;
+            }
+            finally
+            {
+                if (ctx is not null) ctx.UntrackProcess(process);
+                else GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
+            }
+            return (process.ExitCode, await standardOutput.ConfigureAwait(false), await standardError.ConfigureAwait(false));
         }
 
-        LowerPriority(process);
-        GpuJobCoordinator.Shared.RegisterProcess(process.Id);
-
-        progress?.Report(new("transcribing", 0.25, $"{manifest.ModelName} is running entirely on this PC"));
-        Task<string> standardOutput = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> standardError = process.StandardError.ReadToEndAsync(cancellationToken);
-        using CancellationTokenSource timeout = new(MaximumRuntime);
-        using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken,
-            timeout.Token);
+        int exitCode;
+        string stderr;
         try
         {
-            await process.WaitForExitAsync(linked.Token);
-        }
-        catch (OperationCanceledException)
-        {
-            TryKill(process);
-            if (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-            {
-                throw new TimeoutException("Local transcription exceeded its eight-hour safety bound.");
-            }
-            throw;
+            (exitCode, _, stderr) = GpuJobCoordinator.Shared.IsCurrentFlowHoldingGate
+                ? await RunWhisperProcessAsync(null, cancellationToken).ConfigureAwait(false)
+                : await GpuJobCoordinator.Shared.EnqueueAsync(
+                    "Transcribe speech (Whisper)",
+                    Path.GetFileName(wavePath),
+                    (ctx, ct) => RunWhisperProcessAsync(ctx, ct),
+                    cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
             if (leveledTempWave is not null)
             {
                 try { File.Delete(leveledTempWave); } catch { }
             }
         }
 
-        string stderr = await standardError;
-        _ = await standardOutput;
-        if (process.ExitCode != 0 || !File.Exists(outputSrtPath))
+        if (exitCode != 0 || !File.Exists(outputSrtPath))
         {
             string detail = stderr.Trim();
             if (detail.Length > 320)

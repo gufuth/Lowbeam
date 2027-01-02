@@ -169,8 +169,9 @@ internal static partial class ShotBoundaryDetector
         {
             throw new InvalidOperationException($"Could not start {Path.GetFileName(startInfo.FileName)}.");
         }
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+        GpuJobCoordinator.Shared.RegisterProcess(process.Id);
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        Task<string> stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
         using CancellationTokenSource timeoutSource = new(timeout);
         using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
         try
@@ -194,6 +195,10 @@ internal static partial class ShotBoundaryDetector
                 throw new TimeoutException($"{Path.GetFileName(startInfo.FileName)} exceeded its bounded runtime.");
             }
             throw;
+        }
+        finally
+        {
+            GpuJobCoordinator.Shared.UnregisterProcess(process.Id);
         }
         return new(process.ExitCode, await stdout, await stderr);
     }

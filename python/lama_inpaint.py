@@ -94,13 +94,29 @@ def main() -> int:
     if mask.shape[:2] != img.shape[:2]:
         mask = cv2.resize(mask, (img.shape[1], img.shape[0]), interpolation=cv2.INTER_NEAREST)
 
+    print("PROGRESS 15|Erasing masked area…", flush=True)
     out = run_lama_onnx(img, mask)
     if out is None:
         out = cv2.inpaint(img, (mask > 127).astype(np.uint8) * 255, 5, cv2.INPAINT_TELEA)
         print("ENGINE=opencv_telea", flush=True)
 
-    os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-    cv2.imwrite(args.output, out)
+    out_path = os.path.abspath(args.output)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    _, ext = os.path.splitext(out_path)
+    ext = ext or ".png"
+    tmp_out = out_path + ".part" + ext
+    print("PROGRESS 95|Saving result…", flush=True)
+    try:
+        if not cv2.imwrite(tmp_out, out):
+            raise RuntimeError(f"Failed to write output image: {tmp_out}")
+        os.replace(tmp_out, out_path)
+    finally:
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except OSError:
+                pass
+    print("PROGRESS 100|Done", flush=True)
     return 0
 
 

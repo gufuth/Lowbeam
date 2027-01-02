@@ -119,12 +119,23 @@ public partial class MainWindow
         }
     }
 
+    private CancellationTokenSource? _visualSearchCts;
+
     private async Task RunVisualSceneSearchFromPaletteAsync(string mediaPath, string query)
     {
+        if (!TryBeginGpuWorkflow("Visual scene search", out string? busy))
+        {
+            ShowToast(busy ?? "Another GPU job is already running.", null);
+            return;
+        }
+        _visualSearchCts?.Cancel();
+        _visualSearchCts?.Dispose();
+        _visualSearchCts = new CancellationTokenSource();
+        CancellationToken ct = _visualSearchCts.Token;
         try
         {
             ActionStatusText.Text = $"Searching scenes for \"{query}\"…";
-            IReadOnlyList<VisualSceneHit> hits = await VisualSceneSearchService.SearchAsync(mediaPath, query);
+            IReadOnlyList<VisualSceneHit> hits = await VisualSceneSearchService.SearchAsync(mediaPath, query, cancellationToken: ct);
             if (hits.Count == 0)
             {
                 ShowToast($"No visual matches found for \"{query}\".", null);
@@ -144,9 +155,17 @@ public partial class MainWindow
             CommandPaletteResultsList.Focus();
             ActionStatusText.Text = $"Found {hits.Count} matching scenes";
         }
+        catch (OperationCanceledException)
+        {
+            ActionStatusText.Text = "Visual search cancelled";
+        }
         catch (Exception ex)
         {
             ShowToast($"Visual search failed: {ex.Message}", null);
+        }
+        finally
+        {
+            EndGpuWorkflow("Visual scene search");
         }
     }
 

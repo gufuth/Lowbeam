@@ -2552,14 +2552,24 @@ internal static class EnhanceCopyService
                 target = Path.Combine(origDir, $"{origStem} ({tag} {n}).mp4");
             }
 
+            string partTarget = Path.Combine(origDir, "." + Path.GetFileNameWithoutExtension(target) + ".part.mp4");
             try
             {
-                File.Move(currentPath, target, overwrite: false);
+                if (File.Exists(partTarget)) File.Delete(partTarget);
+                try
+                {
+                    File.Move(currentPath, partTarget, overwrite: true);
+                }
+                catch (IOException)
+                {
+                    File.Copy(currentPath, partTarget, overwrite: true);
+                    TryDelete(currentPath);
+                }
+                File.Move(partTarget, target, overwrite: false);
             }
-            catch (IOException)
+            finally
             {
-                File.Copy(currentPath, target, overwrite: false);
-                TryDelete(currentPath);
+                try { if (File.Exists(partTarget)) File.Delete(partTarget); } catch { }
             }
 
             if (!string.IsNullOrWhiteSpace(lookFilter) && lookFilter != "null" && File.Exists(target))
